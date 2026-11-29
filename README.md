@@ -107,3 +107,11 @@ APP_URL=https://localhost:5188/ npm test
 - When the main repo's module SDK changes shape, this repo's modules are updated
   in the same sitting (see the maintenance contract in the cloud repo's
   MAINTAINING.md — same principle: the `api` surface is the API).
+
+## Licence
+
+MIT, see [`LICENSE`](LICENSE).
+
+The MIT License covers the code, not the names "theprototype" and "theprototype.app" or the logo and app
+icons; see [TRADEMARKS.md](https://github.com/theprototype-app/core/blob/main/TRADEMARKS.md) in the core
+repository.
