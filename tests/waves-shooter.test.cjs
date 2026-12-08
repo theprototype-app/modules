@@ -20,7 +20,7 @@ async function loadTemplate(page) {
 	if (!fs.existsSync(SCENE)) throw new Error('template not found: ' + SCENE + ' (set WAVES_TPSCENE)');
 	const bytes = fs.readFileSync(SCENE);
 	await page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, Array.from(bytes));
 	await page.waitForTimeout(2500);
@@ -28,19 +28,19 @@ async function loadTemplate(page) {
 const enemies = (page) =>
 	page.evaluate(() => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		return g.children.filter((c) => /^Enemy/.test(c.name)).map((c) => ({ name: c.name, uuid: c.uuid, pos: c.position.toArray(), visible: c.visible }));
 	});
 const gameState = (page) =>
 	page.evaluate(() => {
 		let g;
-		window.__stores.gameState.gameState.subscribe((v) => (g = v))();
+		window.__tp.test.v1.gameState.gameState.subscribe((v) => (g = v))();
 		return g?.state ?? null;
 	});
 /** the emulated headset: VR on, Interact, and a hand the flight points */
 const headset = (page, on) =>
 	page.evaluate((on) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.isVRMode.set(on);
 		s.editorMode.set(on ? 'interact' : 'edit');
 		const api = window.__waves.api;
@@ -52,7 +52,7 @@ const headset = (page, on) =>
 const aim = (page, hand, from, to, trigger) =>
 	page.evaluate(
 		({ hand, from, to, trigger }) => {
-			const T = window.__stores.THREE;
+			const T = window.__tp.test.v1.THREE;
 			const dir = new T.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
 			const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, -1), dir);
 			window.__hand[hand] = { position: from, quaternion: q.toArray(), trigger, gripped: false };
@@ -80,7 +80,7 @@ const targets = (page) =>
 		const w = window.__waves;
 		const goal = w.engine.all()[0]?.goal ?? [0, 0, 0];
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const left = (u) => {
 			const p = g.getObjectByProperty('uuid', u)?.position;
 			return p ? Math.hypot(p.x - goal[0], p.z - goal[2]) : 0;
@@ -95,16 +95,16 @@ const targets = (page) =>
 const timedPos = (page, uuid) =>
 	page.evaluate((u) => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const o = g.getObjectByProperty('uuid', u);
-		return { p: o.getWorldPosition(new window.__stores.THREE.Vector3()).toArray(), t: performance.now() / 1000 };
+		return { p: o.getWorldPosition(new window.__tp.test.v1.THREE.Vector3()).toArray(), t: performance.now() / 1000 };
 	}, uuid);
 const worldPos = (page, uuid) =>
 	page.evaluate((u) => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const o = g.getObjectByProperty('uuid', u);
-		return o ? o.getWorldPosition(new window.__stores.THREE.Vector3()).toArray() : null;
+		return o ? o.getWorldPosition(new window.__tp.test.v1.THREE.Vector3()).toArray() : null;
 	}, uuid);
 /** aim `hand` from `from` at the enemy's LIVE position, hold the trigger `frames` frames (or,
  * with `holdMs`, for that long by the clock — a frame count is load-dependent), let go */
@@ -112,9 +112,9 @@ const shootAt = (page, hand, from, uuid, frames = 2, holdMs = 0) =>
 	page.evaluate(
 		({ hand, from, uuid, frames, holdMs }) =>
 			new Promise((resolve) => {
-				const T = window.__stores.THREE;
+				const T = window.__tp.test.v1.THREE;
 				let g;
-				window.__stores.objectsGroup.subscribe((v) => (g = v))();
+				window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 				const aimNow = (trigger) => {
 					const o = g.getObjectByProperty('uuid', uuid);
 					const to = o.getWorldPosition(new T.Vector3());
@@ -168,9 +168,9 @@ h.run(async () => {
 	h.check(parked.length >= 4, '0.1 the template holds its enemies (' + parked.length + ')');
 	h.check((await gameState(A.page)) === 'menu', '0.2 the game shell starts on the menu');
 	const hudHiddenInVr = await A.page.evaluate(() => {
-		window.__stores.isVRMode.set(true);
+		window.__tp.test.v1.isVRMode.set(true);
 		const hidden = !document.querySelector('#hud-layer button');
-		window.__stores.isVRMode.set(false);
+		window.__tp.test.v1.isVRMode.set(false);
 		return hidden;
 	});
 	h.check(hudHiddenInVr, '0.3 the cause: core draws no DOM HUD in a headset (no Start button to press)');
@@ -178,7 +178,7 @@ h.run(async () => {
 	// for the length of a render, so outside one (a save, a pick) it is the 30b mesh on layer 0
 	await h.eventually(() => A.page.evaluate(() => window.__waves.assets.status().grunt), (v) => v === 'ready', '0.4 the Meshy models load in the editor', 30000);
 	await h.eventually(
-		() => A.page.evaluate(() => { let g; window.__stores.objectsGroup.subscribe((v) => (g = v))(); return g.children.filter((c) => /^Enemy/.test(c.name)).map((c) => window.__waves.avatars.standsIn(c)); }),
+		() => A.page.evaluate(() => { let g; window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))(); return g.children.filter((c) => /^Enemy/.test(c.name)).map((c) => window.__waves.avatars.standsIn(c)); }),
 		(l) => l.length === 10 && l.every((x) => x),
 		'0.5 in Edit every enemy has its figure standing in'
 	);
@@ -186,7 +186,7 @@ h.run(async () => {
 	// =====================================================================
 	// 1. P0 — a headset player starts the round, and the enemies WALK
 	// =====================================================================
-	await A.page.evaluate(() => window.__stores.playMode.requestPlay());
+	await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
 	await A.page.waitForTimeout(800);
 	h.check(!(await A.page.evaluate(() => window.__waves.start.visible())), '1.1 on a desktop no board stands in the world (the DOM menu is the menu)');
 	await headset(A.page, true);
@@ -214,7 +214,7 @@ h.run(async () => {
 		(u) =>
 			new Promise((resolve) => {
 				let g;
-				window.__stores.objectsGroup.subscribe((v) => (g = v))();
+				window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 				const seen = new Set();
 				let frames = 0;
 				const tick = () => {
@@ -241,7 +241,7 @@ h.run(async () => {
 	const gunPose = await A.page.evaluate(() => {
 		const r = window.__waves.weapon.hands.get('right');
 		const l = window.__waves.weapon.hands.get('left');
-		return { right: r?.model.visible ?? false, rightAt: r ? r.model.getWorldPosition(new window.__stores.THREE.Vector3()).toArray() : null, left: l?.model.visible ?? false };
+		return { right: r?.model.visible ?? false, rightAt: r ? r.model.getWorldPosition(new window.__tp.test.v1.THREE.Vector3()).toArray() : null, left: l?.model.visible ?? false };
 	});
 	h.check(gunPose.right && Math.hypot(gunPose.rightAt[0] - hand[0], gunPose.rightAt[1] - hand[1], gunPose.rightAt[2] - hand[2]) < 0.15, '2.1 a gun rides the RIGHT controller (within 15 cm of the hand)');
 	h.check(!gunPose.left, '2.2 and none in the left (the handedness option: right)');
@@ -268,7 +268,7 @@ h.run(async () => {
 	await h.eventually(() => worldPos(A.page, first.uuid), (p) => p && p[1] < -10, '2.9 the dead are taken off the field (under the ground, out of reach)');
 	const f2 = await feelLog(A.page);
 	h.check(f2.sounds.includes('explosion') && f2.haptics.includes('hit:right'), '2.10 the kill explodes and hits the hand (explosion / hit)');
-	h.check((await A.page.evaluate(() => window.__stores.peerVars.myPeerVar('kills', 0))) === 1, '2.11 the kill is credited to this player (kills row 1)');
+	h.check((await A.page.evaluate(() => window.__tp.test.v1.peerVars.myPeerVar('kills', 0))) === 1, '2.11 the kill is credited to this player (kills row 1)');
 	await h.eventually(() => targets(A.page), (t) => t.some((x) => x.walking && x.uuid !== first.uuid), '2.12a another walking enemy');
 	const [second] = (await targets(A.page)).filter((t) => t.walking && t.uuid !== first.uuid);
 	const s2 = await enemyState(A.page, second.uuid);
@@ -322,16 +322,16 @@ h.run(async () => {
 	// the desktop: a click fires down the crosshair
 	await headset(A.page, false);
 	await A.page.evaluate(() => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.isLocked.set(true);
 	});
 	await A.page.waitForTimeout(300);
 	const deskHits = await A.page.evaluate(
 		async ({ u }) => {
-			const T = window.__stores.THREE;
+			const T = window.__tp.test.v1.THREE;
 			const api = window.__waves.api;
 			let g;
-			window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			if (!api.__realPointerRay) api.__realPointerRay = api.pointerRay;
 			api.pointerRay = () => {
 				const o = g.getObjectByProperty('uuid', u);
@@ -357,7 +357,7 @@ h.run(async () => {
 	await A.page.evaluate(() => {
 		const api = window.__waves.api;
 		api.pointerRay = api.__realPointerRay;
-		window.__stores.isLocked.set(false);
+		window.__tp.test.v1.isLocked.set(false);
 	});
 	await headset(A.page, true);
 	await A.page.waitForTimeout(300);
@@ -366,7 +366,7 @@ h.run(async () => {
 	// 3. P2 — the ability in the other hand: Pulse, Slow-mo, Shield, the cooldown, Q
 	// =====================================================================
 	await headset(A.page, true);
-	await A.page.evaluate(() => window.__stores.isLocked.set(true));
+	await A.page.evaluate(() => window.__tp.test.v1.isLocked.set(true));
 	await A.page.waitForTimeout(400);
 	if ((await gameState(A.page)) !== 'playing') {
 		await h.eventually(() => A.page.evaluate(() => window.__waves.start.visible()), (v) => v, '3.0 the board is back to start a new round');
@@ -376,16 +376,16 @@ h.run(async () => {
 		await h.eventually(() => gameState(A.page), (st) => st === 'playing', '3.0a a new round runs');
 	}
 	await h.eventually(() => targets(A.page), (t) => t.some((x) => x.walking), '3.0b a walking enemy', 20000);
-	const fxVar = (page) => page.evaluate(() => window.__stores.gameState.gameVar('waves:fx:enemy', null));
+	const fxVar = (page) => page.evaluate(() => window.__tp.test.v1.gameState.gameVar('waves:fx:enemy', null));
 	/** stand the player (as the module reads it) next to an enemy */
 	const standNear = (page, uuid, dz = 2) =>
 		page.evaluate(
 			({ u, dz }) => {
 				let g;
-				window.__stores.objectsGroup.subscribe((v) => (g = v))();
+				window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 				const api = window.__waves.api;
 				if (!api.__realPlayerPosition) api.__realPlayerPosition = api.playerPosition;
-				const at = g.getObjectByProperty('uuid', u).getWorldPosition(new window.__stores.THREE.Vector3());
+				const at = g.getObjectByProperty('uuid', u).getWorldPosition(new window.__tp.test.v1.THREE.Vector3());
 				api.playerPosition = () => [at.x, 1.6, at.z + dz];
 			},
 			{ u: uuid, dz }
@@ -484,8 +484,8 @@ h.run(async () => {
 	// =====================================================================
 	// 4. P3 — the shooter's run: the menu, levels, the breach, the Shield, the results
 	// =====================================================================
-	const screen = (page) => page.evaluate(() => window.__stores.hudDocs.visibleScreen('scene')?.id ?? null);
-	const rowsOf = (page, id) => page.evaluate((i) => (window.__stores.flowRuntime.hudRowsOf(i) ?? []).map((r) => (typeof r === 'string' ? r : r?.label ?? r?.text ?? JSON.stringify(r))), id);
+	const screen = (page) => page.evaluate(() => window.__tp.test.v1.hudDocs.visibleScreen('scene')?.id ?? null);
+	const rowsOf = (page, id) => page.evaluate((i) => (window.__tp.test.v1.flowRuntime.hudRowsOf(i) ?? []).map((r) => (typeof r === 'string' ? r : r?.label ?? r?.text ?? JSON.stringify(r))), id);
 	// a press, then a beat: the module reads its buttons' stamps at 10 Hz (a human cannot tap twice
 	// inside 100 ms; a script can, and the second press would fold into the first)
 	const pressHud = async (page, label) => {
@@ -500,7 +500,7 @@ h.run(async () => {
 	};
 	const crystal = (page) =>
 		page.evaluate(() => {
-			const s = window.__stores;
+			const s = window.__tp?.test.v1;
 			const node = s.allNodes().find((n) => n.type === 'health' && n.data?.scope === 'player');
 			let values;
 			s.flowValues.subscribe((v) => (values = v))();
@@ -518,8 +518,8 @@ h.run(async () => {
 	// back to a fresh menu, on a desktop
 	await headset(A.page, false);
 	await A.page.evaluate(() => {
-		window.__stores.gameState.setGameState('menu');
-		window.__stores.isLocked.set(true);
+		window.__tp.test.v1.gameState.setGameState('menu');
+		window.__tp.test.v1.isLocked.set(true);
 	});
 	await h.eventually(() => screen(A.page), (x) => x === 'menu', '4.0 the shell is on the menu');
 	h.check(await pressHud(A.page, 'How to play'), '4.1 the menu has How to play');
@@ -557,7 +557,7 @@ h.run(async () => {
 	await h.eventually(() => said(A.page), (x) => x.includes('WAVE 1'), '4.13 "WAVE 1" is announced (api.announce)');
 	await h.eventually(() => A.page.evaluate(() => window.__music), (m) => m.some((x) => x.startsWith('play:arcade')), '4.14 the arcade music plays in the game');
 	h.check((await crystal(A.page)) === 10, '4.15 the crystal starts at 10');
-	h.check((await A.page.evaluate(() => window.__stores.peerVars.myPeerVar('score', -1))) === 0, '4.16 the score starts at 0');
+	h.check((await A.page.evaluate(() => window.__tp.test.v1.peerVars.myPeerVar('score', -1))) === 0, '4.16 the score starts at 0');
 
 	// clear level 1 fast, through the module's own shot path
 	const t0 = Date.now();
@@ -571,7 +571,7 @@ h.run(async () => {
 	await h.eventually(() => said(A.page), (x) => x.includes('LEVEL 2'), '4.18 "LEVEL 2" is announced');
 	const f4 = await feelLog(A.page);
 	h.check(f4.sounds.includes('levelup'), '4.19 with the levelup sound');
-	h.check((await A.page.evaluate(() => window.__stores.peerVars.myPeerVar('score', 0))) === 900, '4.20 nine grunts at level 1 scored 900');
+	h.check((await A.page.evaluate(() => window.__tp.test.v1.peerVars.myPeerVar('score', 0))) === 900, '4.20 nine grunts at level 1 scored 900');
 	await h.eventually(() => targets(A.page), (t) => t.some((x) => /Runner/.test(x.label)), '4.21 level 2 brings a runner into the wave', 15000);
 
 	// the breach: an enemy that reaches the crystal costs 2
@@ -587,11 +587,11 @@ h.run(async () => {
 		const near = await A.page.evaluate(() => {
 			const s = window.__waves.snapshot()[0];
 			let g;
-			window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			let best = 99;
 			for (const t of window.__waves.engine.targets()) {
 				if (!t.walking) continue;
-				const p = g.getObjectByProperty('uuid', t.uuid).getWorldPosition(new window.__stores.THREE.Vector3());
+				const p = g.getObjectByProperty('uuid', t.uuid).getWorldPosition(new window.__tp.test.v1.THREE.Vector3());
 				best = Math.min(best, Math.hypot(p.x - s.goal[0], p.z - s.goal[2]));
 			}
 			return best;
@@ -633,7 +633,7 @@ h.run(async () => {
 			await A.page.waitForTimeout(300);
 			glbGuns.push(
 				await A.page.evaluate((g) => {
-					const T = window.__stores.THREE;
+					const T = window.__tp.test.v1.THREE;
 					const r = window.__waves.weapon.hands.get('right');
 					if (!r) return { g, ok: false };
 					const hp = r.model.getWorldPosition(new T.Vector3());
@@ -649,7 +649,7 @@ h.run(async () => {
 	}
 	await A.page.evaluate(() => window.__waves.prefs.set({ gun: 'blaster' }));
 	if ((await gameState(A.page)) !== 'playing') {
-		await A.page.evaluate(() => window.__stores.isLocked.set(true));
+		await A.page.evaluate(() => window.__tp.test.v1.isLocked.set(true));
 		await h.eventually(() => A.page.evaluate(() => window.__waves.start.visible()), (v) => v, '6.3a the board is back to start a new round');
 		const c3 = await boardCenter(A.page);
 		const e3 = await eye(A.page);
@@ -660,7 +660,7 @@ h.run(async () => {
 		A.page.evaluate(() => {
 			const w = window.__waves;
 			let g;
-			window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			// the module's OWN root, wherever it hangs: a 1.17 core re-homes module groups under
 			// its module-world-root inside the world rig (30b-vr-modes P5), so the top-level
 			// ancestor is the rig, not the module
@@ -691,7 +691,7 @@ h.run(async () => {
 		(u) =>
 			new Promise((resolve) => {
 				let g;
-				window.__stores.objectsGroup.subscribe((v) => (g = v))();
+				window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 				const body = g.getObjectByProperty('uuid', u).children.find((c) => c.isMesh && / body$/.test(c.name));
 				let n = 0;
 				body.onBeforeRender = () => n++;
@@ -711,7 +711,7 @@ h.run(async () => {
 		(u) =>
 			new Promise((resolve) => {
 				const w = window.__waves;
-				const T = window.__stores.THREE;
+				const T = window.__tp.test.v1.THREE;
 				const f = w.avatars.figures.get(u);
 				let foot = null;
 				f.model.traverse((o) => {
@@ -780,9 +780,9 @@ h.run(async () => {
 		await h.eventually(() => A.page.evaluate((u) => window.__waves.avatars.figures.get(u).dyingAt === null, walking.uuid), (v) => v, '6.12 then it sinks away and is free for the enemy\'s next life', 8000);
 	}
 	const standIn = await A.page.evaluate(() => {
-		const T = window.__stores.THREE;
+		const T = window.__tp.test.v1.THREE;
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const core = g.getObjectByName('Goal core');
 		const c = window.__waves.avatars.crystal();
 		if (!core || !c) return null;
@@ -791,7 +791,7 @@ h.run(async () => {
 	h.check(!!standIn && standIn.shown && standIn.gap < 0.05 && standIn.standsIn && standIn.mask === 1, '6.13 the Meshy crystal stands in for the Goal core, where it spins (' + JSON.stringify(standIn) + ')');
 	const exported = await A.page.evaluate(() => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		// the .tpscene save and the peer snapshot are toJSON — which WRITES every object's layers
 		const json = g.toJSON();
 		const walk = (o, out) => {
@@ -821,10 +821,10 @@ h.run(async () => {
 		await h.installModule(B, process.env.WAVES_ZIP || 'waves', 'waves');
 		// the connect dialog is editor UI: out of the headset and out of play first
 		await headset(A.page, false);
-		await A.page.evaluate(() => window.__stores.isLocked.set(false));
+		await A.page.evaluate(() => window.__tp.test.v1.isLocked.set(false));
 		await A.page.waitForTimeout(800);
 		await h.connect(A, B);
-		await A.page.evaluate(() => window.__stores.isLocked.set(true));
+		await A.page.evaluate(() => window.__tp.test.v1.isLocked.set(true));
 		await h.eventually(() => B.page.evaluate(() => window.__waves?.snapshot()[0]?.enemies.length ?? 0), (n) => n === 10, '5.1 B holds the same arena (ten enemies)', 20000);
 		await h.eventually(() => B.page.evaluate(() => window.__waves.avatars.figures.size), (n) => n === 10, '5.1b B draws its own figures for them (local, from its own copy of the module)', 30000);
 		await B.page.evaluate(() => {
@@ -860,7 +860,7 @@ h.run(async () => {
 		await h.eventually(() => B.page.evaluate(() => window.__feel.sounds), (x) => x.includes('explosion'), '5.7 B sees (hears) it explode');
 		await h.eventually(() => worldPos(B.page, prey.uuid), (p) => p && p[1] < -10, '5.8 and takes it off B\'s field');
 		h.check((await B.page.evaluate(() => window.__waves.avatars.stats.deaths)) >= 1, '5.8b B\'s figure played that death too');
-		const scoreA = await A.page.evaluate(() => window.__stores.peerVars.myPeerVar('score', 0));
+		const scoreA = await A.page.evaluate(() => window.__tp.test.v1.peerVars.myPeerVar('score', 0));
 		h.check(scoreA === 100, '5.9 the kill scores on A\'s own row (' + scoreA + ')');
 		await A.page.evaluate(() => window.__waves.powers.reset());
 		await A.page.evaluate(() => (window.__hand.left = { position: [0, 1, 0], quaternion: [0, 0, 0, 1], trigger: false, gripped: false }));
@@ -868,7 +868,7 @@ h.run(async () => {
 		await A.page.evaluate(() => (window.__hand.left.gripped = true));
 		await A.page.waitForTimeout(150);
 		await A.page.evaluate(() => (window.__hand.left.gripped = false));
-		await h.eventually(() => B.page.evaluate(() => (window.__waves.snapshot()[0] && window.__stores.gameState.gameVar('waves:fx:enemy', null)?.ev?.filter((e) => e.k === 'slow').length) || 0), (n) => n >= 1, '5.10 A\'s Slow-mo window reaches B (the fx variable)');
+		await h.eventually(() => B.page.evaluate(() => (window.__waves.snapshot()[0] && window.__tp.test.v1.gameState.gameVar('waves:fx:enemy', null)?.ev?.filter((e) => e.k === 'slow').length) || 0), (n) => n >= 1, '5.10 A\'s Slow-mo window reaches B (the fx variable)');
 	}
 
 	await h.finish(browser);

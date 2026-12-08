@@ -9,16 +9,16 @@ const h = require('./helpers.cjs');
 const inPage = (page, body, arg) =>
 	page.evaluate(
 		([src, a]) =>
-			Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'arg', src)(window.__stores, window.__stores.audioDevices, window.__stores.audioPatch, a),
+			Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'arg', src)(window.__tp?.test.v1, window.__tp.test.v1.audioDevices, window.__tp.test.v1.audioPatch, a),
 		[body, arg ?? null]
 	);
 
 const K = { deck: 'mod-music-dj-deck', xf: 'mod-music-dj-crossfader' };
-const SINK = "ad.registerAudioDevice({ kind: 'dj-sink', label: 'Sink', ports: { in: [{ id: 'in', kind: 'audio' }], out: [] }, params: [], build(ctx) { const g = ctx.createGain(); g.connect(window.__stores.audioEngine.bus('instruments')); return { input: g, dispose() { g.disconnect(); } }; } }); return 1";
+const SINK = "ad.registerAudioDevice({ kind: 'dj-sink', label: 'Sink', ports: { in: [{ id: 'in', kind: 'audio' }], out: [] }, params: [], build(ctx) { const g = ctx.createGain(); g.connect(window.__tp.test.v1.audioEngine.bus('instruments')); return { input: g, dispose() { g.disconnect(); } }; } }); return 1";
 
 const docOf = (page, uuid) => inPage(page, 'return ad.deviceOf(ad.findDeviceObject(arg))?.params ?? null', uuid);
 const posOf = (page, uuid) => inPage(page, 'const hd = ad.deviceHandle(arg); return hd?.h ? { pos: hd.h.position(), at: Date.now(), decoded: !!hd.h.buffer, playing: !!hd.h.doc.playing } : null', uuid);
-const undoLen = (page) => page.evaluate(() => { let n = 0; window.__stores.history.undoStack.subscribe((v) => (n = v.length))(); return n; });
+const undoLen = (page) => page.evaluate(() => { let n = 0; window.__tp.test.v1.history.undoStack.subscribe((v) => (n = v.length))(); return n; });
 const clickMesh = (page, uuid, name) => inPage(page, "const o = ad.findDeviceObject(arg.uuid); const mesh = o?.getObjectByName(arg.name); if (!mesh) return { took: false, missing: true }; return { took: s.moduleSDK.moduleClickHandlers.some((fn) => fn(mesh)) }", { uuid, name });
 /** the tap's spectrum: the strongest bin and the dB at two tones, averaged over ~20 reads */
 const spectrum = (page, tones) =>
@@ -54,9 +54,9 @@ const wav = (hz) => {
 /** drop a WAV on a deck through the module's drop handler; returns the item hash */
 const load = (page, uuid, hz, name) =>
 	page.evaluate(async ({ bytes, uuid, name }) => {
-		const item = await window.__stores.explorer.addItemFromBytes(new Uint8Array(bytes).buffer, name, null);
-		const deck = window.__stores.audioDevices.findDeviceObject(uuid);
-		const took = window.__stores.moduleSDK.moduleDropHandlers.some((fn) => fn(deck.getObjectByName('jog'), { id: item.id, name: item.name, kind: 'audio', hash: item.hash }, { object: deck }));
+		const item = await window.__tp.test.v1.explorer.addItemFromBytes(new Uint8Array(bytes).buffer, name, null);
+		const deck = window.__tp.test.v1.audioDevices.findDeviceObject(uuid);
+		const took = window.__tp.test.v1.moduleSDK.moduleDropHandlers.some((fn) => fn(deck.getObjectByName('jog'), { id: item.id, name: item.name, kind: 'audio', hash: item.hash }, { object: deck }));
 		return { took, hash: item.hash };
 	}, { bytes: wav(hz), uuid, name });
 /** the two peers' derived positions at (nearly) the same instant, normalised to A's read time */
@@ -124,7 +124,7 @@ h.run(async () => {
 	h.check(after === undo0 + 1, '3.3 the gesture commits ONE write, one undo entry (' + undo0 + ' -> ' + after + ')');
 	const g2 = await agree(A.page, B.page, ids.l, ids.l);
 	h.check(g2.gap < 60, '3.4 after the scrub the peers agree on the position again (' + g2.gap.toFixed(1) + ' ms apart)');
-	await A.page.evaluate(() => window.__stores.history.undo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.undo());
 	await A.page.waitForTimeout(300);
 	const undone = await docOf(A.page, ids.l);
 	h.check(Math.abs(undone.offset - offsetBefore) < 1e-6, '3.5 one undo puts the offset back where the scrub started (' + Number(undone.offset).toFixed(3) + ')');

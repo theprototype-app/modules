@@ -21,7 +21,7 @@ async function pressMenu(peer, cardId, label) {
 	await h.openModules(peer.page);
 	await peer.page.waitForTimeout(300);
 	await peer.page.locator('#user-module-card-' + cardId).getByRole('button', { name: label }).click();
-	await peer.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await peer.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 }
 
 h.run(async () => {
@@ -40,11 +40,11 @@ h.run(async () => {
 	h.check(seeds[0] != null && seeds[0] === seeds[1], `both peers built from the same seed (${seeds.join(' / ')})`);
 	const objects = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((s) => (scene = s))();
+		window.__tp.test.v1.globalScene.subscribe((s) => (scene = s))();
 		const found = [];
 		scene.traverse((o) => o.name === 'blocks-instances' && found.push({ instanced: !!o.isInstancedMesh, count: o.count }));
 		let group;
-		window.__stores.objectsGroup.subscribe((g) => (group = g))();
+		window.__tp.test.v1.objectsGroup.subscribe((g) => (group = g))();
 		let leaked = false;
 		group.traverse((o) => (leaked = leaked || o.name === 'blocks-instances'));
 		return { found, leaked };
@@ -80,9 +80,9 @@ h.run(async () => {
 
 	// ---- CAR ------------------------------------------------------------------------------
 	await h.installModule(A, 'car');
-	await A.page.evaluate(() => window.__stores.physics.warmup().catch(() => {}));
+	await A.page.evaluate(() => window.__tp.test.v1.physics.warmup().catch(() => {}));
 	await pressMenu(A, 'car', 'Car: spawn demo car');
-	const jointsOf = () => A.page.evaluate(() => new Promise((r) => window.__stores.joints.sceneJoints.subscribe(r)()));
+	const jointsOf = () => A.page.evaluate(() => new Promise((r) => window.__tp.test.v1.joints.sceneJoints.subscribe(r)()));
 	await h.eventually(jointsOf, (j) => j.length >= 6, 'the car spawns 6 joints (2 axles, 2 knuckles, 2 knuckle axles)', 20000);
 	const js = await jointsOf(); // this helper's eventually() returns the CHECK, not the value
 	const steer = (js ?? []).filter((d) => Math.abs(d.axisA?.[1] ?? 0) > 0.5);
@@ -94,7 +94,7 @@ h.run(async () => {
 	const pose = () =>
 		A.page.evaluate((u) => {
 			let g;
-			window.__stores.objectsGroup.subscribe((x) => (g = x))();
+			window.__tp.test.v1.objectsGroup.subscribe((x) => (g = x))();
 			const o = g.getObjectByProperty('uuid', u);
 			const fwd = new o.position.constructor(0, 0, 1).applyQuaternion(o.quaternion);
 			const up = new o.position.constructor(0, 1, 0).applyQuaternion(o.quaternion);
@@ -102,11 +102,11 @@ h.run(async () => {
 		}, carId);
 	const drive = (throttle, steerValue) =>
 		A.page.evaluate(
-			([id, t, s]) => window.__stores.moduleSDK.applyModuleMessage({ moduleId: 'car', op: 'drive', carId: id, throttle: t, steer: s }),
+			([id, t, s]) => window.__tp.test.v1.moduleSDK.applyModuleMessage({ moduleId: 'car', op: 'drive', carId: id, throttle: t, steer: s }),
 			[carId, throttle, steerValue]
 		);
-	await A.page.evaluate(() => window.__stores.physics.toggleSimulation());
-	await h.eventually(() => A.page.evaluate(() => window.__stores.physics.isInitiator()), (v) => v === true, 'simulation running', 15000);
+	await A.page.evaluate(() => window.__tp.test.v1.physics.toggleSimulation());
+	await h.eventually(() => A.page.evaluate(() => window.__tp.test.v1.physics.isInitiator()), (v) => v === true, 'simulation running', 15000);
 	await A.page.waitForTimeout(1500);
 	const p0 = await pose();
 	await drive(1, 0);
@@ -126,7 +126,7 @@ h.run(async () => {
 	h.check(turn < 0, `steer right (D) turns right: facing +Z, toward -X (heading change ${turn.toFixed(2)} < 0)`);
 	h.check(p2.up > 0.8 && p2.p.every(Number.isFinite), `the car stays upright through the turn (up ${p2.up.toFixed(2)})`);
 	await drive(0, 0);
-	await A.page.evaluate(() => window.__stores.physics.stopSimulation());
+	await A.page.evaluate(() => window.__tp.test.v1.physics.stopSimulation());
 
 	await h.finish(browser);
 });

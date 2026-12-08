@@ -6,7 +6,7 @@
 // room holds no flow node).
 const h = require('./helpers.cjs');
 const inPage = (page, body, arg) =>
-	page.evaluate(([src, a]) => Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'arg', src)(window.__stores, window.__stores.audioDevices, window.__stores.audioPatch, a), [body, arg ?? null]);
+	page.evaluate(([src, a]) => Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'arg', src)(window.__tp?.test.v1, window.__tp.test.v1.audioDevices, window.__tp.test.v1.audioPatch, a), [body, arg ?? null]);
 const SILENT = 0.001;
 /** a SECOND module on a page the helper already used: the authoring script's own sequence -
  * open the manager, the User tab, the real zip, wait for the id, close */
@@ -14,13 +14,13 @@ const installZip = async (peer, id) => {
 	const fs = require('fs');
 	const path = require('path');
 	const zip = path.join(__dirname, '..', id + '.zip');
-	await peer.page.evaluate(() => window.__stores.modulesOpen.set(true));
+	await peer.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(true));
 	await peer.page.waitForTimeout(400);
 	await peer.page.getByRole('tab', { name: /^User/ }).click();
 	await peer.page.waitForTimeout(200);
 	await peer.page.locator('#install-module-zip').setInputFiles({ name: id + '.zip', mimeType: 'application/zip', buffer: fs.readFileSync(zip) });
-	await peer.page.waitForFunction((want) => window.__stores.moduleSDK.loadedModules.some((m) => m.id === want), id, { timeout: 20000 });
-	await peer.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await peer.page.waitForFunction((want) => window.__tp.test.v1.moduleSDK.loadedModules.some((m) => m.id === want), id, { timeout: 20000 });
+	await peer.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 	await peer.page.waitForTimeout(300);
 	h.check(true, id + ' installs from its real zip (second module on the page)');
 };
@@ -56,7 +56,7 @@ h.run(async () => {
 	await installZip(B, 'music-fx');
 	// the templates modal's own path: importSessionZip stores the payload as a session,
 	// requestLoadSession loads it (the peer-consent flow, immediate with no peers)
-	await B.page.evaluate((arr) => { window.__importResult = 'pending'; window.__stores.sessions.importSessionZip(new Uint8Array(arr).buffer).then(async (p) => { if (!p) return (window.__importResult = 'cancelled'); await window.__stores.sessions.requestLoadSession(p.id); window.__importResult = 'applied'; }).catch((e) => (window.__importResult = 'error ' + e)); }, bytes);
+	await B.page.evaluate((arr) => { window.__importResult = 'pending'; window.__tp.test.v1.sessions.importSessionZip(new Uint8Array(arr).buffer).then(async (p) => { if (!p) return (window.__importResult = 'cancelled'); await window.__tp.test.v1.sessions.requestLoadSession(p.id); window.__importResult = 'applied'; }).catch((e) => (window.__importResult = 'error ' + e)); }, bytes);
 	// a format confirm may sit in front of the import: accept whatever dialog appears
 	for (let i = 0; i < 20; i++) {
 		const r = await B.page.evaluate(() => window.__importResult);
@@ -82,7 +82,7 @@ h.run(async () => {
 
 	console.log('\n=== 3. a peer WITHOUT the modules is asked for them by name ===');
 	const C = await h.setupPage(browser, 'C', { audio: true });
-	await C.page.evaluate((arr) => { window.__importResult = 'pending'; window.__stores.sessions.importSessionZip(new Uint8Array(arr).buffer).then((p) => (window.__importResult = p ? 'applied' : 'cancelled')); }, bytes);
+	await C.page.evaluate((arr) => { window.__importResult = 'pending'; window.__tp.test.v1.sessions.importSessionZip(new Uint8Array(arr).buffer).then((p) => (window.__importResult = p ? 'applied' : 'cancelled')); }, bytes);
 	// the format confirm (if any) comes first; the module prompt has its own Install button
 	for (let i = 0; i < 20; i++) {
 		if ((await C.page.locator('#confirm-dialog-install').count()) > 0) break;
@@ -91,7 +91,7 @@ h.run(async () => {
 		await C.page.waitForTimeout(400);
 	}
 	h.check((await C.page.locator('#confirm-dialog-install').count()) === 1, '3.1 the module prompt appears before anything is touched');
-	const text = await C.page.evaluate(() => new Promise((r) => window.__stores.confirmDialog.confirmDialog.subscribe((d) => r(d?.message ?? ''))()));
+	const text = await C.page.evaluate(() => new Promise((r) => window.__tp.test.v1.confirmDialog.confirmDialog.subscribe((d) => r(d?.message ?? ''))()));
 	h.check(/music-lab/.test(text) && /music-fx/.test(text), '3.2 and names BOTH modules (' + JSON.stringify(text.slice(0, 100)) + ')');
 	await C.page.locator('#confirm-dialog-cancel').click();
 	await h.eventually(() => C.page.evaluate(() => window.__importResult), (v) => v === 'cancelled', '3.3 Cancel is a silent no-op');

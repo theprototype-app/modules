@@ -30,7 +30,7 @@ const phaseOf = (page) => page.evaluate(() => window.__football.game.phase());
 const posOf = (page, uuid) =>
 	page.evaluate((uuid) => {
 		let g = null;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		return g?.getObjectByProperty('uuid', uuid)?.position.toArray() ?? null;
 	}, uuid);
 /** a knock probe swept along +x through the ball's CURRENT position — core's feedProbe */
@@ -38,10 +38,10 @@ const hitBall = (page, uuid, speed = 4) =>
 	page.evaluate(
 		({ uuid, speed }) => {
 			let g = null;
-			window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			const o = g?.getObjectByProperty('uuid', uuid);
 			if (!o) return { hits: 0, armed: false };
-			const k = window.__stores.knock;
+			const k = window.__tp.test.v1.knock;
 			const id = 'fm-' + Math.random().toString(36).slice(2, 6);
 			k.dropProbe(id);
 			const [bx, by, bz] = o.position.toArray();
@@ -62,17 +62,17 @@ const hitBall = (page, uuid, speed = 4) =>
 	);
 /** throw the ball (initiator) — through the centre first: the goal detector is an ENTER edge */
 const into = async (page, uuid, pos) => {
-	await page.evaluate(({ uuid, y }) => window.__stores.physics.applyThrow({ uuid, pos: [0, y, 0], rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }), { uuid, y: pos[1] });
+	await page.evaluate(({ uuid, y }) => window.__tp.test.v1.physics.applyThrow({ uuid, pos: [0, y, 0], rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }), { uuid, y: pos[1] });
 	await page.waitForTimeout(300);
-	await page.evaluate(({ uuid, pos }) => window.__stores.physics.applyThrow({ uuid, pos, rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }), { uuid, pos });
+	await page.evaluate(({ uuid, pos }) => window.__tp.test.v1.physics.applyThrow({ uuid, pos, rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }), { uuid, pos });
 };
 const setRules = (page, patch) =>
 	page.evaluate((patch) => {
 		let graphs = null;
-		window.__stores.flowGraphs.subscribe((g) => (graphs = g))();
+		window.__tp.test.v1.flowGraphs.subscribe((g) => (graphs = g))();
 		for (const [graphId, graph] of Object.entries(graphs ?? {}))
 			for (const n of graph.nodes ?? []) if (n.type === 'fbrules') {
-				window.__stores.nodesHandler.setNodeData(n.id, patch, graphId);
+				window.__tp.test.v1.nodesHandler.setNodeData(n.id, patch, graphId);
 				return true;
 			}
 		return false;
@@ -91,7 +91,7 @@ run(async () => {
 	const redGate = names['Red gate'];
 	const blueGate = names['Blue gate'];
 	await A.page.evaluate(() =>
-		window.__stores.scenePhysics.setScenePhysics({
+		window.__tp.test.v1.scenePhysics.setScenePhysics({
 			gravity: 0, ground: { enabled: false }, damping: { linear: 1.2, angular: 0.5 }, ccd: true,
 			knock: { enabled: true, gain: 1, maxSpeed: 10, spin: 0.8 }, play: { interaction: 'grab', grounded: false, simOnPlay: true }
 		})
@@ -101,7 +101,7 @@ run(async () => {
 	await eventually(() => snap(B.page), (s) => s?.ball === ball && Object.keys(s.gates).length === 2, '0.2 B: the pitch and its graph replicated', 30000);
 	// A plays first and steps the world (the authority); B follows
 	await A.page.locator('#play-button').click();
-	await eventually(() => A.page.evaluate(() => { let v; window.__stores.physics.simulating.subscribe((x) => (v = x))(); return v; }), (v) => v === true, '0.3 A simulates (simOnPlay)', 20000);
+	await eventually(() => A.page.evaluate(() => { let v; window.__tp.test.v1.physics.simulating.subscribe((x) => (v = x))(); return v; }), (v) => v === true, '0.3 A simulates (simOnPlay)', 20000);
 	await B.page.locator('#play-button').click();
 	await eventually(() => snap(A.page), (s) => s?.authority === true, '0.4 A is the match authority');
 	const redPos = await posOf(A.page, redGate);

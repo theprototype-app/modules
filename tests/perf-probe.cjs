@@ -33,23 +33,23 @@ const MODULES = GAME === 'dungeon' ? ['dungeon', 'dungeon-realms'] : [GAME];
 
 async function installZip(peer, id) {
 	const bytes = fs.readFileSync(path.join(ZIPS, id + '.zip'));
-	await peer.page.evaluate(() => window.__stores.modulesOpen.set(true));
+	await peer.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(true));
 	await peer.page.waitForTimeout(400);
 	await peer.page.getByRole('tab', { name: /^User/ }).click();
 	await peer.page.waitForTimeout(200);
 	await peer.page.locator('#install-module-zip').setInputFiles({ name: id + '.zip', mimeType: 'application/zip', buffer: bytes });
 	for (let i = 0; i < 80; i++) {
-		const ids = await peer.page.evaluate(() => window.__stores.moduleSDK.loadedModules.map((m) => m.id));
+		const ids = await peer.page.evaluate(() => window.__tp.test.v1.moduleSDK.loadedModules.map((m) => m.id));
 		if (ids.includes(id)) break;
 		await peer.page.waitForTimeout(250);
 	}
-	await peer.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await peer.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 	await peer.page.waitForTimeout(300);
 }
 
 /** the page-side sampler: wraps renderer.render, counts per display frame */
 const SAMPLER = () => {
-	const s = window.__stores;
+	const s = window.__tp?.test.v1;
 	let r;
 	s.globalRenderer.subscribe((v) => (r = v))();
 	const P = (window.__probe = { frames: [], cur: { calls: 0, tris: 0, maxCalls: 0, maxTris: 0 }, last: 0, on: false });
@@ -77,7 +77,7 @@ const SAMPLER = () => {
 
 /** scene inventory: lights, shadow casters, textures (MB estimate) */
 const INVENTORY = () => {
-	const s = window.__stores;
+	const s = window.__tp?.test.v1;
 	let scene, r;
 	s.globalScene.subscribe((v) => (scene = v))();
 	s.globalRenderer.subscribe((v) => (r = v))();
@@ -120,7 +120,7 @@ const INVENTORY = () => {
 
 /** the dungeon walk: the longest BFS path of the published raster, from the entrance */
 const DUNGEON_PATH = () => {
-	const scene = (() => { let v; window.__stores.globalScene.subscribe((x) => (v = x))(); return v; })();
+	const scene = (() => { let v; window.__tp.test.v1.globalScene.subscribe((x) => (v = x))(); return v; })();
 	const g = scene.getObjectByName('dungeon-module');
 	const p = g?.userData?.play;
 	if (!p) return null;
@@ -149,7 +149,7 @@ const DUNGEON_PATH = () => {
 	for (let i = last; i >= 0; i = prev[i]) cells.push([(i % W) + minX + 0.5, ((i / W) | 0) + minY + 0.5]);
 	cells.reverse();
 	// the Kit group's local frame -> world
-	const THREE = window.__stores.THREE;
+	const THREE = window.__tp.test.v1.THREE;
 	g.updateWorldMatrix(true, false);
 	return cells.map(([x, z]) => new THREE.Vector3(x, 0, z).applyMatrix4(g.matrixWorld).toArray());
 };
@@ -157,8 +157,8 @@ const DUNGEON_PATH = () => {
 /** move the play camera along `pts` at `speed` m/s every frame (window.__walk) */
 const WALK = ({ pts, speed }) => {
 	let cam;
-	window.__stores.playerCam.subscribe((v) => (cam = v))();
-	const THREE = window.__stores.THREE;
+	window.__tp.test.v1.playerCam.subscribe((v) => (cam = v))();
+	const THREE = window.__tp.test.v1.THREE;
 	const W = (window.__walk = { on: true, d: 0, last: 0, laps: 0 });
 	const seg = [];
 	let total = 0;
@@ -207,11 +207,11 @@ async function run() {
 	const browser = await launch({ args: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] });
 	const A = await setupPage(browser, 'A', { context: { viewport: { width: 1280, height: 720 } } });
 	for (const id of MODULES) await installZip(A, id);
-	const loaded = await A.page.evaluate(() => window.__stores.moduleSDK.loadedModules.map((m) => m.id + '@' + m.version));
+	const loaded = await A.page.evaluate(() => window.__tp.test.v1.moduleSDK.loadedModules.map((m) => m.id + '@' + m.version));
 	console.log('modules: ' + loaded.join(', '));
 	const bytes = fs.readFileSync(TPSCENE);
 	await A.page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		const payload = await s.sessions.readSessionZip(new Uint8Array(arr).buffer);
 		await s.sessions.applySession(payload, { backup: false });
 	}, Array.from(bytes));
@@ -234,10 +234,10 @@ async function run() {
 			const fb = window.__football;
 			const uuid = fb?.game?.config?.ballUuid;
 			if (!uuid) return;
-			const g = (() => { let v; window.__stores.objectsGroup.subscribe((x) => (v = x))(); return v; })();
+			const g = (() => { let v; window.__tp.test.v1.objectsGroup.subscribe((x) => (v = x))(); return v; })();
 			const ball = g.getObjectByProperty('uuid', uuid);
 			fb.game.onHit?.({ uuid, by: '', local: true, at: Date.now() });
-			window.__stores.physics.applyImpulse?.(uuid, [0.6, 0.2, -1.2]);
+			window.__tp.test.v1.physics.applyImpulse?.(uuid, [0.6, 0.2, -1.2]);
 			return !!ball;
 		});
 	}

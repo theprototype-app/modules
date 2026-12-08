@@ -17,7 +17,7 @@ function snap(page) {
 	return page.evaluate(
 		() =>
 			new Promise((resolve) => {
-				window.__stores.globalScene.subscribe((scene) => {
+				window.__tp.test.v1.globalScene.subscribe((scene) => {
 					const kitGroup = scene?.getObjectByName('dungeon-module');
 					const overlay = scene?.getObjectByName('dungeon-realms');
 					const game = overlay?.userData?._dr?.game ?? null;
@@ -110,14 +110,14 @@ run(async () => {
 
 	// node families present in the palette
 	const groups = await A.page.evaluate(
-		() => new Promise((r) => window.__stores.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
+		() => new Promise((r) => window.__tp.test.v1.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
 	);
 	const realms = groups.find(([name]) => name === 'Dungeon Realms');
 	const kit = groups.find(([name]) => name === 'Dungeon Kit');
 	check(!!realms && realms[1] === 7, 'node palette has "Dungeon Realms" with 7 nodes — rules, menu, prop, value, rows, button, event (' + JSON.stringify(realms) + ')');
 	check(!!kit && kit[1] === 1, 'node palette has "Dungeon Kit" with its Dungeon node');
 	const retired = await A.page.evaluate(
-		() => new Promise((r) => window.__stores.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.some((x) => x.items.some((i) => i.type === 'drhud' || i.type === 'drdungeon'))))())
+		() => new Promise((r) => window.__tp.test.v1.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.some((x) => x.items.some((i) => i.type === 'drhud' || i.type === 'drdungeon'))))())
 	);
 	check(!retired, 'the drhud and drdungeon nodes are GONE (deleted, not ported)');
 
@@ -127,7 +127,7 @@ run(async () => {
 	await A.page.evaluate(
 		() =>
 			new Promise((resolve) => {
-				window.__stores.moduleSDK.moduleMenuItems.subscribe((items) => {
+				window.__tp.test.v1.moduleSDK.moduleMenuItems.subscribe((items) => {
 					items.find((item) => item.moduleId === 'dungeon-realms' && item.label === 'Generate dungeon')?.action();
 					resolve();
 				})();
@@ -168,10 +168,10 @@ run(async () => {
 	const startB = await waitFor(() => calls(B.page), (c) => c.some((x) => x.fn === 'setSpawn' && x.teleport), 'B: the replicated start moves B to the start too (setSpawn teleport)');
 	const spawnA = startA.filter((x) => x.fn === 'setSpawn' && x.teleport).pop();
 	const spawnB = startB.filter((x) => x.fn === 'setSpawn' && x.teleport).pop();
-	const entrance = await A.page.evaluate(() => { let sc; window.__stores.globalScene.subscribe((v) => (sc = v))(); const r = sc.getObjectByName('dungeon-module').userData.play.rooms[0]; return [r.cx, r.cz]; });
+	const entrance = await A.page.evaluate(() => { let sc; window.__tp.test.v1.globalScene.subscribe((v) => (sc = v))(); const r = sc.getObjectByName('dungeon-module').userData.play.rooms[0]; return [r.cx, r.cz]; });
 	check(!!spawnA && spawnA.position[1] === 0 && Math.hypot(spawnA.position[0] - entrance[0], spawnA.position[2] - entrance[1]) < 1.2 && typeof spawnA.yaw === 'number', 'A: Start -> api.setSpawn(entrance hall, yaw, {teleport: true}) — feet on the floor (' + spawnA?.position.map((v) => v.toFixed(1)).join(', ') + ')');
 	check(!!spawnB && Math.hypot(spawnB.position[0] - spawnA.position[0], spawnB.position[2] - spawnA.position[2]) > 0.5, '  P2 (B) starts BESIDE P1, not inside them');
-	const standOk = await A.page.evaluate((p) => { let sc; window.__stores.globalScene.subscribe((v) => (sc = v))(); return window.__stores.dungeonPlay.walkable(sc.getObjectByName('dungeon-module').userData.play, p[0], p[2], 0.3); }, spawnA.position);
+	const standOk = await A.page.evaluate((p) => { let sc; window.__tp.test.v1.globalScene.subscribe((v) => (sc = v))(); return window.__tp.test.v1.dungeonPlay.walkable(sc.getObjectByName('dungeon-module').userData.play, p[0], p[2], 0.3); }, spawnA.position);
 	check(standOk, '  the start is standable ground on the app\'s own walker');
 	check(startA.some((x) => x.fn === 'announce' && x.text === 'Floor 1') && startA.some((x) => x.fn === 'music' && x.name === 'dungeon') && startA.some((x) => x.fn === 'sound' && x.name === 'success'), 'A: the start plays "success", the dungeon music and a "Floor 1" banner (' + startA.map((x) => x.fn + (x.name ? ':' + x.name : x.text ? ':' + x.text : '')).join(' ') + ')');
 
@@ -216,9 +216,9 @@ run(async () => {
 	await A.page.evaluate(
 		() =>
 			new Promise((resolve) => {
-				window.__stores.globalScene.subscribe((scene) => {
+				window.__tp.test.v1.globalScene.subscribe((scene) => {
 					const ring = scene.getObjectByName('dungeon-realms').getObjectByName('dr-portal-up').children[0];
-					resolve(window.__stores.moduleSDK.moduleClickHandlers.some((handler) => handler(ring)));
+					resolve(window.__tp.test.v1.moduleSDK.moduleClickHandlers.some((handler) => handler(ring)));
 				})();
 			})
 	);
@@ -233,7 +233,7 @@ run(async () => {
 	for (const [peer, from, label] of [[A, beforeTravelA, 'A'], [B, beforeTravelB, 'B']]) {
 		const c = await waitFor(() => calls(peer.page, from), (c) => c.some((x) => x.fn === 'setSpawn' && x.teleport), label + ': floor 2 -> setSpawn(teleport) to its start');
 		const sp = c.filter((x) => x.fn === 'setSpawn').pop();
-		const down = await peer.page.evaluate(() => { let sc; window.__stores.globalScene.subscribe((v) => (sc = v))(); const d = sc.getObjectByName('dungeon-module').userData.play.portals.find((p) => p.kind === 'down'); return [d.wx, d.wz]; });
+		const down = await peer.page.evaluate(() => { let sc; window.__tp.test.v1.globalScene.subscribe((v) => (sc = v))(); const d = sc.getObjectByName('dungeon-module').userData.play.portals.find((p) => p.kind === 'down'); return [d.wx, d.wz]; });
 		const off = Math.hypot(sp.position[0] - down[0], sp.position[2] - down[1]);
 		check(off > 1.05 && off < 2.6, '  ' + label + ': beside floor 2\'s down portal, stepped off its ring (' + off.toFixed(2) + ' m)');
 		check(c.some((x) => x.fn === 'sound' && x.name === 'levelup') && c.some((x) => x.fn === 'announce' && x.text === 'Floor 2'), '  ' + label + ': "levelup" + announce("Floor 2")');
@@ -242,7 +242,7 @@ run(async () => {
 	const stepsFrom = await callCount(A.page);
 	await A.page.evaluate(async () => {
 		let cam;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
 		for (let i = 0; i < 40; i++) {
 			cam.position.x += 0.1;
 			await new Promise((r) => requestAnimationFrame(r));
@@ -259,9 +259,9 @@ run(async () => {
 	await eventually(() => calls(A.page), (c) => c.some((x) => x.fn === 'musicStop'), 'A leaves play: the dungeon music stops');
 	// Interact is a game view (C1: VR's Play enters Interact): music on, the vault closed, gems live
 	const interactFrom = await callCount(A.page);
-	await A.page.evaluate(() => window.__stores.editorMode.set('interact'));
+	await A.page.evaluate(() => window.__tp.test.v1.editorMode.set('interact'));
 	await eventually(
-		() => A.page.evaluate(() => { let sc; window.__stores.globalScene.subscribe((v) => (sc = v))(); return { playing: window.__dungeonRealms.game.isPlaying(), vault: !!sc.getObjectByName('dk-ceiling')?.visible }; }),
+		() => A.page.evaluate(() => { let sc; window.__tp.test.v1.globalScene.subscribe((v) => (sc = v))(); return { playing: window.__dungeonRealms.game.isPlaying(), vault: !!sc.getObjectByName('dk-ceiling')?.visible }; }),
 		(v) => v.playing && v.vault,
 		'Interact counts as a game view: Realms plays and the Kit closes its vault'
 	);
@@ -271,7 +271,7 @@ run(async () => {
 	await A.page.evaluate(() => (window.__dungeonRealms.api.music.current = () => null));
 	await eventually(() => calls(A.page, replayFrom), (c) => c.some((x) => x.fn === 'music' && x.name === 'dungeon'), '  core stopped the music under it (current() = null): Realms starts it again');
 	await A.page.evaluate(() => (window.__dungeonRealms.api.music.current = () => 'dungeon'));
-	await A.page.evaluate(() => window.__stores.editorMode.set('edit'));
+	await A.page.evaluate(() => window.__tp.test.v1.editorMode.set('edit'));
 	await eventually(() => A.page.evaluate(() => window.__dungeonRealms.game.isPlaying()), (v) => v === false, '  back in Edit: not a game view');
 	const C = await setupPageQuiet(browser, 'C', [A, B]);
 	await installModule(C, 'dungeon');

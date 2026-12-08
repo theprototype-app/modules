@@ -26,7 +26,7 @@ const THROTTLE = Number(process.env.PERF_THROTTLE || 4);
 
 const headset = (page) =>
 	page.evaluate(() => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.isVRMode.set(true);
 		s.editorMode.set('interact');
 		const api = window.__waves.api;
@@ -37,7 +37,7 @@ const headset = (page) =>
 const aim = (page, hand, from, to, trigger) =>
 	page.evaluate(
 		({ hand, from, to, trigger }) => {
-			const T = window.__stores.THREE;
+			const T = window.__tp.test.v1.THREE;
 			const dir = new T.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
 			const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, -1), dir);
 			window.__hand[hand] = { position: from, quaternion: q.toArray(), trigger, gripped: false };
@@ -49,7 +49,7 @@ const run = (page) => page.evaluate(() => { const s = window.__waves.snapshot()[
 /** the static reading: everything but the frame times */
 const reading = (page) =>
 	page.evaluate(async () => {
-		const S = window.__stores;
+		const S = window.__tp?.test.v1;
 		const T = S.THREE;
 		const get = (store) => { let v; store.subscribe((x) => (v = x))(); return v; };
 		const renderer = get(S.globalRenderer);
@@ -97,7 +97,7 @@ async function frames(page, seconds) {
 	const cdp = await page.context().newCDPSession(page);
 	await cdp.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
 	const out = await page.evaluate(async (seconds) => {
-		const tasks = window.__stores.moduleSDK.moduleFrameTasks;
+		const tasks = window.__tp.test.v1.moduleSDK.moduleFrameTasks;
 		// time every module frame task for the window (restored after)
 		const orig = tasks.slice();
 		let taskMs = 0;
@@ -139,14 +139,14 @@ h.run(async () => {
 	await h.installModule(A, process.env.WAVES_ZIP || 'waves', 'waves');
 	const bytes = fs.readFileSync(SCENE);
 	await A.page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, Array.from(bytes));
 	await A.page.waitForTimeout(2500);
 	await h.eventually(() => A.page.evaluate(() => window.__waves.assets.status()), (s) => Object.values(s).every((v) => v === 'ready'), 'the Meshy models loaded', 40000);
 	if (process.env.QUALITY) await A.page.evaluate((q) => window.__waves.prefs.set({ quality: q }), process.env.QUALITY);
 
-	await A.page.evaluate(() => window.__stores.playMode.requestPlay());
+	await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
 	await A.page.waitForTimeout(800);
 	await headset(A.page);
 	await A.page.waitForTimeout(400);

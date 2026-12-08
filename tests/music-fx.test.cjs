@@ -22,10 +22,10 @@ const inPage = (page, body, arg) =>
 	page.evaluate(
 		([src, a]) =>
 			Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'eng', 'arg', src)(
-				window.__stores,
-				window.__stores.audioDevices,
-				window.__stores.audioPatch,
-				window.__stores.audioEngine,
+				window.__tp?.test.v1,
+				window.__tp.test.v1.audioDevices,
+				window.__tp.test.v1.audioPatch,
+				window.__tp.test.v1.audioEngine,
 				a
 			),
 		[body, arg ?? null]
@@ -205,7 +205,7 @@ const tail = (peer, uuid, from, to) =>
 		};
 		const before = rmsNow();
 		const t0 = performance.now();
-		window.__stores.audioDevices.setDeviceParam(arg.uuid, 'gain', 0);
+		window.__tp.test.v1.audioDevices.setDeviceParam(arg.uuid, 'gain', 0);
 		let tailPeak = 0;
 		let samples = 0;
 		while (performance.now() - t0 < arg.to) {

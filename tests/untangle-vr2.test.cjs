@@ -53,7 +53,7 @@ const setHands = (page, hands) => {
 };
 const aimPose = (page, from, to, trigger) =>
 	page.evaluate(({ from, to, trigger }) => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const d = new THREE.Vector3(...to).sub(new THREE.Vector3(...from)).normalize();
 		return { position: from, quaternion: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), d).toArray(), trigger };
 	}, { from, to, trigger });
@@ -69,7 +69,7 @@ async function press(page, from, to) {
 /** one frame of core's VR game panel with a head standing on the spawn, facing the board */
 const panelFrame = (page, head) =>
 	page.evaluate((head) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		const THREE = s.THREE;
 		return s.gameKit.vrGamePanel.vrGamePanelFrame({
 			head: { position: new THREE.Vector3(...head), quaternion: new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, 0, 'YXZ')) },
@@ -77,16 +77,16 @@ const panelFrame = (page, head) =>
 			dt: 1 / 72
 		});
 	}, head);
-const setGame = (page, st) => page.evaluate((st) => window.__stores.gameState.setGameState(st), st);
-const gameNow = (page) => page.evaluate(() => { let v; window.__stores.gameState.gameState.subscribe((x) => (v = x))(); return v?.state ?? v; });
+const setGame = (page, st) => page.evaluate((st) => window.__tp.test.v1.gameState.setGameState(st), st);
+const gameNow = (page) => page.evaluate(() => { let v; window.__tp.test.v1.gameState.gameState.subscribe((x) => (v = x))(); return v?.state ?? v; });
 
 /** SHOTS=<dir>: a picture from the spawn's eyes (evidence, never asserted) */
 async function shot(page, name, eye, target) {
 	if (!process.env.SHOTS) return;
 	await page.evaluate(({ eye, target }) => {
 		let cam, controls;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
-		window.__stores.orbitControls.subscribe((v) => (controls = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.orbitControls.subscribe((v) => (controls = v))();
 		cam.position.set(...eye);
 		controls.target.set(...target);
 		controls.update();
@@ -108,7 +108,7 @@ async function shot(page, name, eye, target) {
 async function eyeShot(page, name, eye, target) {
 	if (!process.env.SHOTS) return;
 	const png = await page.evaluate(({ eye, target }) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		const THREE = s.THREE;
 		let renderer, scene;
 		s.globalRenderer.subscribe((v) => (renderer = v))();
@@ -160,7 +160,7 @@ run(async () => {
 	const bytes = Array.from(fs.readFileSync(TPSCENE));
 	console.log('  scene ' + TPSCENE + ' (' + bytes.length + ' B)');
 	await A.page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, bytes);
 	await eventually(() => state(A.page), (s) => s.nodeOwned && Math.abs(s.board.radius - 0.85) < 1e-9 && Math.abs(s.board.boardY - 1.4) < 1e-9, 'T.1 the template board: radius 0.85 at chest height 1.4 (the node\'s pose)', 20000);
@@ -170,14 +170,14 @@ run(async () => {
 	check(!!sp && sp.vrOnly === true && Math.abs(sp.position[2] - 1.35) < 1e-6 && Math.abs(sp.position[0]) < 1e-6 && sp.yaw === 0, 'T.4 ...1.35 m in front of the board, centred, facing it, VR-only (' + JSON.stringify(sp) + ')');
 	const resolved = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
-		return window.__stores.playSettings.resolvePlaySettings(scene);
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
+		return window.__tp.test.v1.playSettings.resolvePlaySettings(scene);
 	});
 	check(JSON.stringify(resolved.spawn?.position) === JSON.stringify(sp?.position), 'T.5 core resolves THAT spawn (the module publisher) (' + JSON.stringify(resolved.spawn) + ')');
 	const k1 = resolved.locomotion?.worldGrab === true;
 	// evidence: the template as a desktop player sees it (the def's view), the board and the globe
 	if (process.env.SHOTS) {
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('interact'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('interact'));
 		await shot(A.page, 'desktop-2d', [0, 1.55, 3.6], [0, 1.4, 0]);
 		await A.page.evaluate(() => window.__untangle.select(1, '3d'));
 		await A.page.waitForTimeout(400);
@@ -194,8 +194,8 @@ run(async () => {
 	const HAND = [0.22, EYE[1] - 0.4, EYE[2] - 0.25];
 	const AWAY = [0, 6, 6];
 	await A.page.evaluate(() => {
-		window.__stores.objectActions.setEditorMode('interact');
-		window.__stores.isVRMode.set(true);
+		window.__tp.test.v1.objectActions.setEditorMode('interact');
+		window.__tp.test.v1.isVRMode.set(true);
 	});
 	await setHands(A.page, { right: await aimPose(A.page, HAND, AWAY, false), left: await aimPose(A.page, AWAY, [0, 7, 7], false) });
 	await setGame(A.page, 'menu');
@@ -206,7 +206,7 @@ run(async () => {
 	await eventually(() => menuOf(A.page), (m) => m.at === 'panel' && m.visible, 'L.1 the module\'s level picker is drawn ON core\'s panel (it was a blank hole: the level grid is module DOM)', 4000);
 	const m1 = await menuOf(A.page);
 	const fit = await A.page.evaluate(() => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		const THREE = s.THREE;
 		const k = s.gameKit.vrGamePanel;
 		const surf = k.vrGameSurface('vr-game-panel');
@@ -234,7 +234,7 @@ run(async () => {
 	// picker's amber, not core's panel backdrop. Both sit at core's overlay order on a K2 core, so
 	// three draws the nearer ORIGIN last — the picker lost that tie on a Quest (vrmenu SORT_LEAD).
 	const looks = await A.page.evaluate(({ eye }) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		const THREE = s.THREE;
 		let renderer, scene;
 		s.globalRenderer.subscribe((v) => (renderer = v))();
@@ -353,9 +353,9 @@ run(async () => {
 		// clear); before it, the bar's own depthTest-off + an order under core's panels (1000)
 		check(bp.depthTest === false && (bp.coreOverlay ? bp.renderOrder >= 1000 : bp.renderOrder > 0 && bp.renderOrder < 1000), 'U4.' + md + '.3 ...drawn over the scene (depthTest off; renderOrder ' + bp.renderOrder + (bp.coreOverlay ? ', core\'s overlay panel' : ', under core\'s panels') + ')');
 		const blocked = await A.page.evaluate(({ eye, at }) => {
-			const THREE = window.__stores.THREE;
+			const THREE = window.__tp.test.v1.THREE;
 			let root;
-			window.__stores.objectsGroup.subscribe((v) => (root = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (root = v))();
 			const from = new THREE.Vector3(...eye);
 			const dir = new THREE.Vector3(...at).sub(from);
 			const far = dir.length();
@@ -367,7 +367,7 @@ run(async () => {
 	await eyeShot(A.page, 'vr-bar-globe', EYE, [0, 1.0, 0]);
 	// the render probe: a red box between the eye and the bar
 	const probe = await A.page.evaluate(async ({ eye }) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		const THREE = s.THREE;
 		let renderer, scene;
 		s.globalRenderer.subscribe((v) => (renderer = v))();
@@ -416,9 +416,9 @@ run(async () => {
 	// a raycast WITHOUT a camera over the whole board (what core's VR frame does to module content)
 	// never throws — a THREE.Sprite throws there, which aborted core's controller update (U1)
 	const thrown = await A.page.evaluate(() => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		let sc;
-		window.__stores.globalScene.subscribe((v) => (sc = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (sc = v))();
 		const g = sc.getObjectByName('untangle-module');
 		const errs = [];
 		for (const y of [0.6, 1.0, 1.4, 1.8, 2.2, 2.6]) {
@@ -428,7 +428,7 @@ run(async () => {
 				errs.push(y + ': ' + String(e).slice(0, 80));
 			}
 		}
-		return { errs, sprite: !!g.getObjectByName('untangle-hud'), coreBand: typeof window.__stores.gameKit?.vrHud?.vrHudFrame === 'function' };
+		return { errs, sprite: !!g.getObjectByName('untangle-hud'), coreBand: typeof window.__tp.test.v1.gameKit?.vrHud?.vrHudFrame === 'function' };
 	});
 	// core 1.24 (36 B12) draws the HUD in the headset, so there the sprite is never made at all
 	check(thrown.sprite === !thrown.coreBand && thrown.errs.length === 0, 'U4.7 a camera-less raycast across the board (' + (thrown.coreBand ? 'no sprite: core draws the HUD' : 'its VR sprite HUD up') + ') never throws (' + JSON.stringify(thrown.errs) + ')');
@@ -442,20 +442,20 @@ run(async () => {
 	}
 	const w = await A.page.evaluate(() => {
 		let rig;
-		window.__stores.worldRig.subscribe((v) => (rig = v))();
+		window.__tp.test.v1.worldRig.subscribe((v) => (rig = v))();
 		rig.position.set(0.3, 0, 0.2);
 		rig.rotation.set(0, -0.35, 0);
 		rig.scale.setScalar(1.5);
 		rig.updateMatrixWorld(true);
-		const g = (() => { let sc; window.__stores.globalScene.subscribe((v) => (sc = v))(); return sc.getObjectByName('untangle-module'); })();
+		const g = (() => { let sc; window.__tp.test.v1.globalScene.subscribe((v) => (sc = v))(); return sc.getObjectByName('untangle-module'); })();
 		let inRig = false;
 		for (let p = g; p; p = p.parent) if (p === rig) inRig = true;
-		return { inRig, scale: g.getWorldScale(new window.__stores.THREE.Vector3()).x };
+		return { inRig, scale: g.getWorldScale(new window.__tp.test.v1.THREE.Vector3()).x };
 	});
 	check(w.inRig && Math.abs(w.scale - 1.5) < 1e-6, 'U1.1 the board rides the world rig (turned, moved, 1.5x: world scale ' + w.scale.toFixed(3) + ')');
 	await A.page.waitForTimeout(200);
 	const tipDrag = await A.page.evaluate(async () => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const U = window.__untangle;
 		const c = new THREE.Vector3(...U.boardWorld([0, 0]));
 		const n = new THREE.Vector3(...U.boardWorld([1, 0])).sub(c).cross(new THREE.Vector3(...U.boardWorld([0, 1])).sub(c)).normalize();
@@ -485,7 +485,7 @@ run(async () => {
 	await eventually(() => B.page.evaluate(() => window.__untangle.state().positions[3]), (p) => Math.abs(p[0] - tipDrag.pos[0]) < 1e-9 && Math.abs(p[1] - tipDrag.pos[1]) < 1e-9, 'U1.4 B lands on the identical board point (the rig is LOCAL, the move is board units)');
 	await A.page.evaluate(() => {
 		let rig;
-		window.__stores.worldRig.subscribe((v) => (rig = v))();
+		window.__tp.test.v1.worldRig.subscribe((v) => (rig = v))();
 		rig.position.set(0, 0, 0);
 		rig.rotation.set(0, 0, 0);
 		rig.scale.setScalar(1);
@@ -506,8 +506,8 @@ run(async () => {
 	// ... just as in edit mode for objects" — Edit's reel (grabStickAdjust) on the board, LOCAL
 	{
 		const reelOf = () => A.page.evaluate(() => window.__untangle.reel());
-		const stickR = (x, y) => A.page.evaluate(({ x, y }) => window.__stores.inputRuntime.setVRAxes('right', x, y), { x, y });
-		const claims = () => A.page.evaluate(() => { let v; window.__stores.inputRuntime.inputClaims.subscribe((x) => (v = x))(); return [...v]; });
+		const stickR = (x, y) => A.page.evaluate(({ x, y }) => window.__tp.test.v1.inputRuntime.setVRAxes('right', x, y), { x, y });
+		const claims = () => A.page.evaluate(() => { let v; window.__tp.test.v1.inputRuntime.inputClaims.subscribe((x) => (v = x))(); return [...v]; });
 		const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 		const along = (a, b, from, to) => {
 			const d = b.map((v, i) => v - a[i]);
@@ -578,17 +578,17 @@ run(async () => {
 		const xr = require(FAKE_XR);
 		const { aheadOf } = await import(path.join(__dirname, '..', 'modules', 'untangle', 'src', 'stance.js'));
 		await A.page.evaluate(() => window.__untangle.vrSim(null));
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('edit'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('edit'));
 		await xr.install(A.page);
 		// standing at the ORIGIN — the middle of the old board, where the user found themself
 		await xr.installSpace(A.page, { head: [0, 1.6, 0], yaw: 0.8 });
-		await A.page.evaluate(() => window.__stores.vrControls.onVRSessionStart());
+		await A.page.evaluate(() => window.__tp.test.v1.vrControls.onVRSessionStart());
 		await A.page.waitForTimeout(300);
 		for (const md of ['2d', '3d']) {
 			if (md === '3d') {
 				await A.page.evaluate(() => window.__untangle.select(1, '3d'));
 				await eventually(() => state(A.page), (s) => s.mode === '3d', 'U2.3d.0 (premise) the globe');
-				await A.page.evaluate(() => window.__stores.vrControls.spawnPlayer());
+				await A.page.evaluate(() => window.__tp.test.v1.vrControls.spawnPlayer());
 				await A.page.waitForTimeout(200);
 			}
 			const head = await xr.head(A.page);
@@ -596,11 +596,11 @@ run(async () => {
 			const a = aheadOf(head, centre, { maxDeg: 15, minDist: 1.2, maxDist: 1.5, minDy: -0.6, maxDy: 0.05 });
 			check(a.ok, 'U2.' + md + ' entering VR (from inside the dots) the ' + (md === '3d' ? 'globe' : 'board') + ' is IN FRONT: ' + a.dist.toFixed(2) + ' m ahead, ' + a.deg.toFixed(1) + ' deg off the facing, ' + a.dy.toFixed(2) + ' m below the eyes (head ' + [head.x, head.y, head.z].map((v) => v.toFixed(2)) + ', yaw ' + head.yaw.toFixed(2) + ')');
 		}
-		check((await A.page.evaluate(() => { let v; window.__stores.editorMode.subscribe((x) => (v = x))(); return v; })) === 'interact', 'U2.1 a game session lands in Interact');
+		check((await A.page.evaluate(() => { let v; window.__tp.test.v1.editorMode.subscribe((x) => (v = x))(); return v; })) === 'interact', 'U2.1 a game session lands in Interact');
 		// U1 for real (contract K1): in Interact, two grips that start on no grabbable body scale the
 		// WORLD — the board rides it — and the trigger still drags a dot afterwards
 		if (k1) {
-			const rigNow = () => A.page.evaluate(() => { let r; window.__stores.worldRig.subscribe((v) => (r = v))(); return r.scale.x; });
+			const rigNow = () => A.page.evaluate(() => { let r; window.__tp.test.v1.worldRig.subscribe((v) => (r = v))(); return r.scale.x; });
 			const g0 = await rigNow();
 			await xr.pose(A.page, 'left', [-0.15, 1.3, 1.05]);
 			await xr.pose(A.page, 'right', [0.15, 1.3, 1.05]);
@@ -616,12 +616,12 @@ run(async () => {
 			}
 			await A.page.waitForTimeout(250);
 			const g1 = await rigNow();
-			const grips = await A.page.evaluate(() => ({ ...window.__stores.vrControls.vrGripDebug(), hold: window.__untangle.vr() }));
+			const grips = await A.page.evaluate(() => ({ ...window.__tp.test.v1.vrControls.vrGripDebug(), hold: window.__untangle.vr() }));
 			await xr.button(A.page, 'left', 1, false);
 			await xr.button(A.page, 'right', 1, false);
 			await A.page.waitForTimeout(250);
-			const ws = await A.page.evaluate(() => { let sc; window.__stores.globalScene.subscribe((v) => (sc = v))(); return sc.getObjectByName('untangle-module').getWorldScale(new window.__stores.THREE.Vector3()).x; });
-			const mode = await A.page.evaluate(() => { let v; window.__stores.editorMode.subscribe((x) => (v = x))(); return v; });
+			const ws = await A.page.evaluate(() => { let sc; window.__tp.test.v1.globalScene.subscribe((v) => (sc = v))(); return sc.getObjectByName('untangle-module').getWorldScale(new window.__tp.test.v1.THREE.Vector3()).x; });
+			const mode = await A.page.evaluate(() => { let v; window.__tp.test.v1.editorMode.subscribe((x) => (v = x))(); return v; });
 			check(mode === 'interact' && g1 > g0 * 1.3, 'U1.5 (K1) in Interact, spreading two grips SCALES the world during the game (x' + g0.toFixed(2) + ' -> x' + g1.toFixed(2) + ')' + (g1 > g0 * 1.3 ? '' : ' ' + JSON.stringify(grips)));
 			check(Math.abs(ws - g1) < 1e-6, 'U1.6 ...and the board scales with it (world scale ' + ws.toFixed(3) + ')');
 			check((await state(A.page)).carried === -1, 'U1.7 ...the grips grabbed no dot');
@@ -634,17 +634,17 @@ run(async () => {
 		// panel press path along a laser.
 		await A.page.evaluate(() => window.__untangle.select(1, '2d'));
 		await eventually(() => state(A.page), (s) => s.mode === '2d' && s.level === 1, 'S.0 (premise) 2D level 1');
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('interact'));
-		const hasTabs = await A.page.evaluate(() => typeof window.__stores.gameKit.gameShell.shellLevelTabs === 'function');
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('interact'));
+		const hasTabs = await A.page.evaluate(() => typeof window.__tp.test.v1.gameKit.gameShell.shellLevelTabs === 'function');
 		console.log('  the shell\'s level tabs (onLevels) in this core: ' + hasTabs);
-		const shellOpen = () => A.page.evaluate(() => { let v; window.__stores.gameKit.gameShell.shellMenu.subscribe((x) => (v = x))(); return v; });
+		const shellOpen = () => A.page.evaluate(() => { let v; window.__tp.test.v1.gameKit.gameShell.shellMenu.subscribe((x) => (v = x))(); return v; });
 		const boardIds = async () => {
 			await panelFrame(A.page, EYE);
-			return A.page.evaluate(() => window.__stores.gameKit.vrGamePanel.vrGamePanelDebug().hits['vr-game-panel'].map((x) => x.id));
+			return A.page.evaluate(() => window.__tp.test.v1.gameKit.vrGamePanel.vrGamePanelDebug().hits['vr-game-panel'].map((x) => x.id));
 		};
 		const laser = (id) =>
 			A.page.evaluate(({ id, hand }) => {
-				const s = window.__stores;
+				const s = window.__tp?.test.v1;
 				const k = s.gameKit.vrGamePanel;
 				const surf = k.vrGameSurface('vr-game-panel');
 				const rect = k.vrGamePanelDebug().hits['vr-game-panel'].find((x) => x.id === id);
@@ -666,7 +666,7 @@ run(async () => {
 		let p = await laser('shell:item:levels');
 		ids = await boardIds();
 		check(p.ok && (await shellOpen()).page === 'levels' && ids.includes('shell:level:1'), 'S.3 the laser opens Levels: the level tiles are on the board (' + JSON.stringify(p) + ')');
-		const unlocked = await A.page.evaluate(() => window.__stores.gameKit.gameShell.gameShellDebug().levels.list.filter((l) => !l.locked).length);
+		const unlocked = await A.page.evaluate(() => window.__tp.test.v1.gameKit.gameShell.gameShellDebug().levels.list.filter((l) => !l.locked).length);
 		check(ids.filter((i) => i.startsWith('shell:level:')).length === unlocked, 'S.4 every open level is a tile (' + unlocked + ')');
 		await eyeShot(A.page, 'vr-shell-levels', EYE, [0, EYE[1], EYE[2] - 2]);
 		if (hasTabs) {

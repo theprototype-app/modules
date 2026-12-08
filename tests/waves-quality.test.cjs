@@ -18,7 +18,7 @@ const SHOTS = process.env.SHOTS_DIR || '';
 
 const headset = (page) =>
 	page.evaluate(() => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.isVRMode.set(true);
 		s.editorMode.set('interact');
 		const api = window.__waves.api;
@@ -29,7 +29,7 @@ const headset = (page) =>
 const aim = (page, hand, from, to, trigger) =>
 	page.evaluate(
 		({ hand, from, to, trigger }) => {
-			const T = window.__stores.THREE;
+			const T = window.__tp.test.v1.THREE;
 			const dir = new T.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
 			const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, -1), dir);
 			window.__hand[hand] = { position: from, quaternion: q.toArray(), trigger, gripped: false };
@@ -42,7 +42,7 @@ const figures = (page) =>
 	page.evaluate(() => {
 		const w = window.__waves;
 		const eye = w.api.playerPosition();
-		const T = window.__stores.THREE;
+		const T = window.__tp.test.v1.THREE;
 		const out = [];
 		for (const f of w.avatars.figures.values()) {
 			if (!f.model.visible || f.dyingAt !== null) continue;
@@ -75,7 +75,7 @@ h.run(async () => {
 	await h.installModule(A, 'waves');
 	const bytes = fs.readFileSync(SCENE);
 	await A.page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, Array.from(bytes));
 	await A.page.waitForTimeout(2500);
@@ -83,7 +83,7 @@ h.run(async () => {
 
 	// ---- the round, from the headset board ----
 	await setQuality(A.page, 'high');
-	await A.page.evaluate(() => window.__stores.playMode.requestPlay());
+	await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
 	await A.page.waitForTimeout(800);
 	await headset(A.page);
 	await A.page.waitForTimeout(400);
@@ -174,7 +174,7 @@ h.run(async () => {
 	// ---- 31: in EDIT (where the camera draws core's helper layer 30) a stood-in capsule is NOT
 	// drawn under its figure — the stand-in layer was 30, the layer core 1.17 gave its helpers ----
 	const editDraw = await A.page.evaluate(async () => {
-		const S = window.__stores;
+		const S = window.__tp?.test.v1;
 		S.playMode.exitPlay?.();
 		S.isVRMode.set(false);
 		S.editorMode.set('edit');
@@ -196,7 +196,7 @@ h.run(async () => {
 	// ---- the look: one figure close (LOD0) and the same at LOW (LOD1), shots for a human eye ----
 	if (SHOTS) {
 		fs.mkdirSync(SHOTS, { recursive: true });
-		await A.page.evaluate(() => window.__stores.isVRMode.set(false));
+		await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(false));
 		for (const q of ['high', 'low']) {
 			await setQuality(A.page, q);
 			await A.page.waitForTimeout(700);

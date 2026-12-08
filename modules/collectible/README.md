@@ -202,10 +202,10 @@ is `perRound`, derived from the replicated round with nothing sent.
 **If you would rather read numbers than click:**
 
 ```js
-window.__stores.gameState.gameVar('gems', 0)        // the shared score
-window.__stores.peerVars.leaderboardRows('gems')    // the per-player rows
-window.__stores.flowValues                          // each node's live value
-window.__stores.isLocked.set(true)                  // enter Play without the button
+window.__tp.test.v1.gameState.gameVar('gems', 0)        // the shared score
+window.__tp.test.v1.peerVars.leaderboardRows('gems')    // the per-player rows
+window.__tp.test.v1.flowValues                          // each node's live value
+window.__tp.test.v1.isLocked.set(true)                  // enter Play without the button
 ```
 
 ## Test-flight

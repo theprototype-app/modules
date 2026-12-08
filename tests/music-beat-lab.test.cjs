@@ -14,10 +14,10 @@ const inPage = (page, body, arg) =>
 	page.evaluate(
 		([src, a]) =>
 			Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'mc', 'arg', src)(
-				window.__stores,
-				window.__stores.audioDevices,
-				window.__stores.audioPatch,
-				window.__stores.musicClock,
+				window.__tp?.test.v1,
+				window.__tp.test.v1.audioDevices,
+				window.__tp.test.v1.audioPatch,
+				window.__tp.test.v1.musicClock,
 				a
 			),
 		[body, arg ?? null]
@@ -34,7 +34,7 @@ const BEAT_MS = 500; // 120 bpm
 
 const docOf = (page, uuid) => inPage(page, 'return ad.deviceOf(ad.findDeviceObject(arg))', uuid);
 const patternOf = (page, uuid) => docOf(page, uuid).then((d) => d?.params?.pattern ?? null);
-const undoLen = (page) => page.evaluate(() => { let n = 0; window.__stores.history.undoStack.subscribe((v) => (n = v.length))(); return n; });
+const undoLen = (page) => page.evaluate(() => { let n = 0; window.__tp.test.v1.history.undoStack.subscribe((v) => (n = v.length))(); return n; });
 const bpmOf = (page) => inPage(page, 'return mc.transportNow().bpm');
 const playingOf = (page) => inPage(page, 'return mc.transportNow().playing');
 /** the click seam: the module's registered handler, called with the exact mesh the way
@@ -185,7 +185,7 @@ h.run(async () => {
 	const afterDrag = await Promise.all([patternOf(A.page, ids.d), undoLen(A.page)]);
 	h.check(afterDrag[0].split('/')[3] === '7777000000000000' && afterDrag[1] === undo1 + 1, '2.6 the whole drag is ONE write and ONE undo entry (undo ' + undo1 + ' -> ' + afterDrag[1] + ')');
 	await h.eventually(() => patternOf(B.page, ids.d), (v) => v === afterDrag[0], '2.7 replicated to B as one document');
-	await A.page.evaluate(() => window.__stores.history.undo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.undo());
 	await A.page.waitForTimeout(500);
 	const undone = await Promise.all([patternOf(A.page, ids.d), patternOf(B.page, ids.d)]);
 	h.check(undone[0].split('/')[3] === '0000000000000000' && undone[0].split('/')[1] === '0000700000000000', '2.8 one Ctrl+Z reverts the whole drag and leaves the earlier click (' + undone[0].split('/')[3] + ')');
@@ -247,10 +247,10 @@ h.run(async () => {
 	h.check(stop.took === true, '7.0 (premise) Play again stops the transport');
 	await h.eventually(() => playingOf(B.page), (v) => v === false, '7.1 stopped on B as well');
 	const dropped = await A.page.evaluate(async ({ bytes, uuid }) => {
-		const item = await window.__stores.explorer.addItemFromBytes(new Uint8Array(bytes).buffer, 'ping.wav', null);
-		const sm = window.__stores.audioDevices.findDeviceObject(uuid);
+		const item = await window.__tp.test.v1.explorer.addItemFromBytes(new Uint8Array(bytes).buffer, 'ping.wav', null);
+		const sm = window.__tp.test.v1.audioDevices.findDeviceObject(uuid);
 		const pad = sm.getObjectByName('spad-5');
-		const took = window.__stores.moduleSDK.moduleDropHandlers.some((fn) => fn(pad, { id: item.id, name: item.name, kind: 'audio', hash: item.hash }, { object: sm, hit: pad }));
+		const took = window.__tp.test.v1.moduleSDK.moduleDropHandlers.some((fn) => fn(pad, { id: item.id, name: item.name, kind: 'audio', hash: item.hash }, { object: sm, hit: pad }));
 		return { took, hash: item.hash };
 	}, { bytes: wav(), uuid: ids.sm });
 	h.check(dropped.took === true, '7.2 the module takes an audio item dropped on a pad (registerDropHandler)');

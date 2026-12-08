@@ -73,9 +73,9 @@ async function setupPage(browser, name, options = {}) {
 	// three-peer flight (untangle, dungeon-realms) at its late joiner. Same state, longer wait.
 	// (the options are the THIRD argument — passed second they were the page function's `arg`
 	// and Playwright's default 30 s applied whatever the number said)
-	await page.waitForFunction(() => window.__stores && !!window.__stores.moduleSDK, null, { timeout: 90000 });
+	await page.waitForFunction(() => window.__tp?.test.v1 && !!window.__tp.test.v1.moduleSDK, null, { timeout: 90000 });
 	const id = await page.evaluate(
-		() => new Promise((r) => window.__stores.peers.subscribe((p) => r(p?.peer?.id))())
+		() => new Promise((r) => window.__tp.test.v1.peers.subscribe((p) => r(p?.peer?.id))())
 	);
 	console.log(name + ' id: ' + id);
 	return { ctx, page, id };
@@ -98,7 +98,7 @@ async function installModule(peer, zipName, moduleId = zipName) {
 		buffer: fs.readFileSync(zip)
 	});
 	await eventually(() => loadedIds(peer.page), (ids) => ids.includes(id), id + ' installs from its real zip', 20000);
-	await peer.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await peer.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 	await peer.page.waitForTimeout(300);
 }
 
@@ -107,7 +107,7 @@ async function installModule(peer, zipName, moduleId = zipName) {
  * core's own user-modules suite still asks for a button here and times out.
  */
 async function openModules(page) {
-	await page.evaluate(() => window.__stores.modulesOpen.set(true));
+	await page.evaluate(() => window.__tp.test.v1.modulesOpen.set(true));
 	await page.waitForTimeout(400);
 	// the tab label grows a count once a module is installed ("User (1)"), so a
 	// SECOND install on the same peer must match the prefix (the author script's rule)
@@ -119,7 +119,7 @@ async function openModules(page) {
 		const seen = await page
 			.evaluate(() => {
 				let open;
-				window.__stores.modulesOpen.subscribe((v) => (open = v))();
+				window.__tp.test.v1.modulesOpen.subscribe((v) => (open = v))();
 				const dialogs = [...document.querySelectorAll('dialog[open], [role="dialog"]')].map((d) => d.id || d.getAttribute('aria-label') || d.className.slice(0, 40));
 				const toasts = [...document.querySelectorAll('.tp-toast-text')].map((x) => x.textContent.trim().slice(0, 80));
 				const tabs = [...document.querySelectorAll('[role="tab"]')].map((x) => x.textContent.trim());
@@ -134,7 +134,7 @@ async function openModules(page) {
 }
 
 const loadedIds = (page) =>
-	page.evaluate(() => window.__stores.moduleSDK.loadedModules.map((m) => m.id));
+	page.evaluate(() => window.__tp.test.v1.moduleSDK.loadedModules.map((m) => m.id));
 
 /** Connect `from` to `to` (approve on `to`), then let the mesh settle. */
 /**
@@ -172,7 +172,7 @@ async function connect(from, to, settleMs = 9000) {
 /** Run a scene command (`/create Box`) the way the app's own UI does. */
 function sceneCommand(page, command) {
 	return page.evaluate(
-		(command) => window.__stores.commandsHandler.sceneCommand(command),
+		(command) => window.__tp.test.v1.commandsHandler.sceneCommand(command),
 		command
 	);
 }
@@ -182,7 +182,7 @@ function objectNames(page) {
 	return page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.objectsGroup.subscribe((g) => r((g?.children ?? []).map((c) => c.name)))()
+				window.__tp.test.v1.objectsGroup.subscribe((g) => r((g?.children ?? []).map((c) => c.name)))()
 			)
 	);
 }
@@ -190,7 +190,7 @@ function objectNames(page) {
 /** The live toast texts. */
 function toasts(page) {
 	return page.evaluate(
-		() => new Promise((r) => window.__stores.toastStore.subscribe((t) => r(JSON.stringify(t)))())
+		() => new Promise((r) => window.__tp.test.v1.toastStore.subscribe((t) => r(JSON.stringify(t)))())
 	);
 }
 
@@ -415,8 +415,8 @@ function projectPoint(page, world) {
 	return page.evaluate(
 		(world) =>
 			new Promise((resolve) => {
-				window.__stores.globalScene.subscribe((scene) => {
-					window.__stores.globalCamera.subscribe((camera) => {
+				window.__tp.test.v1.globalScene.subscribe((scene) => {
+					window.__tp.test.v1.globalCamera.subscribe((camera) => {
 						const v = scene.position.clone().set(world[0], world[1], world[2]).project(camera);
 						resolve({
 							x: (v.x * 0.5 + 0.5) * window.innerWidth,
@@ -449,13 +449,13 @@ function run(body) {
 // Escape leaves, as before). A peer must be OUT of Play to approve a joiner.
 async function leavePlay(peer) {
 	const page = peer.page ?? peer;
-	const locked = () => page.evaluate(() => { let v; window.__stores.isLocked.subscribe((x) => (v = x))(); return v; });
+	const locked = () => page.evaluate(() => { let v; window.__tp.test.v1.isLocked.subscribe((x) => (v = x))(); return v; });
 	if ((await locked()) !== true) return true;
 	await page.keyboard.press('Escape');
 	const back = page.locator('#game-shell-menu [data-shell-item="editor"]');
 	if (await back.waitFor({ state: 'visible', timeout: 2500 }).then(() => true, () => false)) await back.click();
 	for (let i = 0; i < 20 && (await locked()) === true; i++) await page.waitForTimeout(150);
-	if ((await locked()) === true) await page.evaluate(() => window.__stores.gameKit?.gameShell?.leaveToEditor?.());
+	if ((await locked()) === true) await page.evaluate(() => window.__tp.test.v1.gameKit?.gameShell?.leaveToEditor?.());
 	for (let i = 0; i < 20 && (await locked()) === true; i++) await page.waitForTimeout(150);
 	await page.waitForTimeout(300);
 	return (await locked()) !== true;
@@ -469,11 +469,11 @@ async function leavePlay(peer) {
  * Only where the flight asserts nothing about what those pages draw during the boot.
  */
 async function setupPageQuiet(browser, name, others, options = {}) {
-	for (const peer of others) await peer.page.evaluate(() => window.__stores.overloadGuard.pauseRendering('e2e: another page boots'));
+	for (const peer of others) await peer.page.evaluate(() => window.__tp.test.v1.overloadGuard.pauseRendering('e2e: another page boots'));
 	try {
 		return await setupPage(browser, name, options);
 	} finally {
-		for (const peer of others) await peer.page.evaluate(() => window.__stores.overloadGuard.resumeRendering()).catch(() => {});
+		for (const peer of others) await peer.page.evaluate(() => window.__tp.test.v1.overloadGuard.resumeRendering()).catch(() => {});
 	}
 }
 

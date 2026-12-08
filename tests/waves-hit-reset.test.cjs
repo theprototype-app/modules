@@ -13,7 +13,7 @@ async function loadTemplate(page) {
 	if (!fs.existsSync(SCENE)) throw new Error('template not found: ' + SCENE + ' (set WAVES_TPSCENE)');
 	const bytes = fs.readFileSync(SCENE);
 	await page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, Array.from(bytes));
 	await page.waitForTimeout(2500);
@@ -21,19 +21,19 @@ async function loadTemplate(page) {
 const enemies = (page) =>
 	page.evaluate(() => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		return g.children.filter((c) => /^Enemy/.test(c.name)).map((c) => ({ name: c.name, uuid: c.uuid, pos: c.position.toArray(), visible: c.visible }));
 	});
 const gameState = (page) =>
 	page.evaluate(() => {
 		let g;
-		window.__stores.gameState.gameState.subscribe((v) => (g = v))();
+		window.__tp.test.v1.gameState.gameState.subscribe((v) => (g = v))();
 		return g?.state ?? null;
 	});
 /** the emulated headset: VR on, Interact, and a hand the flight points */
 const headset = (page, on) =>
 	page.evaluate((on) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.isVRMode.set(on);
 		s.editorMode.set(on ? 'interact' : 'edit');
 		const api = window.__waves.api;
@@ -45,7 +45,7 @@ const headset = (page, on) =>
 const aim = (page, hand, from, to, trigger) =>
 	page.evaluate(
 		({ hand, from, to, trigger }) => {
-			const T = window.__stores.THREE;
+			const T = window.__tp.test.v1.THREE;
 			const dir = new T.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
 			const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, -1), dir);
 			window.__hand[hand] = { position: from, quaternion: q.toArray(), trigger, gripped: false };
@@ -73,7 +73,7 @@ const targets = (page) =>
 		const w = window.__waves;
 		const goal = w.engine.all()[0]?.goal ?? [0, 0, 0];
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const left = (u) => {
 			const p = g.getObjectByProperty('uuid', u)?.position;
 			return p ? Math.hypot(p.x - goal[0], p.z - goal[2]) : 0;
@@ -88,16 +88,16 @@ const targets = (page) =>
 const timedPos = (page, uuid) =>
 	page.evaluate((u) => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const o = g.getObjectByProperty('uuid', u);
-		return { p: o.getWorldPosition(new window.__stores.THREE.Vector3()).toArray(), t: performance.now() / 1000 };
+		return { p: o.getWorldPosition(new window.__tp.test.v1.THREE.Vector3()).toArray(), t: performance.now() / 1000 };
 	}, uuid);
 const worldPos = (page, uuid) =>
 	page.evaluate((u) => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const o = g.getObjectByProperty('uuid', u);
-		return o ? o.getWorldPosition(new window.__stores.THREE.Vector3()).toArray() : null;
+		return o ? o.getWorldPosition(new window.__tp.test.v1.THREE.Vector3()).toArray() : null;
 	}, uuid);
 /** aim `hand` from `from` at the enemy's LIVE position, hold the trigger `frames` frames (or,
  * with `holdMs`, for that long by the clock — a frame count is load-dependent), let go */
@@ -105,9 +105,9 @@ const shootAt = (page, hand, from, uuid, frames = 2, holdMs = 0) =>
 	page.evaluate(
 		({ hand, from, uuid, frames, holdMs }) =>
 			new Promise((resolve) => {
-				const T = window.__stores.THREE;
+				const T = window.__tp.test.v1.THREE;
 				let g;
-				window.__stores.objectsGroup.subscribe((v) => (g = v))();
+				window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 				const aimNow = (trigger) => {
 					const o = g.getObjectByProperty('uuid', uuid);
 					const to = o.getWorldPosition(new T.Vector3());
@@ -151,8 +151,8 @@ const progress = (page) =>
 		const w = window.__waves;
 		const s = w.engine.all()[0];
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
-		const T = window.__stores.THREE;
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
+		const T = window.__tp.test.v1.THREE;
 		const pads = g.children.filter((c) => /^Spawn/.test(c.name)).map((c) => c.getWorldPosition(new T.Vector3()));
 		return w.engine
 			.targets()
@@ -173,18 +173,18 @@ h.run(async () => {
 	await loadTemplate(A.page);
 	// a Quest session is Interact WITHOUT desktop Play (isLocked stays null); PLAY=1 also presses Play
 	if (process.env.PLAY) {
-		await A.page.evaluate(() => window.__stores.playMode.requestPlay());
+		await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
 		await A.page.waitForTimeout(800);
 	}
 	await headset(A.page, true);
 	await A.page.waitForTimeout(400);
 	// a REAL session starts the scene's simulation here (simOnPlay; Play never runs in a headset)
-	if (!process.env.PLAY) await A.page.evaluate(() => window.__stores.playMode.noteXRSessionStarted());
+	if (!process.env.PLAY) await A.page.evaluate(() => window.__tp.test.v1.playMode.noteXRSessionStarted());
 	await A.page.waitForTimeout(1500);
-	const sim0 = await A.page.evaluate(() => { let v; window.__stores.physics.simulating.subscribe((x) => (v = x))(); return v; });
+	const sim0 = await A.page.evaluate(() => { let v; window.__tp.test.v1.physics.simulating.subscribe((x) => (v = x))(); return v; });
 	h.check(sim0 === true, '0.0 (premise) the simulation runs, as in a headset session (simOnPlay)');
 	// a headset session takes the governor's entry floor (shadows off, level 1) — as on a Quest
-	await A.page.evaluate((l) => window.__stores.qualityGovernor.governorForTest.setLevel(l), Number(process.env.QLEVEL || 1));
+	await A.page.evaluate((l) => window.__tp.test.v1.qualityGovernor.governorForTest.setLevel(l), Number(process.env.QLEVEL || 1));
 	const head = await eye(A.page);
 	const center = await boardCenter(A.page);
 	const hand = [head[0] + 0.2, head[1] - 0.4, head[2] - 0.2];

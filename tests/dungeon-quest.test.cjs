@@ -41,12 +41,12 @@ async function settle(fn, predicate, label, timeout = 10000) {
 const drawn = (page) =>
 	page.evaluate(() => {
 		let scene, cam;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
 		const kit = scene.getObjectByName('dungeon-module');
 		const g = kit.getObjectByName('dk-floor');
 		const dk = g.userData._dk;
-		const eye = cam.getWorldPosition(new window.__stores.THREE.Vector3());
+		const eye = cam.getWorldPosition(new window.__tp.test.v1.THREE.Vector3());
 		const mesh = (n) => g.getObjectByName(n);
 		const iron = mesh('dk-torch-iron');
 		// the drawn torch positions: instance translations of the iron part
@@ -66,7 +66,7 @@ const drawn = (page) =>
 			torchTris: tris,
 			quality: dk.quality,
 			eye: [eye.x, eye.z],
-			mode: (() => { let m; window.__stores.editorMode.subscribe((v) => (m = v))(); return m; })()
+			mode: (() => { let m; window.__tp.test.v1.editorMode.subscribe((v) => (m = v))(); return m; })()
 		};
 	});
 
@@ -83,7 +83,7 @@ run(async () => {
 	await eventually(
 		() => A.page.evaluate(() => {
 			let scene;
-			window.__stores.globalScene.subscribe((v) => (scene = v))();
+			window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 			return !!scene.getObjectByName('dungeon-module')?.getObjectByName('dk-floor')?.getObjectByName('dk-torch-iron');
 		}),
 		(v) => v,
@@ -99,14 +99,14 @@ run(async () => {
 	// ---- 2. a game view: only the torches near the viewer -------------------------------------
 	const entrance = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		// a published room is its top-left corner + size (contract.worldRoom): the spawn cell's centre
 		const r = scene.getObjectByName('dungeon-module').userData.play.rooms[0];
 		return [Math.floor(r.x + r.w / 2) + 0.5, Math.floor(r.y + r.h / 2) + 0.5];
 	});
-	await A.page.evaluate((e) => window.__stores.objectActions.setEditorMode('interact'), entrance);
+	await A.page.evaluate((e) => window.__tp.test.v1.objectActions.setEditorMode('interact'), entrance);
 	await A.page.waitForTimeout(300);
-	await A.page.evaluate((e) => window.__stores.objectActions.flyTo([e[0], 1.6, e[1]], [e[0] + 1, 1.5, e[1]], 1), entrance);
+	await A.page.evaluate((e) => window.__tp.test.v1.objectActions.flyTo([e[0], 1.6, e[1]], [e[0] + 1, 1.5, e[1]], 1), entrance);
 	const near = await settle(() => drawn(A.page), (d) => d.mode === 'interact' && Math.hypot(d.eye[0] - entrance[0], d.eye[1] - entrance[1]) < 1.5 && d.solid < d.torches, '2 in INTERACT (a game view) the Kit draws only the torches near the viewer', 8000);
 	check(near.solid > 0 && near.maxSolidDist <= near.quality.solidRadius + 1e-6, '  every drawn torch within the tier\'s ' + near.quality.solidRadius + ' m (' + near.solid + '/' + near.torches + ', farthest ' + near.maxSolidDist.toFixed(1) + ' m)');
 	check(near.flames < edit.flames && near.halos < edit.halos, '  flames and halos culled too (' + near.flames + '/' + edit.flames + ', ' + near.halos + '/' + edit.halos + ')');
@@ -115,7 +115,7 @@ run(async () => {
 	// ---- 3. the set follows the viewer ----------------------------------------------------------
 	const far = await A.page.evaluate((e) => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const spots = scene.getObjectByName('dungeon-module').getObjectByName('dk-floor').userData._dk.torchSpots;
 		let best = null, d = 0;
 		for (const s of spots) {
@@ -124,7 +124,7 @@ run(async () => {
 		}
 		return { x: best.x, z: best.z, d };
 	}, entrance);
-	await A.page.evaluate((f) => window.__stores.objectActions.flyTo([f.x, 1.6, f.z], [f.x + 1, 1.5, f.z], 1), far);
+	await A.page.evaluate((f) => window.__tp.test.v1.objectActions.flyTo([f.x, 1.6, f.z], [f.x + 1, 1.5, f.z], 1), far);
 	const moved = await settle(
 		() => drawn(A.page),
 		(d) => Math.hypot(d.eye[0] - far.x, d.eye[1] - far.z) < 1.5 && d.solid > 0 && d.maxSolidDist <= d.quality.solidRadius + 1e-6,
@@ -134,24 +134,24 @@ run(async () => {
 	check(moved.solid > 0, '  (' + moved.solid + ' torches drawn there)');
 
 	// ---- 4. a headset, a lower quality -----------------------------------------------------------
-	await A.page.evaluate(() => window.__stores.isVRMode.set(true));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(true));
 	const vr = await settle(() => drawn(A.page), (d) => d.quality.tier >= 1, '4 a HEADSET: the Kit drops to tier 1');
 	check(vr.lights === 4 && vr.lightsOn === 2, '  two real lights on (the Quest budget: <= 2), the other two hidden, never removed (' + vr.lightsOn + '/' + vr.lights + ')');
 	check(vr.maxSolidDist <= vr.quality.solidRadius + 1e-6 && vr.quality.solidRadius < near.quality.solidRadius, '  a tighter torch radius (' + vr.quality.solidRadius + ' m)');
-	await A.page.evaluate(() => window.__stores.isVRMode.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(false));
 	await eventually(() => drawn(A.page), (d) => d.quality.tier === 0 && d.lightsOn === 4, '  leaving the headset: four lights again');
 	// 31-perf's REAL api.quality, where the core has it: the governor pinned at level 4 = tier 2
-	const realQuality = await A.page.evaluate(() => !!window.__stores.qualityGovernor?.governorForTest && typeof window.__dungeonKit.api.quality?.onChange === 'function');
+	const realQuality = await A.page.evaluate(() => !!window.__tp.test.v1.qualityGovernor?.governorForTest && typeof window.__dungeonKit.api.quality?.onChange === 'function');
 	if (realQuality) {
 		await A.page.evaluate(() => {
-			const g = window.__stores.qualityGovernor;
+			const g = window.__tp.test.v1.qualityGovernor;
 			g.governorForTest.setLevel(4);
 			g.pinQuality();
 		});
 		const real = await settle(() => drawn(A.page), (d) => d.quality.tier === 2, '4b the REAL api.quality (31-perf): level 4 pinned -> tier 2');
 		check(real.lightsOn === 2 && real.halosVisible && real.maxSolidDist <= real.quality.solidRadius + 1e-6 && real.quality.solidRadius === 10, '  two lights, halos on, torches within 10 m (' + real.lightsOn + ' lights, ' + real.quality.solidRadius + ' m)');
 		await A.page.evaluate(() => {
-			const g = window.__stores.qualityGovernor;
+			const g = window.__tp.test.v1.qualityGovernor;
 			g.releaseQuality();
 			g.governorForTest.reset();
 		});
@@ -174,15 +174,15 @@ run(async () => {
 	await eventually(() => drawn(A.page), (d) => d.quality.tier === 0 && d.lightsOn === 4 && d.halosVisible, '  the stand-in removed: the full look again');
 
 	// back to the editor: the overview returns
-	await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('edit'));
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('edit'));
 	await eventually(() => drawn(A.page), (d) => d.solid === d.torches, '1b back in the EDITOR every torch is drawn again');
 
 	// ---- 5. D2: bounds, colliders, teleport where core bounds it --------------------------------
 	const contract = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const play = scene.getObjectByName('dungeon-module').userData.play;
-		const resolved = window.__stores.playSettings.resolvePlaySettings(scene);
+		const resolved = window.__tp.test.v1.playSettings.resolvePlaySettings(scene);
 		return {
 			bounds: play.bounds,
 			colliders: play.colliders.length,
@@ -190,7 +190,7 @@ run(async () => {
 			fly: play.locomotion.fly,
 			resolved: resolved.locomotion,
 			bounded: window.__dungeonKit.api.locomotion?.boundedTeleport === true,
-			verdict: typeof window.__stores.vrControls?.teleportVerdict === 'function'
+			verdict: typeof window.__tp.test.v1.vrControls?.teleportVerdict === 'function'
 		};
 	});
 	check(!!contract.bounds && contract.bounds.min.length === 3 && contract.colliders > 20, '5 the contract carries play.bounds + ' + contract.colliders + ' colliders');
@@ -205,7 +205,7 @@ run(async () => {
 			window.__dungeonKit.kit.generate(1337, { roomCount: 20 });
 		});
 		const on = await settle(
-			() => A.page.evaluate(() => { let s; window.__stores.globalScene.subscribe((v) => (s = v))(); return s.getObjectByName('dungeon-module').userData.play.locomotion.teleport; }),
+			() => A.page.evaluate(() => { let s; window.__tp.test.v1.globalScene.subscribe((v) => (s = v))(); return s.getObjectByName('dungeon-module').userData.play.locomotion.teleport; }),
 			(v) => v === true,
 			'  with api.locomotion.boundedTeleport stood in, the published contract turns teleport ON'
 		);
@@ -221,7 +221,7 @@ run(async () => {
 	} else {
 		const v = await A.page.evaluate(() => {
 			let scene;
-			window.__stores.globalScene.subscribe((x) => (scene = x))();
+			window.__tp.test.v1.globalScene.subscribe((x) => (scene = x))();
 			const kitGroup = scene.getObjectByName('dungeon-module');
 			const play = kitGroup.userData.play;
 			const { grid, width: W, height: H, minX, minY, floorValue } = play;
@@ -248,8 +248,8 @@ run(async () => {
 				if (wall) { behind = [tx, 0, tz]; bestD = d; }
 			}
 			const outside = [play.bounds.max[0] + 3, 0, from[2]];
-			const toWorld = (p) => kitGroup.localToWorld(new window.__stores.THREE.Vector3(...p)).toArray();
-			const V = window.__stores.vrControls.teleportVerdict;
+			const toWorld = (p) => kitGroup.localToWorld(new window.__tp.test.v1.THREE.Vector3(...p)).toArray();
+			const V = window.__tp.test.v1.vrControls.teleportVerdict;
 			return {
 				inRoom: inRoom && V(toWorld(from), toWorld(inRoom)),
 				behind: behind && V(toWorld(from), toWorld(behind)),

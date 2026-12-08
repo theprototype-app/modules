@@ -14,10 +14,10 @@ const inPage = (page, body, arg) =>
 	page.evaluate(
 		([src, a]) =>
 			Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'mc', 'arg', src)(
-				window.__stores,
-				window.__stores.audioDevices,
-				window.__stores.audioPatch,
-				window.__stores.musicClock,
+				window.__tp?.test.v1,
+				window.__tp.test.v1.audioDevices,
+				window.__tp.test.v1.audioPatch,
+				window.__tp.test.v1.musicClock,
 				a
 			),
 		[body, arg ?? null]
@@ -29,14 +29,14 @@ const BAR_MS = 2000; // 120 bpm, four beats
 const SILENT = 0.001;
 
 /** the sink: an in-page kind whose input reaches the instruments bus (and so the tap) */
-const SINK = "ad.registerAudioDevice({ kind: 'vt-sink', label: 'Sink', ports: { in: [{ id: 'in', kind: 'audio' }], out: [] }, params: [], build(ctx) { const g = ctx.createGain(); g.connect(window.__stores.audioEngine.bus('instruments')); return { input: g, dispose() { g.disconnect(); } }; } }); return 1";
+const SINK = "ad.registerAudioDevice({ kind: 'vt-sink', label: 'Sink', ports: { in: [{ id: 'in', kind: 'audio' }], out: [] }, params: [], build(ctx) { const g = ctx.createGain(); g.connect(window.__tp.test.v1.audioEngine.bus('instruments')); return { input: g, dispose() { g.disconnect(); } }; } }); return 1";
 /** a test oscillator: a 150 ms burst of `hz` at EVERY BAR through the transport's scheduler,
  * pure of `at` - so a loop of it carries one onset exactly on the bar */
 const OSC = "ad.registerAudioDevice({ kind: 'vt-osc', label: 'Test osc', ports: { in: [], out: [{ id: 'out', kind: 'audio' }] }, params: [{ key: 'hz', kind: 'range', min: 20, max: 4000, step: 1, default: 330 }], build(ctx, node, params) { const out = ctx.createGain(); const hz = Number(params.hz) || 330; const burst = (at) => { const o = ctx.createOscillator(); o.frequency.value = hz; const g = ctx.createGain(); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(0.6, at + 0.002); g.gain.setValueAtTime(0.6, at + 0.14); g.gain.linearRampToValueAtTime(0, at + 0.15); o.connect(g); g.connect(out); o.start(at); o.stop(at + 0.16); }; const cancel = mc.schedule(0, (e) => { if (!e.late) burst(e.at); }, { every: 4, swing: false }); return { output: out, dispose() { cancel(); out.disconnect(); } }; } }); return 1";
 
 const docOf = (page, uuid) => inPage(page, 'return ad.deviceOf(ad.findDeviceObject(arg))?.params ?? null', uuid);
 const handleOf = (page, uuid, body, extra = {}) => inPage(page, 'const hd = ad.deviceHandle(arg.uuid); const h = hd?.h; if (!h) return null; ' + body, { uuid, ...extra });
-const undoLen = (page) => page.evaluate(() => { let n = 0; window.__stores.history.undoStack.subscribe((v) => (n = v.length))(); return n; });
+const undoLen = (page) => page.evaluate(() => { let n = 0; window.__tp.test.v1.history.undoStack.subscribe((v) => (n = v.length))(); return n; });
 const setParams = (page, uuid, params) => inPage(page, 'ad.setDeviceFor(arg.uuid, { params: arg.params }); return 1', { uuid, params });
 const preview = (page, uuid, params) => inPage(page, 'ad.previewDeviceParams(arg.uuid, arg.params, { broadcast: true }); return 1', { uuid, params });
 /** the click seam: the module's registered handler, called with the exact mesh the way core's
@@ -231,7 +231,7 @@ h.run(async () => {
 	h.check(!!item && item.kind === 'audio' && item.name === takeA.lastTakeName && /^mic-.*\.(webm|ogg|m4a)$/.test(item.name) && item.size > 1000, '2.9 it is an Explorer AUDIO item (' + JSON.stringify(item) + ') and the document names it');
 	h.check((await undoLen(A.page)) === undoMic + 1, '2.10 the take is one undo entry');
 	await h.eventually(() => docOf(B.page, rig.mic).then((d) => d?.lastTake ?? null), (v) => v === takeA.lastTake, '2.11 B holds the hash in its document');
-	await h.eventually(() => B.page.evaluate((hash) => !!window.__stores.explorer.itemByHash(hash), takeA.lastTake), (v) => v === true, '2.12 B received the bytes by content hash (assetShare)', 20000);
+	await h.eventually(() => B.page.evaluate((hash) => !!window.__tp.test.v1.explorer.itemByHash(hash), takeA.lastTake), (v) => v === true, '2.12 B received the bytes by content hash (assetShare)', 20000);
 	// the manifest is a debounced VIEW (400 ms), polled
 	await h.eventually(() => inPage(A.page, "let list; s.sceneAssets.sceneAssets.subscribe((v) => (list = v))(); return list.filter((e) => e.group === 'audio').map((e) => ({ hash: e.hash, name: e.name, item: !!e.itemId }))"), (list) => list.some((e) => e.hash === takeA.lastTake && e.name === takeA.lastTakeName && e.item), '2.13 the take is in the Scene manifest by hash, named, with its Explorer item (spec.assets)', 6000);
 	// a second press ends a long take early
@@ -292,7 +292,7 @@ h.run(async () => {
 	await h.eventually(() => handleOf(B.page, lp.looper, 'return h.buffer && h.doc.loop === arg.hash ? h.trim.edge : -1', { hash: loop2.loop }).catch(() => -1), (v) => v > 0, '3.23 and decoded it', 20000);
 	const sp2b = await spectrum(B.page, [330, 440], { ms: 2300 });
 	h.check(sp2b.peakDb > -80 && sp2b.db[0] > sp2b.peakDb - 15 && sp2b.db[1] > sp2b.peakDb - 15, '3.24 B hears both tones too (' + sp2b.db.map((d) => d.toFixed(0)).join(' / ') + ' dB)');
-	await A.page.evaluate(() => window.__stores.history.undo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.undo());
 	await wait(A.page, 300);
 	h.check((await docOf(A.page, lp.looper)).loop === loop1.loop, '3.25 one undo puts the FIRST loop back (the commit carried the document from before the take)');
 	await h.eventually(() => docOf(B.page, lp.looper).then((d) => d?.loop ?? null), (v) => v === loop1.loop, '3.26 and B follows');

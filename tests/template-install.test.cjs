@@ -15,7 +15,7 @@ h.run(async () => {
 
 	h.check(
 		await A.page.evaluate(() =>
-			window.__stores.moduleSDK.loadedModules.some((m) => m.id === 'my-module' && m.version === '1.0.0')
+			window.__tp.test.v1.moduleSDK.loadedModules.some((m) => m.id === 'my-module' && m.version === '1.0.0')
 		),
 		'module registers with its manifest version'
 	);
@@ -25,7 +25,7 @@ h.run(async () => {
 	await A.page.waitForTimeout(300);
 	await A.page.locator('#user-module-card-my-module').getByRole('button', { name: 'Say hello' }).click();
 	await h.eventually(() => h.toasts(A.page), (t) => t.includes('My Module is alive'), 'registerMenu action runs');
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 
 	// --- the primitive is a normal replicated object ---------------------------
 	await h.connect(A, B);
@@ -35,7 +35,7 @@ h.run(async () => {
 	const uuid = await A.page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.objectsGroup.subscribe((g) =>
+				window.__tp.test.v1.objectsGroup.subscribe((g) =>
 					r(g.children.find((c) => c.name === 'Mybeacon')?.uuid)
 				)()
 			)
@@ -49,7 +49,7 @@ h.run(async () => {
 		page.evaluate(
 			(uuid) =>
 				new Promise((r) =>
-					window.__stores.objectsGroup.subscribe((g) => {
+					window.__tp.test.v1.objectsGroup.subscribe((g) => {
 						const o = g.getObjectByProperty('uuid', uuid);
 						r(o ? o.scale.y : 0);
 					})()
@@ -60,10 +60,10 @@ h.run(async () => {
 	await A.page.evaluate(
 		(uuid) =>
 			new Promise((resolve) => {
-				window.__stores.objectsGroup.subscribe((g) => {
+				window.__tp.test.v1.objectsGroup.subscribe((g) => {
 					const object = g.getObjectByProperty('uuid', uuid);
 					// moduleClickHandlers is exactly what the viewport calls on a hit
-					window.__stores.moduleSDK.moduleClickHandlers.some((fn) => fn(object));
+					window.__tp.test.v1.moduleSDK.moduleClickHandlers.some((fn) => fn(object));
 					resolve(true);
 				})();
 			}),

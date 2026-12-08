@@ -25,16 +25,16 @@ const kicks = (page) => page.evaluate(() => window.__football.kicker.kicks());
 const posOf = (page, uuid) =>
 	page.evaluate((uuid) => {
 		let g = null;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		return g?.getObjectByProperty('uuid', uuid)?.position.toArray() ?? null;
 	}, uuid);
 const velOf = (page, uuid) =>
 	page.evaluate((uuid) => {
-		const b = window.__stores.physics.physicsDebug().find((e) => e.uuid === uuid);
+		const b = window.__tp.test.v1.physics.physicsDebug().find((e) => e.uuid === uuid);
 		return b?.linvel ? [b.linvel.x, b.linvel.y, b.linvel.z] : null;
 	}, uuid);
 /** park the ball, still, on the initiator */
-const park = (page, uuid, pos) => page.evaluate(({ uuid, pos }) => window.__stores.physics.applyThrow({ uuid, pos, rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }), { uuid, pos });
+const park = (page, uuid, pos) => page.evaluate(({ uuid, pos }) => window.__tp.test.v1.physics.applyThrow({ uuid, pos, rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }), { uuid, pos });
 /**
  * Swing `hand`'s controller along +x through the ball's CURRENT position on this page at
  * `speed` m/s (a synthetic 16 ms clock), the tip passing through the ball's centre. `dwell`
@@ -44,7 +44,7 @@ const swing = (page, uuid, speed, opts = {}) =>
 	page.evaluate(
 		({ uuid, speed, hand, dwell }) => {
 			let g = null;
-			window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			const o = g?.getObjectByProperty('uuid', uuid);
 			if (!o) return { kicks: 0, live: false };
 			const k = window.__football.kicker;
@@ -81,7 +81,7 @@ run(async () => {
 	const names = await A.page.evaluate(() => window.__football.toolbox.buildPitch());
 	const ball = names['Football'];
 	await A.page.evaluate(() =>
-		window.__stores.scenePhysics.setScenePhysics({
+		window.__tp.test.v1.scenePhysics.setScenePhysics({
 			gravity: 0, ground: { enabled: false }, damping: { linear: 1.2, angular: 0.5 }, ccd: true,
 			knock: { enabled: true, gain: 1, maxSpeed: 10, spin: 0.8 }, play: { interaction: 'grab', grounded: false, simOnPlay: true }
 		})
@@ -90,7 +90,7 @@ run(async () => {
 	await connect(A, B);
 	await eventually(() => snap(B.page), (s) => s?.ball === ball && Object.keys(s.gates).length === 2, '0.2 B: the pitch replicated', 30000);
 	await A.page.locator('#play-button').click();
-	await eventually(() => A.page.evaluate(() => { let v; window.__stores.physics.simulating.subscribe((x) => (v = x))(); return v; }), (v) => v === true, '0.3 A simulates', 20000);
+	await eventually(() => A.page.evaluate(() => { let v; window.__tp.test.v1.physics.simulating.subscribe((x) => (v = x))(); return v; }), (v) => v === true, '0.3 A simulates', 20000);
 	await B.page.locator('#play-button').click();
 	await eventually(() => snap(A.page), (s) => s?.authority === true, '0.4 A is the authority');
 	// a live match (the kicks below must not fall inside a kick-off countdown, which holds the ball)
@@ -105,7 +105,7 @@ run(async () => {
 	check(flat.live === false && flat.kicks === 0, '3.1 no headset (isVRMode off): the tip is not live and kicks nothing (' + JSON.stringify(flat) + ')');
 
 	// ---- 1. B's tip kicks the ball --------------------------------------------------------------
-	await B.page.evaluate(() => window.__stores.isVRMode.set(true));
+	await B.page.evaluate(() => window.__tp.test.v1.isVRMode.set(true));
 	check(await B.page.evaluate(() => window.__football.kicker.tipsLive()), '1.0 B in an (emulated) headset in play: the tips are live');
 	await clearFx(A.page);
 	await clearFx(B.page);
@@ -137,10 +137,10 @@ run(async () => {
 	const before = await kicks(B.page);
 	const both = await B.page.evaluate((uuid) => {
 		let g = null;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		const o = g.getObjectByProperty('uuid', uuid);
 		const [bx, by, bz] = o.position.toArray();
-		const knock = window.__stores.knock;
+		const knock = window.__tp.test.v1.knock;
 		knock.dropProbe('dd');
 		let hits = 0;
 		let t = 1000;
@@ -160,7 +160,7 @@ run(async () => {
 	check(both.hits >= 1 && both.kicks === 0 && (await kicks(B.page)) === before, "2.3 right after B's own core knock the tip swing is NOT a second touch (" + JSON.stringify(both) + ')');
 
 	// ---- 4. a click kicks the ball away from the player -------------------------------------------
-	await B.page.evaluate(() => window.__stores.isVRMode.set(false));
+	await B.page.evaluate(() => window.__tp.test.v1.isVRMode.set(false));
 	const player = await A.page.evaluate(() => window.__football.player());
 	check(Array.isArray(player), '4.0 (premise) A has a camera position (' + JSON.stringify(player) + ')');
 	// the ball 1.5 m in front of the player (toward the pitch centre), still
@@ -172,9 +172,9 @@ run(async () => {
 	const clickAt = (page, uuid) =>
 		page.evaluate((uuid) => {
 			let g = null;
-			window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			const o = g.getObjectByProperty('uuid', uuid);
-			return window.__stores.moduleSDK.moduleClickHandlers.some((h) => h(o));
+			return window.__tp.test.v1.moduleSDK.moduleClickHandlers.some((h) => h(o));
 		}, uuid);
 	check(await clickAt(A.page, ball), '4.1 a click on the ball within reach is consumed (a kick)');
 	await eventually(() => velOf(A.page, ball), (v) => !!v && (v[0] * toward[0] + v[2] * toward[2]) / tl > 2, '4.2 ...and the ball flies AWAY from the player (' + JSON.stringify(await velOf(A.page, ball)) + ')', 3000);
@@ -185,7 +185,7 @@ run(async () => {
 	// ---- 5. the ball sounds where it bounces --------------------------------------------------------
 	await clearFx(A.page);
 	await clearFx(B.page);
-	await A.page.evaluate((uuid) => window.__stores.physics.applyThrow({ uuid, pos: [0.6, 1.35, 0.5], rot: [0, 0, 0], linvel: [5, 0, 0], angvel: [0, 0, 0] }), ball);
+	await A.page.evaluate((uuid) => window.__tp.test.v1.physics.applyThrow({ uuid, pos: [0.6, 1.35, 0.5], rot: [0, 0, 0], linvel: [5, 0, 0], angvel: [0, 0, 0] }), ball);
 	await eventually(() => fxLog(A.page), (log) => has(log, 'sound', 'hit'), '5.1 A: the ball hits the glass and sounds (`hit`)', 4000);
 	await eventually(() => fxLog(B.page), (log) => has(log, 'sound', 'hit'), '5.2 B hears the bounce too (from the ball it renders, no message)', 4000);
 

@@ -23,10 +23,10 @@ const pressButton = (page, index) =>
 	page.evaluate(
 		(index) =>
 			new Promise((resolve) => {
-				window.__stores.objectsGroup.subscribe((group) => {
+				window.__tp.test.v1.objectsGroup.subscribe((group) => {
 					const button = group.children.find((c) => c.name === 'Kpbutton' + index);
 					if (!button) return resolve(false);
-					resolve(window.__stores.moduleSDK.moduleClickHandlers.some((fn) => fn(button)));
+					resolve(window.__tp.test.v1.moduleSDK.moduleClickHandlers.some((fn) => fn(button)));
 				})();
 			}),
 		index
@@ -36,7 +36,7 @@ const doorYaw = (page) =>
 	page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.objectsGroup.subscribe((g) =>
+				window.__tp.test.v1.objectsGroup.subscribe((g) =>
 					r(g.children.find((c) => c.name === 'Kpdoor')?.rotation.y ?? 0)
 				)()
 			)
@@ -46,7 +46,7 @@ const uuidOf = (page, name) =>
 	page.evaluate(
 		(name) =>
 			new Promise((r) =>
-				window.__stores.objectsGroup.subscribe((g) =>
+				window.__tp.test.v1.objectsGroup.subscribe((g) =>
 					r(g.children.find((c) => c.name === name)?.uuid ?? null)
 				)()
 			),
@@ -89,7 +89,7 @@ h.run(async () => {
 		(t) => t.includes('press buttons ' + code.join(' - ')),
 		'the module reveals the same code the test computed'
 	);
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 
 	// --- a wrong press resets, and does not open anything ----------------------
 	const wrong = [1, 2, 3, 4].find((d) => d !== code[0]);
@@ -132,7 +132,7 @@ h.run(async () => {
 	// --- re-lock from the card resets everywhere --------------------------------
 	await h.openModules(A.page);
 	await A.page.locator('#user-module-card-door-keypad').getByRole('button', { name: 'Lock the door' }).click();
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 	await h.eventually(() => doorYaw(B.page), (y) => Math.abs(y) < 0.001, 'locking again closes the door on peers');
 
 	await h.finish(browser);

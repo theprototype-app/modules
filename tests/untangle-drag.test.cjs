@@ -42,7 +42,7 @@ const near = (a, b, tol = 0.04) => Math.abs(a[0] - b[0]) <= tol && Math.abs(a[1]
 const cameraPose = (page) =>
 	page.evaluate(() => {
 		let cam;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
 		return [...cam.position.toArray(), ...cam.quaternion.toArray()].map((v) => Math.round(v * 1000) / 1000);
 	});
 /** a real drag: move to `from`, press, travel in steps, release at `to` */
@@ -110,7 +110,7 @@ async function edgeThickness(page, list) {
 const aimAt = (page, world) =>
 	page.evaluate((w) => {
 		let cam;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
 		cam.lookAt(w[0], w[1], w[2]);
 		cam.updateMatrixWorld(true);
 	}, world);
@@ -139,8 +139,8 @@ run(async () => {
 	// frame the board head-on in the editor (the orbit target too, or update() reverts it)
 	await A.page.evaluate(() => {
 		let cam, controls;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
-		window.__stores.orbitControls.subscribe((v) => (controls = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.orbitControls.subscribe((v) => (controls = v))();
 		cam.position.set(0, 1.6, 3.2);
 		controls.target.set(0, 1.6, 0);
 		controls.update();
@@ -149,9 +149,9 @@ run(async () => {
 	let pose0 = await cameraPose(A.page);
 
 	// ---- 0. core 1.17: in EDIT the board is inert (an Edit click selects; api.editorMode) -----
-	const hasModes = await A.page.evaluate(() => typeof window.__stores.objectActions?.setEditorMode === 'function');
+	const hasModes = await A.page.evaluate(() => typeof window.__tp.test.v1.objectActions?.setEditorMode === 'function');
 	if (hasModes) {
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('edit'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('edit'));
 		const e0 = await state(A.page);
 		await drag(A.page, await dotPx(A.page, 0), await boardPx(A.page, [0.5, 0.45]));
 		await A.page.waitForTimeout(300);
@@ -159,14 +159,14 @@ run(async () => {
 		check(e1.carried === -1 && e1.positions[0][0] === e0.positions[0][0] && e1.positions[0][1] === e0.positions[0][1],
 			'0.1 in EDIT a press-drag on a dot moves nothing (the board stands down; carried ' + e1.carried + ')');
 		// the editor drags below are INTERACT (the I key) — the board's own mode
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('interact'));
-		await A.page.evaluate(() => window.__stores.objectActions.deselectObject?.());
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('interact'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject?.());
 		// the Edit drag above orbits the camera (by design): let its damping settle, then re-frame
 		await A.page.waitForTimeout(2500);
 		await A.page.evaluate(() => {
 			let cam, controls;
-			window.__stores.globalCamera.subscribe((v) => (cam = v))();
-			window.__stores.orbitControls.subscribe((v) => (controls = v))();
+			window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+			window.__tp.test.v1.orbitControls.subscribe((v) => (controls = v))();
 			cam.position.set(0, 1.6, 3.2);
 			controls.target.set(0, 1.6, 0);
 			controls.update();
@@ -191,7 +191,7 @@ run(async () => {
 	check(JSON.stringify(await cameraPose(A.page)) === JSON.stringify(pose0), '1.7 the camera did NOT orbit under the drag (the press belongs to the board)');
 	const selected = await A.page.evaluate(() => {
 		let v;
-		window.__stores.selectedObject.subscribe((x) => (v = x))();
+		window.__tp.test.v1.selectedObject.subscribe((x) => (v = x))();
 		return v?.name ?? null;
 	});
 	check(selected === null, '1.8 nothing got selected by the drag (' + selected + ')');
@@ -301,7 +301,7 @@ run(async () => {
 	await eventually(
 		() => A.page.evaluate(() => {
 			let v;
-			window.__stores.isLocked.subscribe((x) => (v = x))();
+			window.__tp.test.v1.isLocked.subscribe((x) => (v = x))();
 			return v;
 		}),
 		(v) => v === true,
@@ -351,9 +351,9 @@ run(async () => {
 	await A.page.keyboard.press('Escape');
 	const shellBack = A.page.locator('#game-shell-menu [data-shell-item="editor"]');
 	if (await shellBack.waitFor({ state: 'visible', timeout: 2500 }).then(() => true, () => false)) await shellBack.click();
-	await eventually(() => A.page.evaluate(() => { let v; window.__stores.isLocked.subscribe((x) => (v = x))(); return v === true; }), (v) => v === false, '4.7 (premise) back out of play');
+	await eventually(() => A.page.evaluate(() => { let v; window.__tp.test.v1.isLocked.subscribe((x) => (v = x))(); return v === true; }), (v) => v === false, '4.7 (premise) back out of play');
 	// the K3 menu's Back to editor lands in EDIT, where the board is inert by design: the globe below is played in Interact
-	await A.page.evaluate(() => window.__stores.objectActions?.setEditorMode?.('interact'));
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions?.setEditorMode?.('interact'));
 	await A.page.waitForTimeout(600);
 
 	// ---- 6. (P3) the GLOBE with a real mouse ----------------------------------------------------------
@@ -361,8 +361,8 @@ run(async () => {
 	await eventually(() => state(B.page), (s) => s.mode === '3d' && s.level === 10, '6.0 (premise) both peers on globe level 10');
 	await A.page.evaluate(() => {
 		let cam, controls;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
-		window.__stores.orbitControls.subscribe((v) => (controls = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.orbitControls.subscribe((v) => (controls = v))();
 		cam.position.set(0, 1.6, 3.4);
 		controls.target.set(0, 1.6, 0);
 		controls.update();
@@ -377,10 +377,10 @@ run(async () => {
 	const T6 = [-0.3, 0.25, Math.sqrt(1 - 0.09 - 0.0625)];
 	const t6world = await A.page.evaluate((t) => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const g = scene.getObjectByName('untangle-module');
 		const r = window.__untangle.state().board.radius * 0.92;
-		return g.localToWorld(new window.__stores.THREE.Vector3(t[0] * r, t[1] * r, t[2] * r)).toArray();
+		return g.localToWorld(new window.__tp.test.v1.THREE.Vector3(t[0] * r, t[1] * r, t[2] * r)).toArray();
 	}, T6);
 	await drag(A.page, await dotPx(A.page, fi), await projectPoint(A.page, t6world));
 	const g6 = await state(A.page);

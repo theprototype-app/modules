@@ -9,7 +9,7 @@ const saberGroup = (page) =>
 	page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.globalScene.subscribe((scene) => {
+				window.__tp.test.v1.globalScene.subscribe((scene) => {
 					const group = scene.getObjectByName('sabers-module');
 					if (!group) return r(null);
 					const blades = group.children.filter((c) => c.name === 'saber-blade');
@@ -33,8 +33,8 @@ const cameraPose = (page) =>
 	page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.globalCamera.subscribe((cam) => {
-					const dir = cam.getWorldDirection(new window.__stores.THREE.Vector3());
+				window.__tp.test.v1.globalCamera.subscribe((cam) => {
+					const dir = cam.getWorldDirection(new window.__tp.test.v1.THREE.Vector3());
 					r({ p: cam.position.toArray(), d: [dir.x, dir.y, dir.z] });
 				})()
 			)
@@ -55,7 +55,7 @@ h.run(async () => {
 	// --- draw it from the module card ---------------------------------------
 	await h.openModules(A.page);
 	await A.page.locator('#user-module-card-sabers').getByRole('button', { name: /Draw \/ sheathe/ }).click();
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 	await A.page.waitForTimeout(400);
 
 	// the pointer ray only exists once a pointer has moved
@@ -101,11 +101,11 @@ h.run(async () => {
 	// starts throwing "Invalid array length" from unrelated stores).
 	await A.page.evaluate((target) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((value) => (group = value))();
+		window.__tp.test.v1.objectsGroup.subscribe((value) => (group = value))();
 		const box = group.children.find((c) => c.name === 'Box');
 		box.position.set(target[0], target[1], target[2]);
 		box.updateMatrix();
-		window.__stores.objectsGroup.update((v) => v);
+		window.__tp.test.v1.objectsGroup.update((v) => v);
 	}, [cam.p[0] + cam.d[0] * 1.2, cam.p[1] + cam.d[1] * 1.2, cam.p[2] + cam.d[2] * 1.2]);
 	// aim dead centre, where the box now is
 	const size = A.page.viewportSize();
@@ -117,7 +117,7 @@ h.run(async () => {
 	// --- sheathing hides it for everyone ---------------------------------------
 	await h.openModules(A.page);
 	await A.page.locator('#user-module-card-sabers').getByRole('button', { name: /Draw \/ sheathe/ }).click();
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 	await h.eventually(() => saberGroup(A.page), (g) => g.visible === 0, 'sheathing hides your blade');
 	await h.eventually(() => saberGroup(B.page), (g) => g.visible === 0, 'and the peer stops seeing it');
 

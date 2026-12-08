@@ -14,10 +14,10 @@ const inPage = (page, body, arg) =>
 	page.evaluate(
 		([src, a]) =>
 			Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'mi', 'arg', src)(
-				window.__stores,
-				window.__stores.audioDevices,
-				window.__stores.audioPatch,
-				window.__stores.midiInput,
+				window.__tp?.test.v1,
+				window.__tp.test.v1.audioDevices,
+				window.__tp.test.v1.audioPatch,
+				window.__tp.test.v1.midiInput,
 				a
 			),
 		[body, arg ?? null]
@@ -38,7 +38,7 @@ const FAKE_MIDI = () => {
 
 const cameraPos = (page) =>
 	page.evaluate(
-		() => new Promise((r) => window.__stores.globalCamera.subscribe((c) => r(c ? c.getWorldPosition(new window.__stores.THREE.Vector3()).toArray() : null))())
+		() => new Promise((r) => window.__tp.test.v1.globalCamera.subscribe((c) => r(c ? c.getWorldPosition(new window.__tp.test.v1.THREE.Vector3()).toArray() : null))())
 	);
 const wait = (page, ms) => page.waitForTimeout(ms);
 const peak = async (peer, ms) => (await h.audioMetrics(peer, ms)).peak;
@@ -53,7 +53,7 @@ h.run(async () => {
 		await h.installModule(P, 'music-fx');
 	}
 	await h.connect(A, B);
-	const hasMidi = await A.page.evaluate(() => !!window.__stores.midiInput);
+	const hasMidi = await A.page.evaluate(() => !!window.__tp.test.v1.midiInput);
 	h.check(hasMidi, '0.1 (premise) this core has Web MIDI input (75 MU1)');
 	if (!hasMidi) return h.finish(browser);
 	await A.page.evaluate(FAKE_MIDI);
@@ -103,17 +103,17 @@ h.run(async () => {
 	h.check((await peak(B, 400)) < SILENT, '3.2 released on B');
 
 	console.log('\n=== 4. the piano roll plays the synth at the drawn length ===');
-	const hasRoll = await A.page.evaluate(() => !!window.__stores.pianoRoll);
+	const hasRoll = await A.page.evaluate(() => !!window.__tp.test.v1.pianoRoll);
 	h.check(hasRoll, '4.0 (premise) this core has the piano roll (75 MU2)');
 	if (hasRoll) {
 		// one A3 three beats long (1.5 s at 120) in a two-bar clip: the synth's own gate is 0.5 s
 		await A.page.evaluate((u) => {
-			window.__stores.musicClock.setBpm(120);
-			window.__stores.pianoRoll.setRoll(u, { bars: 2, on: true, notes: [[57, 0, 3, 0.9]] });
+			window.__tp.test.v1.musicClock.setBpm(120);
+			window.__tp.test.v1.pianoRoll.setRoll(u, { bars: 2, on: true, notes: [[57, 0, 3, 0.9]] });
 		}, rig.synth);
-		await h.eventually(() => B.page.evaluate((u) => window.__stores.pianoRoll.rollFor(u).notes.length, rig.synth), (n) => n === 1, '4.1 B holds the clip');
+		await h.eventually(() => B.page.evaluate((u) => window.__tp.test.v1.pianoRoll.rollFor(u).notes.length, rig.synth), (n) => n === 1, '4.1 B holds the clip');
 		await wait(A.page, 800);
-		const t0 = await A.page.evaluate(() => (window.__stores.musicClock.playTransport(), Date.now()));
+		const t0 = await A.page.evaluate(() => (window.__tp.test.v1.musicClock.playTransport(), Date.now()));
 		await wait(A.page, Math.max(0, 1050 - (Date.now() - t0)));
 		const mid = await peak(B, 300); // 1.05-1.35 s: past the synth's own 0.5 s gate + 0.4 s release
 		h.check(mid > SILENT * 5, '4.2 1.1 s in, the three-beat note still sounds on B (the clip length is the gate) (' + mid.toFixed(4) + ')');
@@ -123,7 +123,7 @@ h.run(async () => {
 		await wait(A.page, Math.max(0, 4100 - (Date.now() - t0)));
 		const again = await peak(B, 300); // the second loop
 		h.check(again > SILENT * 5, '4.4 the clip loops (' + again.toFixed(4) + ')');
-		await A.page.evaluate(() => window.__stores.musicClock.stopTransport());
+		await A.page.evaluate(() => window.__tp.test.v1.musicClock.stopTransport());
 	}
 
 	console.log('\n=== 5. the filter cutoffs are log ranges ===');

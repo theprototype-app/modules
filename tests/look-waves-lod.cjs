@@ -18,7 +18,7 @@ h.run(async () => {
 	await h.installModule(A, process.env.WAVES_ZIP || 'waves', 'waves');
 	const bytes = fs.readFileSync(SCENE);
 	await A.page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, Array.from(bytes));
 	await A.page.waitForTimeout(2500);
@@ -27,14 +27,14 @@ h.run(async () => {
 	fs.mkdirSync(SHOTS, { recursive: true });
 	for (const kind of ['grunt', 'runner', 'tank']) {
 		const at = await A.page.evaluate((kind) => {
-			const T = window.__stores.THREE;
+			const T = window.__tp.test.v1.THREE;
 			const f = [...window.__waves.avatars.figures.values()].find((x) => x.kind === kind && x.model.visible);
 			if (!f) return null;
 			const p = f.model.getWorldPosition(new T.Vector3());
 			const fwd = new T.Vector3(Math.sin(f.yaw), 0, Math.cos(f.yaw));
 			const eye = p.clone().addScaledVector(fwd, 2.4).add(new T.Vector3(0.6, 1.1, 0));
 			const target = p.clone().add(new T.Vector3(0, 0.6, 0));
-			window.__stores.objectActions.flyTo(eye.toArray(), target.toArray());
+			window.__tp.test.v1.objectActions.flyTo(eye.toArray(), target.toArray());
 			window.__lookFig = f;
 			return p.toArray();
 		}, kind);

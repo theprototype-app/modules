@@ -9,7 +9,7 @@ const bodyState = (page) =>
 	page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.objectsGroup.subscribe((g) => {
+				window.__tp.test.v1.objectsGroup.subscribe((g) => {
 					const body = g.children.find((c) => c.name === 'Fpsplayer');
 					r(body ? { p: body.position.toArray(), s: body.scale.toArray(), uuid: body.uuid } : null);
 				})()
@@ -18,11 +18,11 @@ const bodyState = (page) =>
 
 const claims = (page) =>
 	page.evaluate(
-		() => new Promise((r) => window.__stores.inputRuntime.inputClaims.subscribe((c) => r([...c]))())
+		() => new Promise((r) => window.__tp.test.v1.inputRuntime.inputClaims.subscribe((c) => r([...c]))())
 	);
 
 const possessedUuid = (page) =>
-	page.evaluate(() => new Promise((r) => window.__stores.possess.possessed.subscribe((v) => r(v))()));
+	page.evaluate(() => new Promise((r) => window.__tp.test.v1.possess.possessed.subscribe((v) => r(v))()));
 
 /** hold a key for `ms` on the page, using real keyboard events */
 async function hold(page, key, ms) {
@@ -122,13 +122,13 @@ h.run(async () => {
 	await h.sceneCommand(A.page, '/create Box 4 3 0.4');
 	await A.page.evaluate(() => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		const body = group.children.find((c) => c.name === 'Fpsplayer');
 		const box = group.children.find((c) => c.name === 'Box');
 		// park the wall one metre ahead of the capsule's facing
 		box.position.set(body.position.x - Math.sin(body.rotation.y) * 0.6, body.position.y + 1, body.position.z - Math.cos(body.rotation.y) * 0.6);
 		box.updateMatrix();
-		window.__stores.objectsGroup.update((v) => v);
+		window.__tp.test.v1.objectsGroup.update((v) => v);
 	});
 	await A.page.waitForTimeout(300);
 	const atWall = await bodyState(A.page);
