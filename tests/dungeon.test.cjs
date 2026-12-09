@@ -16,7 +16,7 @@ function snap(page) {
 	return page.evaluate(
 		() =>
 			new Promise((resolve) => {
-				window.__stores.globalScene.subscribe((scene) => {
+				window.__tp.test.v1.globalScene.subscribe((scene) => {
 					const group = scene?.getObjectByName('dungeon-module');
 					const floors = group?.getObjectByName('dk-floors');
 					const play = group?.userData?.play;
@@ -56,7 +56,7 @@ function snap(page) {
 /** open the Kit toolbox through the store the sidebar uses; returns true when its DOM mounted */
 async function openToolbox(page) {
 	return page.evaluate(async () => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		let list = [];
 		s.moduleToolboxes.moduleToolboxes.subscribe((v) => (list = v))();
 		const box = list.find((b) => b.moduleId === 'dungeon');
@@ -77,7 +77,7 @@ run(async () => {
 
 	// the palette has the Kit's node, the group exists from the first frame, no fixed panel
 	const groups = await A.page.evaluate(
-		() => new Promise((r) => window.__stores.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
+		() => new Promise((r) => window.__tp.test.v1.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
 	);
 	const family = groups.find(([name]) => name === 'Dungeon Kit');
 	check(!!family && family[1] === 1, 'node palette has "Dungeon Kit" with 1 node (' + JSON.stringify(family) + ')');
@@ -120,7 +120,7 @@ run(async () => {
 	// reaches (an emissive per instance); the 4 real lights go to the torches nearest the viewer
 	const lit = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const kit = scene.getObjectByName('dungeon-module');
 		const g = kit.getObjectByName('dk-floor');
 		const torches = kit.userData.play.props.filter((p) => p.kind === 'torch').length;
@@ -140,7 +140,7 @@ run(async () => {
 			patched: floors.material.customProgramCacheKey?.() === 'dk-torch-lit' && walls.material.customProgramCacheKey?.() === 'dk-torch-lit',
 			wallAO: !!walls.material.vertexColors && !!walls.geometry.getAttribute('color'),
 			lights: g.children.filter((c) => c.name === 'dk-light').length,
-			haloAdditive: g.getObjectByName('dk-halos')?.material.blending === window.__stores.THREE.AdditiveBlending,
+			haloAdditive: g.getObjectByName('dk-halos')?.material.blending === window.__tp.test.v1.THREE.AdditiveBlending,
 			// 30b integrate: the props-kit WallTorch, one InstancedMesh per part, each part textured
 			torchParts: ['dk-torch-iron', 'dk-torch-oak', 'dk-torch-cloth'].map((n) => ({ n: count(n), map: !!g.getObjectByName(n)?.material.map, tris: (g.getObjectByName(n)?.geometry.index?.count ?? 0) / 3 })),
 			oldCones: count('dk-torch-brackets') + count('dk-torch-bowls')
@@ -157,8 +157,8 @@ run(async () => {
 	// Interact never moved them: "a single place where I see lights"), and FADE across
 	const lightTrace = await A.page.evaluate(async () => {
 		let scene, cam;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
 		const g = scene.getObjectByName('dungeon-module').getObjectByName('dk-floor');
 		const dk = g.userData._dk;
 		const lights = () => g.children.filter((c) => c.name === 'dk-light');
@@ -170,14 +170,14 @@ run(async () => {
 			if (d > best) { best = d; far = i; }
 		});
 		const target = dk.flameSpots[far];
-		window.__stores.objectActions.flyTo([target.x + 0.5, 1.7, target.z + 0.5], [target.x, 1.5, target.z]);
+		window.__tp.test.v1.objectActions.flyTo([target.x + 0.5, 1.7, target.z + 0.5], [target.x, 1.5, target.z]);
 		const ws = [];
 		const t0 = performance.now();
 		while (performance.now() - t0 < 4000) {
 			await new Promise((r) => requestAnimationFrame(r));
 			ws.push(...dk.slots.map((s) => s.w));
 		}
-		const eye = cam.getWorldPosition(new window.__stores.THREE.Vector3());
+		const eye = cam.getWorldPosition(new window.__tp.test.v1.THREE.Vector3());
 		return {
 			target: { x: target.x, z: target.z },
 			away: best,
@@ -191,7 +191,7 @@ run(async () => {
 	await eventually(
 		() => A.page.evaluate((t) => {
 			let scene;
-			window.__stores.globalScene.subscribe((v) => (scene = v))();
+			window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 			const g = scene.getObjectByName('dungeon-module').getObjectByName('dk-floor');
 			const dk = g.userData._dk;
 			return { near: g.children.filter((c) => c.name === 'dk-light').map((l) => +Math.hypot(l.position.x - t.x, l.position.z - t.z).toFixed(1)), full: dk.slots.every((s) => s.w === 1), slots: dk.slots.map((s) => s.torch + ':' + s.w.toFixed(2)).join(' '), t: dk.lastTime };
@@ -205,10 +205,10 @@ run(async () => {
 	// core walks the PUBLISHED raster (dungeonPlay, the real app code here): solid props block it
 	const walk = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const kit = scene.getObjectByName('dungeon-module');
 		const play = kit.userData.play;
-		const dp = window.__stores.dungeonPlay;
+		const dp = window.__tp.test.v1.dungeonPlay;
 		const raw = { ...play, grid: kit.userData.kit.campaign().floors[play.floorIndex - 1].grid };
 		const solids = play.props.filter((p) => ['pillar', 'crate', 'chest', 'brazier'].includes(p.kind));
 		const stroll = (data, x, z, tx) => {

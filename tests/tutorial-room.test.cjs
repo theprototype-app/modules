@@ -9,7 +9,7 @@ const room = (page) =>
 	page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.globalScene.subscribe((scene) => {
+				window.__tp.test.v1.globalScene.subscribe((scene) => {
 					const group = scene.getObjectByName('tutorial-room');
 					if (!group) return r(null);
 					const stands = group.children.filter((c) => c.name?.startsWith('tutorial-station-'));
@@ -29,10 +29,10 @@ const clickPlinth = (page, id) =>
 	page.evaluate(
 		(id) =>
 			new Promise((resolve) => {
-				window.__stores.globalScene.subscribe((scene) => {
+				window.__tp.test.v1.globalScene.subscribe((scene) => {
 					const plinth = scene.getObjectByName('tutorial-plinth-' + id);
 					if (!plinth) return resolve(false);
-					resolve(window.__stores.moduleSDK.moduleClickHandlers.some((fn) => fn(plinth)));
+					resolve(window.__tp.test.v1.moduleSDK.moduleClickHandlers.some((fn) => fn(plinth)));
 				})();
 			}),
 		id
@@ -52,7 +52,7 @@ h.run(async () => {
 	// --- build it from the real card ------------------------------------------
 	await h.openModules(A.page);
 	await A.page.locator('#user-module-card-tutorial-room').getByRole('button', { name: 'Build the tutorial room' }).click();
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 
 	await h.eventually(() => room(A.page), (r) => r && r.stands === 5, 'the room builds with five stations');
 	await h.eventually(() => room(B.page), (r) => r && r.stands === 5, 'and the peer builds it too, from one message');
@@ -107,7 +107,7 @@ h.run(async () => {
 	// --- remove it everywhere ---------------------------------------------------
 	await h.openModules(A.page);
 	await A.page.locator('#user-module-card-tutorial-room').getByRole('button', { name: 'Remove the tutorial room' }).click();
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(false));
 	await h.eventually(() => room(A.page), (r) => r === null, 'removing it clears the room');
 	await h.eventually(() => room(B.page), (r) => r === null, 'and clears it on the peers');
 

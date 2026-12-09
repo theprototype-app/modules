@@ -58,8 +58,8 @@ const near = (a, b, tol = 0.04) => a.every((v, k) => Math.abs(v - b[k]) <= tol);
 const frameBoard = (page) =>
 	page.evaluate(() => {
 		let cam, controls;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
-		window.__stores.orbitControls.subscribe((v) => (controls = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.orbitControls.subscribe((v) => (controls = v))();
 		cam.position.set(0, 1.6, 3.2);
 		controls.target.set(0, 1.6, 0);
 		controls.update();
@@ -85,14 +85,14 @@ const setHands = (page, hands) => {
 /** a controller at `from` whose -Z points at `to`, trigger as given */
 const aimPose = (page, from, to, trigger) =>
 	page.evaluate(({ from, to, trigger }) => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const d = new THREE.Vector3(...to).sub(new THREE.Vector3(...from)).normalize();
 		return { position: from, quaternion: new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, -1), d).toArray(), trigger };
 	}, { from, to, trigger });
 /** the board's world frame: centre, outward normal, a far-away aim point, a pose facing the board */
 const boardFrame = (page) =>
 	page.evaluate(() => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const w = (p) => new THREE.Vector3(...window.__untangle.boardWorld(p));
 		const c = w([0, 0]);
 		const n = w([1, 0]).sub(c).cross(w([0, 1]).sub(c)).normalize();
@@ -106,13 +106,13 @@ const boardFrame = (page) =>
 async function shot(page, name) {
 	if (!process.env.SHOTS) return;
 	await page.evaluate(() => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const w = (p) => new THREE.Vector3(...window.__untangle.boardWorld(p));
 		const c = window.__untangle.state().mode === '3d' ? new THREE.Vector3(...window.__untangle.globeHold().centre) : w([0, 0]);
 		const n = window.__untangle.state().mode === '3d' ? new THREE.Vector3(0, 0, 1) : w([1, 0]).sub(w([0, 0])).cross(w([0, 1]).sub(w([0, 0]))).normalize();
 		let cam, controls;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
-		window.__stores.orbitControls.subscribe((v) => (controls = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.orbitControls.subscribe((v) => (controls = v))();
 		// the camera backs off with the board's WORLD size (a held globe may be scaled 2x)
 		const size = c.distanceTo(window.__untangle.state().mode === '3d' ? new THREE.Vector3(...window.__untangle.boardWorld([0, 1, 0])) : w([0, 1]));
 		const eye = c.clone().addScaledVector(n, Math.max(4.2, size * 4.2)).add(new THREE.Vector3(0, -0.3, 0));
@@ -135,7 +135,7 @@ run(async () => {
 	await eventually(() => state(A.page), (s) => !!s && s.built && s.positions.length > 0, 'A: the fallback board stands');
 	await eventually(() => state(B.page), (s) => !!s && s.built && s.positions.length > 0, 'B: its own identical board');
 	// the board reacts in INTERACT (1.17's editor mode; a core without modes reacts anyway)
-	await A.page.evaluate(() => window.__stores.objectActions?.setEditorMode?.('interact'));
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions?.setEditorMode?.('interact'));
 	await A.page.evaluate(() => window.__untangle.select(12)); // 9 dots: a test drop cannot solve it by accident
 	await eventually(() => state(B.page), (s) => s.level === 12, 'B follows A to level 12');
 	await frameBoard(A.page);
@@ -190,7 +190,7 @@ run(async () => {
 	// ---- V. the controller drag (VR emulated) ---------------------------------------------------
 	await A.page.evaluate(() => window.__untangle.select(12));
 	await eventually(() => state(B.page), (s) => s.level === 12 && !s.won, 'V.0 (premise) a fresh level 12 on both peers');
-	await A.page.evaluate(() => window.__stores.isVRMode.set(true));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(true));
 	await A.page.waitForTimeout(300);
 	const board = await boardFrame(A.page);
 	const handAt = (world) => world.map((v, k) => v + board.n[k] * 1.2 + [0.25, -0.3, 0][k]);
@@ -231,7 +231,7 @@ run(async () => {
 	// 44px it ran ~600 px wide and the centred text was cut at both ends in the headset
 	// core 1.24 (36 B12) draws the template's HUD in the headset itself: the sprite is only for an
 	// older core, and on a newer one there must be none (never both)
-	const coreBand = await A.page.evaluate(() => typeof window.__stores.gameKit?.vrHud?.vrHudFrame === 'function');
+	const coreBand = await A.page.evaluate(() => typeof window.__tp.test.v1.gameKit?.vrHud?.vrHudFrame === 'function');
 	if (coreBand) {
 		await A.page.waitForTimeout(300);
 		const st = await state(A.page);
@@ -244,8 +244,8 @@ run(async () => {
 	// core's trailing select (it fires on the trigger RELEASE) reaches the click handler
 	const trailing = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
-		const consumed = window.__stores.moduleSDK.runClickHandlers(scene.getObjectByName('untangle-dot-0'), null);
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
+		const consumed = window.__tp.test.v1.moduleSDK.runClickHandlers(scene.getObjectByName('untangle-dot-0'), null);
 		return { consumed, carried: window.__untangle.state().carried };
 	});
 	check(trailing.consumed && trailing.carried === -1, 'V.9 core\'s trailing select on the dot is consumed and never re-picks it (consumed ' + trailing.consumed + ', carried ' + trailing.carried + ')');
@@ -282,9 +282,9 @@ run(async () => {
 	check(v7.carried === -1 && near(v7.positions[1], T2) && (await sfx(A.page)).log.includes('haptic:bump:left'), 'V.13 the left release drops it there and bumps the LEFT controller');
 	await eventually(() => state(B.page), (s) => JSON.stringify(s.positions[1]) === JSON.stringify(v7.positions[1]), 'V.14 B agrees');
 	// EDIT mode: the board stands down (the grips belong to the world there)
-	const hasModes = await A.page.evaluate(() => typeof window.__stores.objectActions?.setEditorMode === 'function');
+	const hasModes = await A.page.evaluate(() => typeof window.__tp.test.v1.objectActions?.setEditorMode === 'function');
 	if (hasModes) {
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('edit'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('edit'));
 		const d3 = await A.page.evaluate(() => window.__untangle.dotWorld(3));
 		await setHands(A.page, { right: await aimPose(A.page, R0, d3, false) });
 		await A.page.waitForTimeout(80);
@@ -292,7 +292,7 @@ run(async () => {
 		await A.page.waitForTimeout(150);
 		check((await state(A.page)).carried === -1, 'V.15 in EDIT a trigger press on a dot grabs nothing');
 		await setHands(A.page, { right: await aimPose(A.page, R0, d3, false) });
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('interact'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('interact'));
 		await A.page.waitForTimeout(100);
 	}
 	// the VR drop that SOLVES: every dot but 0 on the ring, dot 0 somewhere that crosses. The
@@ -304,7 +304,7 @@ run(async () => {
 	let crossing = false;
 	for (const spot of [[-0.85, 0], [0, 0], [0, 0.3], [-0.3, -0.2], [0.2, 0.6]]) {
 		const layout = { level: s16.level, mode: '2d', positions: s16.positions.map((_, i) => (i === 0 ? spot : ring(i, n))), rev: s16.rev + 50 };
-		for (const peer of [A, B]) await peer.page.evaluate((st) => window.__stores.moduleSDK.applyModuleStates({ untangle: st }), layout);
+		for (const peer of [A, B]) await peer.page.evaluate((st) => window.__tp.test.v1.moduleSDK.applyModuleStates({ untangle: st }), layout);
 		if ((await state(A.page)).crossings > 0) {
 			crossing = true;
 			break;
@@ -361,15 +361,15 @@ run(async () => {
 	await eventually(() => state(B.page), (s) => JSON.stringify(s.positions[globe.front]) === JSON.stringify(g2.positions[globe.front]), 'V.22 B lands on the identical unit vector');
 	await A.page.evaluate(() => window.__untangle.select(12, '2d'));
 	await A.page.evaluate(() => window.__untangle.vrSim(null));
-	await A.page.evaluate(() => window.__stores.isVRMode.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(false));
 
 	// ---- W. the board follows the world ----------------------------------------------------------
 	await eventually(() => state(B.page), (s) => s.level === 12 && s.mode === '2d', 'W.0 (premise) both peers back on the flat level 12');
 	const w1 = await A.page.evaluate(async () => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		let rig, scene;
-		window.__stores.worldRig.subscribe((v) => (rig = v))();
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.worldRig.subscribe((v) => (rig = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const g = scene.getObjectByName('untangle-module');
 		// a core with the world root (30b-vr-modes P5) has already hung the board inside the rig
 		const coreRoot = scene.getObjectByName('module-world-root');
@@ -396,8 +396,8 @@ run(async () => {
 	const wb = await boardFrame(A.page);
 	await A.page.evaluate((f) => {
 		let cam, controls;
-		window.__stores.globalCamera.subscribe((v) => (cam = v))();
-		window.__stores.orbitControls.subscribe((v) => (controls = v))();
+		window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+		window.__tp.test.v1.orbitControls.subscribe((v) => (controls = v))();
 		cam.position.set(f.c[0] + f.n[0] * 3.4 + f.r[0] * 2, f.c[1] + f.n[1] * 3.4 + f.r[1] * 2 + 0.6, f.c[2] + f.n[2] * 3.4 + f.r[2] * 2);
 		controls.target.set(...f.c);
 		controls.update();
@@ -409,7 +409,7 @@ run(async () => {
 	check(w2.carried === -1 && near(w2.positions[2], TW), 'W.2 a real mouse drag on the turned board drops dot 2 where aimed (' + TW + ' vs ' + w2.positions[2].map((v) => v.toFixed(3)) + ')');
 	await eventually(() => state(B.page), (s) => JSON.stringify(s.positions[2]) === JSON.stringify(w2.positions[2]), 'W.3 B (no rig turn) lands on the identical board position — positions are board units');
 	// a VR laser drag on the turned board
-	await A.page.evaluate(() => window.__stores.isVRMode.set(true));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(true));
 	const TV = [0.45, 0.5];
 	const d3w = await A.page.evaluate(() => window.__untangle.dotWorld(3));
 	const tvW = await A.page.evaluate((p) => window.__untangle.boardWorld(p), TV);
@@ -427,14 +427,14 @@ run(async () => {
 	const w4 = await state(A.page);
 	check(w4.carried === -1 && near(w4.positions[3], TV), 'W.4 a VR laser drag on the turned board drops dot 3 where aimed (' + TV + ' vs ' + w4.positions[3].map((v) => v.toFixed(3)) + ')');
 	await A.page.evaluate(() => window.__untangle.vrSim(null));
-	await A.page.evaluate(() => window.__stores.isVRMode.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(false));
 	// a level change rebuilds the board: under the rig again, and only ONE board in the scene
 	await A.page.evaluate(() => window.__untangle.select(13));
 	await A.page.waitForTimeout(300);
 	const w5 = await A.page.evaluate(() => {
 		let rig, scene;
-		window.__stores.worldRig.subscribe((v) => (rig = v))();
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.worldRig.subscribe((v) => (rig = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const boards = [];
 		scene.traverse((o) => o.name === 'untangle-module' && boards.push(o));
 		return { count: boards.length, underRig: boards.every((b) => b.parent === rig), level: window.__untangle.state().level };
@@ -443,9 +443,9 @@ run(async () => {
 	// a scene clear takes it out of the rig (and nothing is left there)
 	const w6 = await A.page.evaluate(() => {
 		let rig, scene;
-		window.__stores.worldRig.subscribe((v) => (rig = v))();
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
-		window.__stores.moduleSDK.runSceneClearHandlers();
+		window.__tp.test.v1.worldRig.subscribe((v) => (rig = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.moduleSDK.runSceneClearHandlers();
 		const boards = [];
 		scene.traverse((o) => o.name === 'untangle-module' && boards.push(o));
 		rig.position.set(0, 0, 0);
@@ -462,7 +462,7 @@ run(async () => {
 	await eventually(() => state(B.page), (s) => s.level === 12 && s.mode === '2d', 'M.0b (premise) both peers on the flat level 12');
 	const bar = () => A.page.evaluate(() => window.__untangle.vrBar());
 	check(!(await bar()).visible, 'M.1 on a desktop the bar is hidden (the DOM menu is the selector there)');
-	await A.page.evaluate(() => window.__stores.isVRMode.set(true));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(true));
 	const mb = await boardFrame(A.page);
 	const RM = mb.c.map((v, k) => v + mb.n[k] * 1.3 + [0.1, -0.4, 0][k]);
 	const cellW = (k) => A.page.evaluate((k) => window.__untangle.vrBarCell(k), k);
@@ -492,8 +492,8 @@ run(async () => {
 	await eventually(() => state(B.page), (s) => s.level === 13, 'M.6 B follows to level 13 (the selector\'s replicated path)');
 	const consumed = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
-		return window.__stores.moduleSDK.runClickHandlers(scene.getObjectByName('untangle-vrbar'), null);
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
+		return window.__tp.test.v1.moduleSDK.runClickHandlers(scene.getObjectByName('untangle-vrbar'), null);
 	});
 	check(consumed, 'M.7 core\'s trailing select on the bar is consumed (never selects it)');
 	await pressCell(2);
@@ -517,12 +517,12 @@ run(async () => {
 	check(m15.visible && m15.cells[3].label === '2D', 'M.15 under the globe the bar shows, its mode cell now says 2D');
 	await pressCell(3);
 	check((await state(A.page)).mode === '2d', 'M.16 ...and flips back');
-	const hasModes2 = await A.page.evaluate(() => typeof window.__stores.objectActions?.setEditorMode === 'function');
+	const hasModes2 = await A.page.evaluate(() => typeof window.__tp.test.v1.objectActions?.setEditorMode === 'function');
 	if (hasModes2) {
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('edit'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('edit'));
 		await A.page.waitForTimeout(150);
 		check(!(await bar()).visible, 'M.17 in EDIT the bar hides (the board does not react there)');
-		await A.page.evaluate(() => window.__stores.objectActions.setEditorMode('interact'));
+		await A.page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('interact'));
 	}
 
 	// ---- G. hold the globe, move the dots with the other hand ---------------------------------------
@@ -531,7 +531,7 @@ run(async () => {
 	await A.page.waitForTimeout(200);
 	// a spot on the globe's front face far from every dot (a press there holds, never picks)
 	const spot = await A.page.evaluate(() => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const c = new THREE.Vector3(...window.__untangle.boardWorld([0, 0, 0]));
 		const r = c.distanceTo(new THREE.Vector3(...window.__untangle.boardWorld([0, 0, 1])));
 		const dots = window.__untangle.state().positions.map((_, i) => new THREE.Vector3(...window.__untangle.dotWorld(i)));
@@ -565,22 +565,22 @@ run(async () => {
 	check(g1v.vr.holder?.hand === 'right' && g1v.s.carried === -1, 'G.1 the right trigger on the globe (not a dot) HOLDS it (holder ' + JSON.stringify(g1v.vr.holder) + ', carried ' + g1v.s.carried + ')');
 	// 33 G2: a 1.19 core pauses BOTH sticks for the hold ('sticks'); an older one the left stick
 	const sticks = await A.page.evaluate(() => window.__untangle.reel().sticks);
-	check(await A.page.evaluate((sticks) => { let v; window.__stores.inputRuntime.inputClaims.subscribe((x) => (v = x))(); return v.includes(sticks ? 'sticks' : 'locomotion'); }, sticks), 'G.2 stick navigation is paused while the globe is held (' + (sticks ? 'both sticks: no walk, turn or teleport' : 'the left stick: this core has no "sticks" scope') + ')');
+	check(await A.page.evaluate((sticks) => { let v; window.__tp.test.v1.inputRuntime.inputClaims.subscribe((x) => (v = x))(); return v.includes(sticks ? 'sticks' : 'locomotion'); }, sticks), 'G.2 stick navigation is paused while the globe is held (' + (sticks ? 'both sticks: no walk, turn or teleport' : 'the left stick: this core has no "sticks" scope') + ')');
 	// move the hand 30 cm right and 10 up, and turn it 35 degrees about +Y
 	const H1 = [H0[0] + 0.3, H0[1] + 0.1, H0[2]];
 	const q1 = await A.page.evaluate((q0) => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), 0.61).multiply(new THREE.Quaternion().fromArray(q0)).toArray();
 	}, q0);
 	for (let k = 1; k <= 6; k++) {
 		const pos = H0.map((v, j) => v + ((H1[j] - v) * k) / 6);
-		const q = await A.page.evaluate(({ q0, q1, t }) => new window.__stores.THREE.Quaternion().fromArray(q0).slerp(new window.__stores.THREE.Quaternion().fromArray(q1), t).toArray(), { q0, q1, t: k / 6 });
+		const q = await A.page.evaluate(({ q0, q1, t }) => new window.__tp.test.v1.THREE.Quaternion().fromArray(q0).slerp(new window.__tp.test.v1.THREE.Quaternion().fromArray(q1), t).toArray(), { q0, q1, t: k / 6 });
 		await setHands(A.page, { right: { position: pos, quaternion: q, trigger: true } });
 		await A.page.waitForTimeout(40);
 	}
 	await A.page.waitForTimeout(100);
 	const rigid = await A.page.evaluate(({ H0, H1, q0, q1, before, c0 }) => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const dq = new THREE.Quaternion().fromArray(q1).multiply(new THREE.Quaternion().fromArray(q0).invert());
 		const ride = (p) => new THREE.Vector3(...p).sub(new THREE.Vector3(...H0)).applyQuaternion(dq).add(new THREE.Vector3(...H1));
 		const after = window.__untangle.state().positions.map((_, i) => new THREE.Vector3(...window.__untangle.dotWorld(i)));
@@ -599,31 +599,31 @@ run(async () => {
 	const look0 = await A.page.evaluate(() => ({ s: window.__untangle.globeHold().scale, r: window.__untangle.look().dotRadius }));
 	let heldScale = look0.s; // what G.12 expects the release to keep
 	const gd0 = await reach();
-	await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 0, -1));
+	await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 0, -1));
 	await A.page.waitForTimeout(450);
-	await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 0, 0));
+	await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 0, 0));
 	await A.page.waitForTimeout(80);
 	const gd1 = await reach();
 	const lookY = await A.page.evaluate(() => ({ s: window.__untangle.globeHold().scale }));
 	check(gd1 > gd0 * 1.3 && Math.abs(lookY.s - look0.s) < 1e-9, 'G.5 stick FORWARD on the holding hand pushes the globe away (' + gd0.toFixed(2) + ' -> ' + gd1.toFixed(2) + ' m from the hand), its size unchanged — Edit\'s reel');
-	await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 0, 1));
+	await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 0, 1));
 	await A.page.waitForTimeout(300);
-	await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 0, 0));
+	await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 0, 0));
 	await A.page.waitForTimeout(80);
 	const gd2 = await reach();
 	check(gd2 < gd1 * 0.85, 'G.5b stick BACK pulls it closer (' + gd1.toFixed(2) + ' -> ' + gd2.toFixed(2) + ' m)');
 	// reel it back to where the hold began (the two-hand checks below expect the globe there)
 	for (let k = 0; k < 40 && (await reach()) > gd0 * 1.02; k++) {
-		await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 0, 0.5));
+		await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 0, 0.5));
 		await A.page.waitForTimeout(30);
-		await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 0, 0));
+		await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 0, 0));
 		await A.page.waitForTimeout(20);
 	}
 	check(Math.abs((await reach()) / gd0 - 1) < 0.08, 'G.5d ...and reels back to where the hold began (' + (await reach()).toFixed(2) + ' vs ' + gd0.toFixed(2) + ' m)');
 	if (sticks) {
-		await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 1, 0));
+		await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 1, 0));
 		await A.page.waitForTimeout(500);
-		await A.page.evaluate(() => window.__stores.inputRuntime.setVRAxes('right', 0, 0));
+		await A.page.evaluate(() => window.__tp.test.v1.inputRuntime.setVRAxes('right', 0, 0));
 		await A.page.waitForTimeout(80);
 		const look1 = await A.page.evaluate(() => ({ s: window.__untangle.globeHold().scale, r: window.__untangle.look().dotRadius }));
 		heldScale = look1.s;
@@ -633,7 +633,7 @@ run(async () => {
 	} else console.log('SKIP G.5c/G.6: without the "sticks" scope the right stick\'s X stays the player\'s snap turn');
 	// the OTHER hand grabs a dot while the globe is held, and carries it across the moving globe
 	const front = await A.page.evaluate((lh) => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const all = window.__untangle.state().positions.map((_, i) => new THREE.Vector3(...window.__untangle.dotWorld(i)));
 		const c = new THREE.Vector3(...window.__untangle.globeHold().centre);
 		const eye = new THREE.Vector3(...lh);
@@ -667,7 +667,7 @@ run(async () => {
 	}
 	await A.page.waitForTimeout(100);
 	const onRay = await A.page.evaluate(({ LH2, leftAim, i }) => {
-		const THREE = window.__stores.THREE;
+		const THREE = window.__tp.test.v1.THREE;
 		const o = new THREE.Vector3(...LH2);
 		const d = new THREE.Vector3(...leftAim).sub(o).normalize();
 		// the dot's point ON the globe (a carried dot is DRAWN lifted off it, toward the player)
@@ -686,7 +686,7 @@ run(async () => {
 	await A.page.waitForTimeout(120);
 	const g12 = await A.page.evaluate(() => {
 		let claims;
-		window.__stores.inputRuntime.inputClaims.subscribe((x) => (claims = x))();
+		window.__tp.test.v1.inputRuntime.inputClaims.subscribe((x) => (claims = x))();
 		return { holder: window.__untangle.vr().holder, hold: window.__untangle.globeHold(), walk: !claims.includes('locomotion'), sticks: claims.includes('sticks') };
 	});
 	check(g12.holder === null && Math.abs(g12.hold.scale - heldScale) < 1e-9 && g12.walk && !g12.sticks, 'G.12 the release lets it go where it is (scale ' + g12.hold.scale.toFixed(2) + ' kept) and walking is back');
@@ -730,9 +730,9 @@ run(async () => {
 	/** a stand-in for the core panel: a plane at `at`, facing `face`, named like the core's */
 	const panel = (name, at, face) =>
 		A.page.evaluate(({ name, at, face }) => {
-			const THREE = window.__stores.THREE;
+			const THREE = window.__tp.test.v1.THREE;
 			let scene;
-			window.__stores.globalScene.subscribe((v) => (scene = v))();
+			window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 			let m = window.__ytest;
 			if (!m) {
 				m = new THREE.Mesh(new THREE.PlaneGeometry(0.5, 0.5), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
@@ -794,16 +794,16 @@ run(async () => {
 	await A.page.waitForTimeout(600); // past CONSUME_MS: nothing "recent" to lean on
 	const y6 = await A.page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const plate = scene.getObjectByName('untangle-module')?.getObjectByName('untangle-plate');
 		let mesh = null;
 		plate?.traverse((o) => { if (!mesh && o.isMesh) mesh = o; });
-		return { found: !!mesh, consumed: mesh ? window.__stores.moduleSDK.runClickHandlers(mesh, null) : false, carried: window.__untangle.state().carried };
+		return { found: !!mesh, consumed: mesh ? window.__tp.test.v1.moduleSDK.runClickHandlers(mesh, null) : false, carried: window.__untangle.state().carried };
 	});
 	check(y6.found && y6.consumed && y6.carried === -1, 'Y.6 a VR click core dispatches on the board\'s backplate is consumed (never selects the board) and grabs nothing');
 	await A.page.evaluate(() => window.__ytest.removeFromParent());
 	await A.page.evaluate(() => window.__untangle.vrSim(null));
-	await A.page.evaluate(() => window.__stores.isVRMode.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.isVRMode.set(false));
 
 	await finish(browser);
 });

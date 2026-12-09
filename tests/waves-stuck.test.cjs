@@ -21,7 +21,7 @@ async function loadTemplate(page) {
 	if (!fs.existsSync(SCENE)) throw new Error('template not found: ' + SCENE + ' (set WAVES_TPSCENE)');
 	const bytes = fs.readFileSync(SCENE);
 	await page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, Array.from(bytes));
 	await page.waitForTimeout(2500);
@@ -29,7 +29,7 @@ async function loadTemplate(page) {
 const gameState = (page) =>
 	page.evaluate(() => {
 		let g;
-		window.__stores.gameState.gameState.subscribe((v) => (g = v))();
+		window.__tp.test.v1.gameState.gameState.subscribe((v) => (g = v))();
 		return g?.state ?? null;
 	});
 const run = (page) =>
@@ -44,12 +44,12 @@ const walkers = (page, all = false) =>
 		const s = w.engine.all()[0];
 		if (!s) return [];
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		return w.engine
 			.targets()
 			.filter((t) => all || t.walking)
 			.map((t) => {
-				const p = g.getObjectByProperty('uuid', t.uuid).getWorldPosition(new window.__stores.THREE.Vector3());
+				const p = g.getObjectByProperty('uuid', t.uuid).getWorldPosition(new window.__tp.test.v1.THREE.Vector3());
 				const f = w.avatars.figures.get(t.uuid);
 				const clip = f && (f.actions.walk ?? f.actions.run);
 				return { uuid: t.uuid, label: t.label, hp: t.hp, walking: t.walking, left: Math.hypot(p.x - s.goal[0], p.z - s.goal[2]), y: p.y, clip: clip ? { rate: +clip.timeScale.toFixed(2), on: clip.enabled && clip.getEffectiveWeight() > 0.5 } : null };
@@ -63,7 +63,7 @@ const clearWave = async (page) => {
 /** the headset board: VR on, Interact, the module's vrHand replaced by a pose we aim */
 const headset = (page, on) =>
 	page.evaluate((on) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.isVRMode.set(on);
 		s.editorMode.set(on ? 'interact' : 'edit');
 		const api = window.__waves.api;
@@ -74,7 +74,7 @@ const headset = (page, on) =>
 const aim = (page, hand, from, to, trigger) =>
 	page.evaluate(
 		({ hand, from, to, trigger }) => {
-			const T = window.__stores.THREE;
+			const T = window.__tp.test.v1.THREE;
 			const dir = new T.Vector3(to[0] - from[0], to[1] - from[1], to[2] - from[2]).normalize();
 			const q = new T.Quaternion().setFromUnitVectors(new T.Vector3(0, 0, -1), dir);
 			window.__hand[hand] = { position: from, quaternion: q.toArray(), trigger, gripped: false };
@@ -90,7 +90,7 @@ h.run(async () => {
 	await loadTemplate(A.page);
 
 	// ---- start the round from the headset board (the way a Quest starts it) ----
-	await A.page.evaluate(() => window.__stores.playMode.requestPlay());
+	await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
 	await A.page.waitForTimeout(800);
 	await headset(A.page, true);
 	await A.page.waitForTimeout(400);

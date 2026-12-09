@@ -413,7 +413,7 @@ APP_URL=https://localhost:5188/ npm test -- keypad  # one
 
 `APP_URL` points at any running app instance (a dev server, a lane worktree, or
 the deployed site). See [tests/README.md](tests/README.md) for the two-peer
-recipe and the `window.__stores` debug hook the checks read.
+recipe and the `window.__tp.test.v1` debug hook the checks read.
 
 ### Checklist before you ship
 

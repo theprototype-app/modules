@@ -17,9 +17,9 @@ const inPage = (page, body, arg) =>
 	page.evaluate(
 		([src, a]) =>
 			Object.getPrototypeOf(async function () {}).constructor('s', 'ad', 'ap', 'arg', src)(
-				window.__stores,
-				window.__stores.audioDevices,
-				window.__stores.audioPatch,
+				window.__tp?.test.v1,
+				window.__tp.test.v1.audioDevices,
+				window.__tp.test.v1.audioPatch,
 				a
 			),
 		[body, arg ?? null]
@@ -38,8 +38,8 @@ const cameraPos = (page) =>
 	page.evaluate(
 		() =>
 			new Promise((r) =>
-				window.__stores.globalCamera.subscribe((c) =>
-					r(c ? c.getWorldPosition(new window.__stores.THREE.Vector3()).toArray() : null)
+				window.__tp.test.v1.globalCamera.subscribe((c) =>
+					r(c ? c.getWorldPosition(new window.__tp.test.v1.THREE.Vector3()).toArray() : null)
 				)()
 			)
 	);
@@ -53,7 +53,7 @@ const cameraPos = (page) =>
  */
 const watch = (peer, options) =>
 	peer.page.evaluate(async (arg) => {
-		const stores = window.__stores;
+		const stores = window.__tp?.test.v1;
 		const group = await new Promise((r) => stores.objectsGroup.subscribe(r)());
 		const key = arg.piano ? group.getObjectByProperty('uuid', arg.piano)?.getObjectByName('key-' + arg.note) : null;
 		const base = key ? key.position.y : 0;
@@ -119,7 +119,7 @@ async function place(page, uuid, pose) {
 			'return o.position.toArray();',
 		{ uuid, ...pose }
 	);
-	await page.evaluate(() => window.__stores.objectsGroup.update((v) => v));
+	await page.evaluate(() => window.__tp.test.v1.objectsGroup.update((v) => v));
 	await page.waitForTimeout(400); // the module re-aims its panners at 20 Hz
 	return moved;
 }

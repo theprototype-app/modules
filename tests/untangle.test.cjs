@@ -29,7 +29,7 @@ const { launch, setupPage, setupPageQuiet, installModule, connect, check, eventu
 const snap = (page) =>
 	page.evaluate(() => {
 		let scene;
-		window.__stores.globalScene.subscribe((v) => (scene = v))();
+		window.__tp.test.v1.globalScene.subscribe((v) => (scene = v))();
 		const group = scene?.getObjectByName('untangle-module');
 		const s = window.__untangle?.state() ?? null;
 		return s
@@ -52,7 +52,7 @@ run(async () => {
 	await installModule(B, 'untangle');
 
 	const groups = await A.page.evaluate(
-		() => new Promise((r) => window.__stores.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
+		() => new Promise((r) => window.__tp.test.v1.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
 	);
 	const family = groups.find(([name]) => name === 'Untangle');
 	check(!!family && family[1] === 3, 'node palette has "Untangle" with 3 nodes — board, value, event (' + JSON.stringify(family) + ')');
@@ -88,7 +88,7 @@ run(async () => {
 	await A.page.evaluate(
 		() =>
 			new Promise((resolve) => {
-				window.__stores.moduleSDK.moduleMenuItems.subscribe((items) => {
+				window.__tp.test.v1.moduleSDK.moduleMenuItems.subscribe((items) => {
 					items.find((item) => item.moduleId === 'untangle' && item.label === 'Restart level')?.action();
 					resolve();
 				})();
@@ -128,16 +128,16 @@ run(async () => {
 	// P3.4b: the mesh runs the module-state exchange on EVERY connection, so a third peer's
 	// snapshot of THIS board can land after a move: an older one (lower rev) must not undo it
 	const bBefore = await snap(B.page);
-	await B.page.evaluate((stale) => window.__stores.moduleSDK.applyModuleStates({ untangle: stale }), { level: 3, mode: '3d', positions: g0.positions, rev: 0 });
+	await B.page.evaluate((stale) => window.__tp.test.v1.moduleSDK.applyModuleStates({ untangle: stale }), { level: 3, mode: '3d', positions: g0.positions, rev: 0 });
 	const bStale = await snap(B.page);
 	// AT LEAST one more stale: the mesh's own exchange (another peer's connection) can land a
 	// genuinely stale snapshot of this board in the same window — measured 0 -> 2, positions
 	// kept — and it is ignored too; the positions are what prove the guard
 	check(JSON.stringify(bStale.positions) === JSON.stringify(bBefore.positions) && bStale.syncs.stale >= bBefore.syncs.stale + 1, 'P3.4b a STALE snapshot of the same board (rev 0) is ignored — B keeps the move');
 	const newer = g1.positions.map((p, i) => (i === 5 ? [0, 0, 1] : p));
-	await B.page.evaluate((st) => window.__stores.moduleSDK.applyModuleStates({ untangle: st }), { level: 3, mode: '3d', positions: newer, rev: bBefore.rev + 5 });
+	await B.page.evaluate((st) => window.__tp.test.v1.moduleSDK.applyModuleStates({ untangle: st }), { level: 3, mode: '3d', positions: newer, rev: bBefore.rev + 5 });
 	check(JSON.stringify((await snap(B.page)).positions[5]) === '[0,0,1]', 'P3.4c ...and a NEWER one (higher rev) is applied');
-	await B.page.evaluate((st) => window.__stores.moduleSDK.applyModuleStates({ untangle: st }), { level: 3, mode: '3d', positions: g1.positions, rev: bBefore.rev + 6 }); // put B back in step
+	await B.page.evaluate((st) => window.__tp.test.v1.moduleSDK.applyModuleStates({ untangle: st }), { level: 3, mode: '3d', positions: g1.positions, rev: bBefore.rev + 6 }); // put B back in step
 	const viewB = await B.page.evaluate(() => window.__untangle.globeView());
 	await A.page.evaluate(() => window.__untangle.rotate(120, -40));
 	const viewA = await A.page.evaluate(() => window.__untangle.globeView());
@@ -172,12 +172,12 @@ run(async () => {
 	check(!!key && JSON.parse(key)['2d'].unlocked === 4, 'P2.3 stored under tp:mod:untangle:progress (' + (await A.page.evaluate(() => window.__untangle.storageKind)) + ')');
 	await B.ctx.close();
 	await A.page.reload({ waitUntil: 'domcontentloaded' });
-	await A.page.waitForFunction(() => window.__stores && !!window.__stores.moduleSDK, null, { timeout: 30000 });
-	await eventually(() => A.page.evaluate(() => window.__stores.moduleSDK.loadedModules.map((m) => m.id)), (ids) => ids.includes('untangle'), 'P2.4 (premise) after the reload the installed module loads again', 20000);
+	await A.page.waitForFunction(() => window.__tp?.test.v1 && !!window.__tp.test.v1.moduleSDK, null, { timeout: 30000 });
+	await eventually(() => A.page.evaluate(() => window.__tp.test.v1.moduleSDK.loadedModules.map((m) => m.id)), (ids) => ids.includes('untangle'), 'P2.4 (premise) after the reload the installed module loads again', 20000);
 	await eventually(() => A.page.evaluate(() => window.__untangle?.progress?.()), (p) => !!p && p['2d'].unlocked === 4 && p['2d'].solved.includes(1), 'P2.5 after the RELOAD level 4 is still open and level 1 solved');
 	// the real grid: a HUD document with the module's levels element on a menu screen, in play
 	await A.page.evaluate(() =>
-		window.__stores.hudDocs.hudDocsRestore(
+		window.__tp.test.v1.hudDocs.hudDocsRestore(
 			{
 				scene: {
 					active: 'menu',

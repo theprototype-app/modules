@@ -20,7 +20,7 @@ const playerOf = async (peer, name) => (await snapshot(peer)).find((s) => s.scop
 const nodesOf = (peer, type) =>
 	peer.page.evaluate(
 		(t) =>
-			window.__stores
+			window.__tp?.test.v1
 				.allNodes()
 				.filter((n) => !t || n.type === t)
 				.map((n) => ({ id: n.id, type: n.type, data: { ...(n.data ?? {}) } })),
@@ -29,7 +29,7 @@ const nodesOf = (peer, type) =>
 const edgesOf = (peer) =>
 	peer.page.evaluate(() => {
 		let graphs;
-		window.__stores.flowGraphs.subscribe((v) => (graphs = v))();
+		window.__tp.test.v1.flowGraphs.subscribe((v) => (graphs = v))();
 		return Object.entries(graphs ?? {}).flatMap(([graphId, doc]) =>
 			(doc.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, targetHandle: e.targetHandle ?? null, graphId }))
 		);
@@ -37,24 +37,24 @@ const edgesOf = (peer) =>
 const visibleOf = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		return group?.getObjectByProperty('uuid', u)?.visible ?? null;
 	}, uuid);
 const valueOf = (peer, id) =>
 	peer.page.evaluate((i) => {
 		let values;
-		window.__stores.flowValues.subscribe((v) => (values = v))();
+		window.__tp.test.v1.flowValues.subscribe((v) => (values = v))();
 		return values?.[i];
 	}, id);
-const sharedVar = (peer, name) => peer.page.evaluate((n) => window.__stores.gameState.gameVar(n, 0), name);
-const myVar = (peer, name) => peer.page.evaluate((n) => window.__stores.peerVars.myPeerVar(n, null), name);
-const setPlay = (peer, value) => peer.page.evaluate((v) => window.__stores.isLocked.set(v), value);
-const setState = (peer, state) => peer.page.evaluate((s) => window.__stores.gameState.setGameState(s), state);
+const sharedVar = (peer, name) => peer.page.evaluate((n) => window.__tp.test.v1.gameState.gameVar(n, 0), name);
+const myVar = (peer, name) => peer.page.evaluate((n) => window.__tp.test.v1.peerVars.myPeerVar(n, null), name);
+const setPlay = (peer, value) => peer.page.evaluate((v) => window.__tp.test.v1.isLocked.set(v), value);
+const setState = (peer, state) => peer.page.evaluate((s) => window.__tp.test.v1.gameState.setGameState(s), state);
 
 // --- page actions -----------------------------------------------------------------
 async function makeBox(peer, name) {
 	const uuid = await peer.page.evaluate(async () => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.commandsHandler.sceneCommand('/create box');
 		await new Promise((r) => setTimeout(r, 1300));
 		let group;
@@ -64,7 +64,7 @@ async function makeBox(peer, name) {
 		return last?.uuid ?? null;
 	});
 	if (uuid) {
-		await peer.page.evaluate(({ uuid, name }) => window.__stores.objectActions.renameObject(uuid, name), { uuid, name });
+		await peer.page.evaluate(({ uuid, name }) => window.__tp.test.v1.objectActions.renameObject(uuid, name), { uuid, name });
 		await peer.page.waitForTimeout(400);
 	}
 	return uuid;
@@ -72,14 +72,14 @@ async function makeBox(peer, name) {
 const clickObject = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		const object = group?.getObjectByProperty('uuid', u);
 		if (!object) return 'no-object';
-		window.__stores.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
+		window.__tp.test.v1.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
 		return 'dispatched';
 	}, uuid);
 async function openToolbox(peer) {
-	await peer.page.evaluate((id) => window.__stores.moduleToolboxes.openModuleToolbox(id), TOOLBOX);
+	await peer.page.evaluate((id) => window.__tp.test.v1.moduleToolboxes.openModuleToolbox(id), TOOLBOX);
 	await peer.page.waitForTimeout(700);
 }
 /** the form: name · max · regen · on death · respawn · damage from · damage */
@@ -113,7 +113,7 @@ h.run(async () => {
 	await h.connect(A, B);
 	for (const peer of [A, B])
 		await peer.page.evaluate(() => {
-			const s = window.__stores;
+			const s = window.__tp?.test.v1;
 			s.clearGraphs();
 			s.gameState.clearGameState();
 			s.peerVars.clearPeerVars(false);
@@ -125,7 +125,7 @@ h.run(async () => {
 	// 0. PREMISE — the family, the effect, the value nodes, the toolbox, the HUD action
 	// =====================================================================
 	const registered = await A.page.evaluate(() => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		let groups;
 		s.moduleSDK.moduleNodeGroups.subscribe((v) => (groups = v))();
 		const items = (groups ?? []).flatMap((g) => (g.items ?? []).map((i) => i.type));
@@ -165,7 +165,7 @@ h.run(async () => {
 	const crate2 = await makeBox(A, 'Crate2');
 	h.check(!!crate1 && !!crate2, 'premise: two boxes');
 	await A.page.evaluate(({ a, b }) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.objectActions.selectObject(a);
 		s.objectActions.selectObject(b, false, true);
 	}, { a: crate1, b: crate2 });
@@ -173,7 +173,7 @@ h.run(async () => {
 	await fillForm(A, { name: 'hp', max: 3, source: 'click', amount: 1, deathAction: 'hide' });
 	await A.page.locator('.health-manager').getByRole('button', { name: 'Make damageable' }).click();
 	await A.page.waitForTimeout(1500);
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 
 	const healths = await nodesOf(A, 'health');
 	h.check(healths.length === 2, 'one health node per selected object (' + healths.length + ')');
@@ -193,18 +193,18 @@ h.run(async () => {
 	await h.eventually(() => snapshot(A), (s) => s.length === 2 && s.every((x) => x.hp === 3 && !x.dead), 'both read 3/3 alive on A');
 	await h.eventually(() => snapshot(B), (s) => s.length === 2 && s.every((x) => x.hp === 3 && !x.dead), 'and on B');
 
-	await A.page.evaluate(() => window.__stores.history.undo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.undo());
 	await A.page.waitForTimeout(900);
 	h.check((await nodesOf(A)).length === 5, 'ONE undo removes one object\'s WHOLE chain (5 nodes left)');
-	await A.page.evaluate(() => window.__stores.history.redo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.redo());
 	await A.page.waitForTimeout(900);
 	h.check((await nodesOf(A)).length === 10, 'and one redo restores it');
 	await h.eventually(() => nodesOf(B), (n) => n.length === 10, 'the round trip left the peer converged');
-	await A.page.evaluate((u) => window.__stores.objectActions.selectObject(u), crate1);
+	await A.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), crate1);
 	await A.page.waitForTimeout(300);
 	await A.page.locator('.health-manager').getByRole('button', { name: 'Make damageable' }).click();
 	await A.page.waitForTimeout(800);
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	h.check((await nodesOf(A, 'health')).length === 2, 'an object that already has health is SKIPPED');
 
 	// =====================================================================
@@ -223,8 +223,8 @@ h.run(async () => {
 	// write what they computed — the standing setvariable race, and one hit is lost.
 	const before = await Promise.all([sharedVar(A, 'cf'), sharedVar(B, 'cf')]);
 	await Promise.all([
-		A.page.evaluate((v) => window.__stores.gameState.setGameVar('cf', v + 1), before[0]),
-		B.page.evaluate((v) => window.__stores.gameState.setGameVar('cf', v + 1), before[1])
+		A.page.evaluate((v) => window.__tp.test.v1.gameState.setGameVar('cf', v + 1), before[0]),
+		B.page.evaluate((v) => window.__tp.test.v1.gameState.setGameVar('cf', v + 1), before[1])
 	]);
 	await A.page.waitForTimeout(1500);
 	const cfA = await sharedVar(A, 'cf');
@@ -250,7 +250,7 @@ h.run(async () => {
 	);
 	await h.eventually(() => valueOf(A, readers[0]), (v) => v === 0.5, 'healthvalue fraction reads (0+3)/(3+3) = 0.5 for the group');
 	await h.eventually(() => valueOf(A, readers[1]), (v) => v === 1, 'healthvalue alive reads 1 of 2');
-	const line = await A.page.evaluate(() => window.__stores.moduleHudKinds.moduleDebugLineTexts());
+	const line = await A.page.evaluate(() => window.__tp.test.v1.moduleHudKinds.moduleDebugLineTexts());
 	h.check(line.length === 1 && /health \(hp\): 3\/6 · 1 of 2 alive/.test(line[0]), 'the debug line reads the group (' + JSON.stringify(line) + ')');
 
 	// =====================================================================
@@ -269,7 +269,7 @@ h.run(async () => {
 	await h.eventually(() => nodesOf(C, 'health'), (n) => n.length === 2, 'the joiner holds both chains', 20000);
 	const joinerView = async () => ({
 		health: await healthOf(C, crate1),
-		trigger: await C.page.evaluate((i) => { let t; window.__stores.flowTriggers.subscribe((v) => (t = v))(); return t?.[i] ?? null; }, counterId),
+		trigger: await C.page.evaluate((i) => { let t; window.__tp.test.v1.flowTriggers.subscribe((v) => (t = v))(); return t?.[i] ?? null; }, counterId),
 		value: await valueOf(C, counterId)
 	});
 	await h.eventually(joinerView, (v) => v.health?.dead === true && v.health.hp === 0, 'the joiner reads Crate1 DEAD (0/3) — the count arrived in the triggers handshake', 15000);
@@ -319,7 +319,7 @@ h.run(async () => {
 	await h.eventually(() => myVar(A, 'me'), (v) => v === 3, 'two presses: A\'s OWN row reads 3 (of 5)');
 	await A.page.waitForTimeout(1200);
 	h.check((await myVar(B, 'me')) === null && (await playerOf(B, 'me'))?.hp === 5, 'B\'s row is untouched (5/5): per-player health is per-player');
-	const rows = await A.page.evaluate(() => window.__stores.peerVars.allPeerVars ? window.__stores.peerVars.allPeerVars('me').length : -1);
+	const rows = await A.page.evaluate(() => window.__tp.test.v1.peerVars.allPeerVars ? window.__tp.test.v1.peerVars.allPeerVars('me').length : -1);
 	h.check(rows === -1 || rows >= 1, 'the row is a peerVars row (' + rows + ')');
 	// regen is a pure function of (row, clock): switch it on and watch the number climb
 	// while the ROW stays exactly where the last hit wrote it
@@ -388,22 +388,22 @@ h.run(async () => {
 	await h.eventually(() => nodesOf(B, 'damage'), (n) => n.some((x) => x.id === dmg2 && x.data.source === 'hit' && x.data.scale === 'speed'), 'the edit replicated (source hit, speed-scaled)');
 	// the knock needs a body and the knock block (scene physics has no api write, DEVX #20)
 	await A.page.evaluate(() =>
-		window.__stores.scenePhysics.setScenePhysics({ knock: { enabled: true, gain: 1, maxSpeed: 10, spin: 0.8 }, play: { interaction: 'grab', grounded: false, simOnPlay: false } })
+		window.__tp.test.v1.scenePhysics.setScenePhysics({ knock: { enabled: true, gain: 1, maxSpeed: 10, spin: 0.8 }, play: { interaction: 'grab', grounded: false, simOnPlay: false } })
 	);
 	await A.page.evaluate((u) => window.__health.api.physics.set(u, { mode: 'dynamic', mass: 1, restitution: 0.2, friction: 0.6 }), crate2);
 	await A.page.waitForTimeout(800);
 	for (const peer of [A, B, C]) await setPlay(peer, true);
-	await A.page.evaluate(() => window.__stores.physics.warmup().catch(() => {}));
-	await A.page.evaluate(() => window.__stores.physics.toggleSimulation());
-	await h.eventually(() => A.page.evaluate(() => window.__stores.physics.physicsDebug().length), (n) => n > 0, 'premise: the simulation runs on A');
+	await A.page.evaluate(() => window.__tp.test.v1.physics.warmup().catch(() => {}));
+	await A.page.evaluate(() => window.__tp.test.v1.physics.toggleSimulation());
+	await h.eventually(() => A.page.evaluate(() => window.__tp.test.v1.physics.physicsDebug().length), (n) => n > 0, 'premise: the simulation runs on A');
 	await A.page.waitForTimeout(1200);
 	const knock = await A.page.evaluate(
 		({ uuid, speed }) => {
 			let group = null;
-			window.__stores.objectsGroup.subscribe((g) => (group = g))();
+			window.__tp.test.v1.objectsGroup.subscribe((g) => (group = g))();
 			const o = group?.getObjectByProperty('uuid', uuid);
 			if (!o) return { hits: 0, reason: 'no object' };
-			const k = window.__stores.knock;
+			const k = window.__tp.test.v1.knock;
 			const id = 'hp-probe';
 			k.dropProbe(id);
 			const [bx, by, bz] = o.position.toArray();
@@ -425,7 +425,7 @@ h.run(async () => {
 	await h.eventually(() => healthOf(A, crate2), (s) => s?.hp === expectHp, 'A: Crate2 took 2 points per knock (speed-scaled) -> ' + expectHp + '/3', 8000);
 	await h.eventually(() => healthOf(B, crate2), (s) => s?.hp === expectHp, 'B reads the same from the hit message it received', 10000);
 	await h.eventually(() => healthOf(C, crate2), (s) => s?.hp === expectHp, 'and so does C', 10000);
-	await A.page.evaluate(() => window.__stores.physics.stopSimulation());
+	await A.page.evaluate(() => window.__tp.test.v1.physics.stopSimulation());
 	await A.page.waitForTimeout(800);
 
 	// =====================================================================
@@ -437,7 +437,7 @@ h.run(async () => {
 	const objectPos = (peer, uuid) =>
 		peer.page.evaluate((u) => {
 			let group;
-			window.__stores.objectsGroup.subscribe((v) => (group = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 			return group?.getObjectByProperty('uuid', u)?.position.toArray() ?? null;
 		}, uuid);
 	const moveTo = (uuid, pos) => A.page.evaluate(({ u, p }) => window.__health.api.moveObject(u, { pos: p }), { u: uuid, p: pos });
@@ -446,12 +446,12 @@ h.run(async () => {
 	const crate3 = await makeBox(A, 'Crate3');
 	await moveTo(crate3, [6, 0, 0]);
 	await openToolbox(A);
-	await A.page.evaluate((u) => window.__stores.objectActions.selectObject(u), crate3);
+	await A.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), crate3);
 	await A.page.waitForTimeout(300);
 	await fillForm(A, { name: 'hp', max: 3, source: 'touch', amount: 1, radius: 2.5, deathAction: 'hide' });
 	await A.page.locator('.health-manager').getByRole('button', { name: 'Make damageable' }).click();
 	await A.page.waitForTimeout(1200);
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await h.eventually(() => healthOf(B, crate3), (s) => s?.hp === 3, 'Crate3 has a touch chain on B', 12000);
 	await h.eventually(() => objectPos(B, crate3), (p) => p && Math.abs(p[0] - 6) < 0.01, 'and stands 6 m away on B (the move replicated)');
 	// where B's player stands in play is the rig's business; the flight reads it and puts
@@ -508,11 +508,11 @@ h.run(async () => {
 		diag: await A.page.evaluate((u) => {
 			const api = window.__health.api;
 			let group;
-			window.__stores.objectsGroup.subscribe((v) => (group = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 			const o = group?.getObjectByProperty('uuid', u);
 			const edges = api.flow.edges().filter((e) => e.targetHandle === 'zone' || e.targetHandle === 'respawnAt').map((e) => ({ s: e.source.slice(0, 6), t: e.target.slice(0, 6), h: e.targetHandle }));
 			const zones = api.flow.nodes('damage').filter((n) => n.data.source === 'zone').map((n) => ({ id: n.id.slice(0, 6), radius: n.data.radius, perSecond: n.data.perSecond }));
-			return { playing: api.isPlaying(), player: api.playerPosition(), crate: o?.getWorldPosition(new api.THREE.Vector3()).toArray(), edges, zones, row: window.__stores.peerVars.myPeerVar('me', null) };
+			return { playing: api.isPlaying(), player: api.playerPosition(), crate: o?.getWorldPosition(new api.THREE.Vector3()).toArray(), edges, zones, row: window.__tp.test.v1.peerVars.myPeerVar('me', null) };
 		}, crate3)
 	});
 	await h.eventually(zoneView, (v) => typeof v.me === 'number' && v.me <= 3, 'in the zone: A loses about 2 points a second, on A\'s own row', 5000);

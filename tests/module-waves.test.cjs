@@ -16,38 +16,38 @@ const TOOLBOX = 'mod-waves-arena';
 const snapshot = (peer) => peer.page.evaluate(() => window.__waves.snapshot()[0] ?? null);
 const healthSnap = (peer) => peer.page.evaluate(() => window.__health.snapshot());
 const nodesOf = (peer, type) =>
-	peer.page.evaluate((t) => window.__stores.allNodes().filter((n) => !t || n.type === t).map((n) => ({ id: n.id, type: n.type, data: { ...(n.data ?? {}) } })), type ?? null);
+	peer.page.evaluate((t) => window.__tp.test.v1.allNodes().filter((n) => !t || n.type === t).map((n) => ({ id: n.id, type: n.type, data: { ...(n.data ?? {}) } })), type ?? null);
 const edgesOf = (peer) =>
 	peer.page.evaluate(() => {
 		let graphs;
-		window.__stores.flowGraphs.subscribe((v) => (graphs = v))();
+		window.__tp.test.v1.flowGraphs.subscribe((v) => (graphs = v))();
 		return Object.entries(graphs ?? {}).flatMap(([graphId, doc]) => (doc.edges ?? []).map((e) => ({ id: e.id, source: e.source, target: e.target, targetHandle: e.targetHandle ?? null, graphId })));
 	});
 const objectPos = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		return group?.getObjectByProperty('uuid', u)?.position.toArray() ?? null;
 	}, uuid);
 const valueOf = (peer, id) =>
 	peer.page.evaluate((i) => {
 		let values;
-		window.__stores.flowValues.subscribe((v) => (values = v))();
+		window.__tp.test.v1.flowValues.subscribe((v) => (values = v))();
 		return values?.[i];
 	}, id);
 const gameStateOf = (peer) =>
 	peer.page.evaluate(() => {
 		let g;
-		window.__stores.gameState.gameState.subscribe((v) => (g = v))();
+		window.__tp.test.v1.gameState.gameState.subscribe((v) => (g = v))();
 		return g?.state ?? null;
 	});
-const myVar = (peer, name) => peer.page.evaluate((n) => window.__stores.peerVars.myPeerVar(n, null), name);
-const setPlay = (peer, value) => peer.page.evaluate((v) => window.__stores.isLocked.set(v), value);
-const setState = (peer, state) => peer.page.evaluate((s) => window.__stores.gameState.setGameState(s), state);
+const myVar = (peer, name) => peer.page.evaluate((n) => window.__tp.test.v1.peerVars.myPeerVar(n, null), name);
+const setPlay = (peer, value) => peer.page.evaluate((v) => window.__tp.test.v1.isLocked.set(v), value);
+const setState = (peer, state) => peer.page.evaluate((s) => window.__tp.test.v1.gameState.setGameState(s), state);
 
 async function makeBox(peer, name) {
 	const uuid = await peer.page.evaluate(async () => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.commandsHandler.sceneCommand('/create box');
 		await new Promise((r) => setTimeout(r, 1300));
 		let group;
@@ -57,7 +57,7 @@ async function makeBox(peer, name) {
 		return last?.uuid ?? null;
 	});
 	if (uuid) {
-		await peer.page.evaluate(({ uuid, name }) => window.__stores.objectActions.renameObject(uuid, name), { uuid, name });
+		await peer.page.evaluate(({ uuid, name }) => window.__tp.test.v1.objectActions.renameObject(uuid, name), { uuid, name });
 		await peer.page.waitForTimeout(400);
 	}
 	return uuid;
@@ -66,14 +66,14 @@ const moveTo = (peer, uuid, pos) => peer.page.evaluate(({ u, p }) => window.__wa
 const clickObject = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		const object = group?.getObjectByProperty('uuid', u);
 		if (!object) return 'no-object';
-		window.__stores.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
+		window.__tp.test.v1.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
 		return 'dispatched';
 	}, uuid);
 async function openToolbox(peer) {
-	await peer.page.evaluate((id) => window.__stores.moduleToolboxes.openModuleToolbox(id), TOOLBOX);
+	await peer.page.evaluate((id) => window.__tp.test.v1.moduleToolboxes.openModuleToolbox(id), TOOLBOX);
 	await peer.page.waitForTimeout(700);
 }
 /** the form, in order: name · waves · first · +per · between · hp · [killed by] · walk · reach · dmg · rate · player · player hp · spawn prefix · boxes */
@@ -100,7 +100,7 @@ h.run(async () => {
 	await h.connect(A, B);
 	for (const peer of [A, B])
 		await peer.page.evaluate(() => {
-			const s = window.__stores;
+			const s = window.__tp?.test.v1;
 			s.clearGraphs();
 			s.gameState.clearGameState();
 			s.peerVars.clearPeerVars(false);
@@ -112,7 +112,7 @@ h.run(async () => {
 	// 0. PREMISE
 	// =====================================================================
 	const registered = await A.page.evaluate(() => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		let groups;
 		s.moduleSDK.moduleNodeGroups.subscribe((v) => (groups = v))();
 		const items = (groups ?? []).flatMap((g) => (g.items ?? []).map((i) => i.type));
@@ -152,7 +152,7 @@ h.run(async () => {
 	h.check(await A.page.locator('.waves-manager').isVisible(), 'the toolbox mounted its DOM');
 	await fillForm(A, { waves: 2, sizeStart: 2, sizeStep: 1, interval: 1, hp: 2, source: 'click', speed: 4 });
 	await A.page.evaluate(({ e, g }) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.objectActions.selectObject(e[0]);
 		s.objectActions.selectObject(e[1], false, true);
 		s.objectActions.selectObject(e[2], false, true);
@@ -161,7 +161,7 @@ h.run(async () => {
 	await A.page.waitForTimeout(400);
 	await A.page.locator('.waves-manager').getByRole('button', { name: 'Enemies from selection' }).click();
 	await A.page.waitForTimeout(2500);
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 
 	const wavesNodes = await nodesOf(A, 'waves');
 	h.check(wavesNodes.length === 1 && wavesNodes[0].data.waves === 2 && wavesNodes[0].data.sizeStart === 2, 'ONE Waves node with the form\'s curve');
@@ -174,7 +174,7 @@ h.run(async () => {
 	await h.eventually(() => nodesOf(B), (n) => n.length === allA.length, 'the whole arena replicated to B (' + allA.length + ' nodes)', 15000);
 	await h.eventually(() => snapshot(A), (s) => s && s.enemies.length === 3 && s.wave === 1 && !s.running && s.goal && s.spawns === 1, 'A derives: 3 enemies, wave 1, idle, a goal, one spawn point');
 	await h.eventually(() => snapshot(B), (s) => s && s.enemies.length === 3 && s.wave === 1 && s.spawns === 1, 'and so does B');
-	const line = await A.page.evaluate(() => window.__stores.moduleHudKinds.moduleDebugLineTexts());
+	const line = await A.page.evaluate(() => window.__tp.test.v1.moduleHudKinds.moduleDebugLineTexts());
 	h.check(line.some((l) => /waves \(enemy\): wave 1\/2, idle/.test(l)), 'the debug line reads the run (' + JSON.stringify(line) + ')');
 
 	// =====================================================================

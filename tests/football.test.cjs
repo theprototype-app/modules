@@ -25,24 +25,24 @@ const snap = (page) => page.evaluate(() => window.__football?.snapshot() ?? null
 const clickObject = (page, uuid) =>
 	page.evaluate((uuid) => {
 		let group = null;
-		window.__stores.objectsGroup.subscribe((g) => (group = g))();
+		window.__tp.test.v1.objectsGroup.subscribe((g) => (group = g))();
 		const object = group?.getObjectByProperty('uuid', uuid);
 		if (!object) return false;
-		return window.__stores.moduleSDK.moduleClickHandlers.some((handler) => handler(object));
+		return window.__tp.test.v1.moduleSDK.moduleClickHandlers.some((handler) => handler(object));
 	}, uuid);
 
 /** the ball's position on that page */
 const posOf = (page, uuid) =>
 	page.evaluate((uuid) => {
 		let group = null;
-		window.__stores.objectsGroup.subscribe((g) => (group = g))();
+		window.__tp.test.v1.objectsGroup.subscribe((g) => (group = g))();
 		const o = group?.getObjectByProperty('uuid', uuid);
 		return o ? o.position.toArray() : null;
 	}, uuid);
 
 const speedOf = (page, uuid) =>
 	page.evaluate((uuid) => {
-		const b = window.__stores.physics.physicsDebug().find((e) => e.uuid === uuid);
+		const b = window.__tp.test.v1.physics.physicsDebug().find((e) => e.uuid === uuid);
 		return b?.linvel ? Math.hypot(b.linvel.x, b.linvel.y, b.linvel.z) : null;
 	}, uuid);
 
@@ -52,10 +52,10 @@ const hitBall = (page, uuid, speed = 4) =>
 	page.evaluate(
 		({ uuid, speed }) => {
 			let group = null;
-			window.__stores.objectsGroup.subscribe((g) => (group = g))();
+			window.__tp.test.v1.objectsGroup.subscribe((g) => (group = g))();
 			const o = group?.getObjectByProperty('uuid', uuid);
 			if (!o) return { hits: 0, armed: false, reason: 'no ball' };
-			const k = window.__stores.knock;
+			const k = window.__tp.test.v1.knock;
 			const id = 'fb-' + Math.random().toString(36).slice(2, 6);
 			k.dropProbe(id);
 			const [bx, by, bz] = o.position.toArray();
@@ -91,29 +91,29 @@ const teleport = async (page, uuid, pos) => {
 	// 30b: a goal is followed by a 2.5 s celebration and a 3 s kick-off countdown
 	await eventually(() => page.evaluate(() => ({ s: window.__football?.snapshot(), phase: window.__football?.game.phase() })), (v) => v.s?.started && v.s.serveAt === 0 && v.phase === 'live', '  (premise) no serve pending', 15000);
 	await page.evaluate(
-		({ uuid, y }) => window.__stores.physics.applyThrow({ uuid, pos: [0, y, 0], rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }),
+		({ uuid, y }) => window.__tp.test.v1.physics.applyThrow({ uuid, pos: [0, y, 0], rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }),
 		{ uuid, y: pos[1] }
 	);
 	await page.waitForTimeout(400);
 	return page.evaluate(
-		({ uuid, pos }) => window.__stores.physics.applyThrow({ uuid, pos, rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }),
+		({ uuid, pos }) => window.__tp.test.v1.physics.applyThrow({ uuid, pos, rot: [0, 0, 0], linvel: [0, 0, 0], angvel: [0, 0, 0] }),
 		{ uuid, pos }
 	);
 };
 
-const myVar = (page, name) => page.evaluate((name) => window.__stores.peerVars.peerVarsDebug().mine[name] ?? 0, name);
-const rowOf = (page, name, id) => page.evaluate(({ name, id }) => window.__stores.peerVars.leaderboardRows(name).find((r) => r.id === id)?.value ?? 0, { name, id });
+const myVar = (page, name) => page.evaluate((name) => window.__tp.test.v1.peerVars.peerVarsDebug().mine[name] ?? 0, name);
+const rowOf = (page, name, id) => page.evaluate(({ name, id }) => window.__tp.test.v1.peerVars.leaderboardRows(name).find((r) => r.id === id)?.value ?? 0, { name, id });
 const setRules = (page, patch) =>
 	page.evaluate((patch) => {
 		// the toolbox path: the live Match Rules node when there is one (the replicated
 		// nodedata merge), else the module's own replicated rules op
 		let graphs = null;
-		window.__stores.flowGraphs.subscribe((g) => (graphs = g))();
+		window.__tp.test.v1.flowGraphs.subscribe((g) => (graphs = g))();
 		let found = null;
 		for (const [graphId, graph] of Object.entries(graphs ?? {}))
 			for (const n of graph.nodes ?? []) if (n.type === 'fbrules') found = { id: n.id, graphId };
 		if (found) {
-			window.__stores.nodesHandler.setNodeData(found.id, patch, found.graphId);
+			window.__tp.test.v1.nodesHandler.setNodeData(found.id, patch, found.graphId);
 			return 'node';
 		}
 		window.__football.game.setRules(patch);
@@ -129,7 +129,7 @@ run(async () => {
 
 	// ---- 1. the node family is in the palette ----------------------------------------
 	const groups = await A.page.evaluate(
-		() => new Promise((r) => window.__stores.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
+		() => new Promise((r) => window.__tp.test.v1.moduleSDK.moduleNodeGroups.subscribe((g) => r(g.map((x) => [x.group, x.items.length])))())
 	);
 	const family = groups.find(([name]) => name === 'Football');
 	check(!!family && family[1] === 8, '1.1 node palette has "Football" with 8 nodes (' + JSON.stringify(family) + ')');
@@ -143,7 +143,7 @@ run(async () => {
 	const blueGate = names['Blue gate'];
 	// the zero-g block is the template's data (scene physics has no api write, DEVX #20)
 	await A.page.evaluate(() =>
-		window.__stores.scenePhysics.setScenePhysics({
+		window.__tp.test.v1.scenePhysics.setScenePhysics({
 			// heavier damping than the template's 0.35: a 3 m/s ball in a 5 m box with 0.7 walls
 			// scores on its OWN, which is the game working but makes an expected score a lottery
 			gravity: 0, ground: { enabled: false }, damping: { linear: 1.2, angular: 0.5 }, ccd: true,
@@ -157,13 +157,13 @@ run(async () => {
 	// ---- 3. B joins: scene, graph and physics block replicate --------------------------
 	await connect(A, B);
 	await eventually(
-		() => B.page.evaluate((u) => { let g; window.__stores.objectsGroup.subscribe((v) => (g = v))(); return g?.children.length ?? 0; }, ball),
+		() => B.page.evaluate((u) => { let g; window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))(); return g?.children.length ?? 0; }, ball),
 		(n) => n >= 41,
 		'3.1 B received the pitch (41 objects)',
 		30000
 	);
 	await eventually(() => snap(B.page), (s) => s?.ball === ball && Object.keys(s.gates).length === 2 && s.buttons.length === 4, '3.2 B: the graph replicated — same ball, gates and buttons', 20000);
-	await eventually(() => B.page.evaluate(() => window.__stores.scenePhysics.scenePhysicsDebug()), (p) => p.gravity === 0 && p.knock?.enabled === true, '3.3 B: zero-g + knock block reached B');
+	await eventually(() => B.page.evaluate(() => window.__tp.test.v1.scenePhysics.scenePhysicsDebug()), (p) => p.gravity === 0 && p.knock?.enabled === true, '3.3 B: zero-g + knock block reached B');
 
 	// ---- 4. both play: ONE simulator, elected by core's race rule (simOnPlay) -----------
 	// Both presses go in back to back, which puts them INSIDE the sim's start-up window:
@@ -176,7 +176,7 @@ run(async () => {
 	// `game.isAuthority()` already falls back to when no sim runs at all.
 	const simOf = (page) =>
 		page.evaluate(() => {
-			const p = window.__stores.physics;
+			const p = window.__tp.test.v1.physics;
 			let own, remote;
 			p.simulating.subscribe((v) => (own = v))();
 			p.remoteSimulating.subscribe((v) => (remote = v))();
@@ -208,9 +208,9 @@ run(async () => {
 	// every run takes the same path and produces the same checks. Deliberately explicit
 	// rather than parameterising eighty lines on `low`: the race and its rule are what
 	// section 4 covers, and the fixture for everything after it is A.
-	await holder.page.evaluate(() => window.__stores.physics.stopSimulation());
+	await holder.page.evaluate(() => window.__tp.test.v1.physics.stopSimulation());
 	await eventually(() => simOf(A.page), (v) => v.own === false && v.remote === null, '  (premise) the pitch is idle');
-	await A.page.evaluate(() => window.__stores.physics.toggleSimulation());
+	await A.page.evaluate(() => window.__tp.test.v1.physics.toggleSimulation());
 	await eventually(() => simOf(A.page), (v) => v.own === true, '  (premise) A takes the world for the rest of the flight', 20000);
 	await eventually(() => simOf(B.page), (v) => v.own === false && v.remote === A.id, '  (premise) B follows A');
 	await eventually(() => snap(A.page), (s) => s?.authority === true, '  (premise) ...and is the match authority again');
@@ -305,7 +305,7 @@ run(async () => {
 	await eventually(() => snap(B.page), (s) => s?.started === false && s.outcome?.reason === 'time', '13.2 B: the match ended for everyone');
 	await eventually(() => snap(A.page), (s) => s?.log.length === 1 && s.log[0].blue === 2 && s.log[0].winner === 'blue', '13.3 A: the match log has the sheet (B5, gameState.vars)');
 	await eventually(() => snap(B.page), (s) => s?.log.length === 1, '13.4 B: the log replicated with the game singleton');
-	await eventually(() => A.page.evaluate(() => new Promise((r) => window.__stores.gameState.gameState.subscribe((g) => r(g.state))())), (v) => v === 'over', '13.5 the game shell reads over (Football Event -> Set Game State)');
+	await eventually(() => A.page.evaluate(() => new Promise((r) => window.__tp.test.v1.gameState.gameState.subscribe((g) => r(g.state))())), (v) => v === 'over', '13.5 the game shell reads over (Football Event -> Set Game State)');
 
 	// ---- 14. a late joiner reads the same match ----------------------------------------------------------------
 	check(await leavePlay(A), '(premise) A stepped out of Play (core 1.18: through the pause menu)');
@@ -323,7 +323,7 @@ run(async () => {
 	await eventually(() => rowOf(C.page, 'goals', B.id), (v) => v === 2, '14.2 C sees B\'s goals row (peerVars re-announced)');
 	// B goes back into Play for the rest of the flight (it left only to answer C's request)
 	await B.page.locator('#play-button').click();
-	await eventually(() => B.page.evaluate(() => { let v; window.__stores.isLocked.subscribe((x) => (v = x))(); return v; }), (v) => v === true, '(premise) B is back in Play', 12000);
+	await eventually(() => B.page.evaluate(() => { let v; window.__tp.test.v1.isLocked.subscribe((x) => (v = x))(); return v; }), (v) => v === true, '(premise) B is back in Play', 12000);
 
 	// ---- 15. new match resets the score, keeps the sheet -----------------------------------------------------------
 	await A.page.evaluate(() => window.__football.game.act('new-match'));
@@ -333,7 +333,7 @@ run(async () => {
 	// ---- 16. B2: the physical UI and the DOM HUD read the same nodes -------------------------
 	// the def's HUD document, applied on A through the replicated hud path (the template
 	// carries it; the module only fills its lists)
-	await A.page.evaluate(() => window.__stores.hudDocs.setHudDocFor('scene', window.__football.hud().scene));
+	await A.page.evaluate(() => window.__tp.test.v1.hudDocs.setHudDocFor('scene', window.__football.hud().scene));
 	// play one more goal for the lamps: A starts, B touches, ball into the red gate
 	await A.page.evaluate(() => window.__football.game.act('start'));
 	await eventually(() => snap(A.page), (s) => s?.started && s.serves > 0 && s.serveAt === 0, '16.1 a fresh match is served', 12000);
@@ -343,14 +343,14 @@ run(async () => {
 	await eventually(() => snap(B.page), (s) => s?.score.blue === 1, '16.3 blue 1');
 	const lamp = (page, name) =>
 		page.evaluate((uuid) => {
-			let g; window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			let g; window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			const o = g?.getObjectByProperty('uuid', uuid);
 			return o ? { lit: o.material.userData.fbLit === true, intensity: o.material.emissiveIntensity, hex: o.material.emissive.getHex() } : null;
 		}, names[name]);
 	await eventually(() => lamp(A.page, 'Blue lamp 1'), (l) => l?.lit && l.intensity > 1, '16.4 A: Blue lamp 1 is lit');
 	await eventually(() => lamp(B.page, 'Blue lamp 1'), (l) => l?.lit && l.intensity > 1, '16.5 B: Blue lamp 1 is lit too (same replicated score)');
 	check(!(await lamp(A.page, 'Blue lamp 2'))?.lit && !(await lamp(A.page, 'Red lamp 1'))?.lit, '16.6 counterfactual: Blue lamp 2 and Red lamp 1 stay dim');
-	const rows = (page, id) => page.evaluate((id) => window.__stores.flowRuntime.hudRowsOf(id), id);
+	const rows = (page, id) => page.evaluate((id) => window.__tp.test.v1.flowRuntime.hudRowsOf(id), id);
 	await eventually(() => rows(A.page, 'fb-score'), (r) => r.some((line) => /RED 0 — 1 BLUE/.test(line)), '16.7 the Records node wrote the score line into the HUD list (' + JSON.stringify(await rows(A.page, 'fb-score')) + ')');
 	await eventually(() => rows(B.page, 'fb-sheet'), (r) => r.some((line) => /BLUE/.test(line) && /goals/.test(line)), '16.8 B: the sheet rows carry the sheet');
 	// 30: in play the template's HUD shows the score as the scoreboard's own numbers (Football
@@ -359,14 +359,14 @@ run(async () => {
 	// core 1.17 draws a GAME's screens only in Play (the editor shows a game chip instead) — this
 	// flight drives the round from the editor, so it reads the HUD through the preview eye, the
 	// inert picture the HUD editor uses (harmless on 1.16, where the HUD always drew)
-	await A.page.evaluate(() => window.__stores.hudDocs?.hudPreviewInViewport?.set(true));
+	await A.page.evaluate(() => window.__tp.test.v1.hudDocs?.hudPreviewInViewport?.set(true));
 	await eventually(() => A.page.locator('#hud-layer').textContent(), (t) => /\(BLUE\) — \d+ goals/.test(t ?? ''), '16.9 the DOM HUD renders the Records sheet while playing (B\'s row)');
-	await A.page.evaluate(() => window.__stores.hudDocs?.hudPreviewInViewport?.set(false));
+	await A.page.evaluate(() => window.__tp.test.v1.hudDocs?.hudPreviewInViewport?.set(false));
 	// a HUD Button press (perPlayer) reaches the Match Button through its `press` input
-	await A.page.evaluate(() => window.__stores.flowRuntime.fireHudButton('fb-join-blue'));
+	await A.page.evaluate(() => window.__tp.test.v1.flowRuntime.fireHudButton('fb-join-blue'));
 	await eventually(() => snap(B.page), (s) => s?.slots.blue.includes(A.id) && !s.slots.red.includes(A.id), '16.10 A joined blue through the HUD button (hudbutton -> fbbutton.press)');
 	check(!(await snap(B.page)).slots.blue.includes(C.id), '16.11 counterfactual: the perPlayer press moved nobody else');
-	await A.page.evaluate(() => window.__stores.flowRuntime.fireHudButton('fb-join-red'));
+	await A.page.evaluate(() => window.__tp.test.v1.flowRuntime.fireHudButton('fb-join-red'));
 	await eventually(() => snap(B.page), (s) => s?.slots.red[0] === A.id && !s.slots.blue.includes(A.id), '16.12 ...and back to red (A LEAVES blue — the check is empty without 16.10)');
 
 	// ---- 17. B3: fit the pitch to a room — replicated moves ------------------------------------------

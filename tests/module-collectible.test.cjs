@@ -25,7 +25,7 @@ const TOOLBOX = 'mod-collectible-manager';
 const nodesOf = (peer, type) =>
 	peer.page.evaluate(
 		(t) =>
-			window.__stores
+			window.__tp?.test.v1
 				.allNodes()
 				.filter((n) => !t || n.type === t)
 				.map((n) => ({ id: n.id, type: n.type, graph: n.__graph ?? 'scene', data: { ...(n.data ?? {}) } })),
@@ -35,7 +35,7 @@ const nodesOf = (peer, type) =>
 const edgesOf = (peer) =>
 	peer.page.evaluate(() => {
 		let graphs;
-		window.__stores.flowGraphs.subscribe((v) => (graphs = v))();
+		window.__tp.test.v1.flowGraphs.subscribe((v) => (graphs = v))();
 		return Object.entries(graphs ?? {}).flatMap(([graphId, doc]) =>
 			(doc.edges ?? []).map((e) => ({
 				id: e.id,
@@ -50,37 +50,37 @@ const edgesOf = (peer) =>
 const visibleOf = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		return group?.getObjectByProperty('uuid', u)?.visible ?? null;
 	}, uuid);
 
 /** core's own round-aware trigger-log read — the module polls exactly this */
 const stampOf = (peer, id) =>
-	peer.page.evaluate((i) => window.__stores.flowRuntime.nodeTriggerStamp(i), id);
+	peer.page.evaluate((i) => window.__tp.test.v1.flowRuntime.nodeTriggerStamp(i), id);
 
 /** a value node's published output (flowValues republishes ~6/s) */
 const valueOf = (peer, id) =>
 	peer.page.evaluate((i) => {
 		let values;
-		window.__stores.flowValues.subscribe((v) => (values = v))();
+		window.__tp.test.v1.flowValues.subscribe((v) => (values = v))();
 		return values?.[i];
 	}, id);
 
 const sharedVar = (peer, name) =>
-	peer.page.evaluate((n) => window.__stores.gameState.gameVar(n, 0), name);
+	peer.page.evaluate((n) => window.__tp.test.v1.gameState.gameVar(n, 0), name);
 const myVar = (peer, name) =>
-	peer.page.evaluate((n) => window.__stores.peerVars.myPeerVar(n, 0), name);
+	peer.page.evaluate((n) => window.__tp.test.v1.peerVars.myPeerVar(n, 0), name);
 
 const setPlay = (peer, value) =>
-	peer.page.evaluate((v) => window.__stores.isLocked.set(v), value);
+	peer.page.evaluate((v) => window.__tp.test.v1.isLocked.set(v), value);
 const setState = (peer, state) =>
-	peer.page.evaluate((s) => window.__stores.gameState.setGameState(s), state);
+	peer.page.evaluate((s) => window.__tp.test.v1.gameState.setGameState(s), state);
 
 // --- page actions -----------------------------------------------------------------
 /** a fresh replicated box with a distinct name, deselected afterwards */
 async function makeBox(peer, name) {
 	const uuid = await peer.page.evaluate(async () => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.commandsHandler.sceneCommand('/create box');
 		await new Promise((r) => setTimeout(r, 1300));
 		let group;
@@ -91,7 +91,7 @@ async function makeBox(peer, name) {
 	});
 	if (uuid) {
 		await peer.page.evaluate(
-			({ uuid, name }) => window.__stores.objectActions.renameObject(uuid, name),
+			({ uuid, name }) => window.__tp.test.v1.objectActions.renameObject(uuid, name),
 			{ uuid, name }
 		);
 		await peer.page.waitForTimeout(400);
@@ -103,17 +103,17 @@ async function makeBox(peer, name) {
 const clickObject = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		const object = group?.getObjectByProperty('uuid', u);
 		if (!object) return 'no-object';
-		window.__stores.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
+		window.__tp.test.v1.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
 		return 'dispatched';
 	}, uuid);
 
 /** open the manager toolbox (the real opener core gives a module) */
 async function openToolbox(peer) {
 	await peer.page.evaluate(
-		(id) => window.__stores.moduleToolboxes.openModuleToolbox(id),
+		(id) => window.__tp.test.v1.moduleToolboxes.openModuleToolbox(id),
 		TOOLBOX
 	);
 	await peer.page.waitForTimeout(700);
@@ -134,10 +134,10 @@ async function runRecipe(peer, options) {
 
 /** select one object, run the recipe on it */
 async function collectibleFrom(peer, uuid, options) {
-	await peer.page.evaluate((u) => window.__stores.objectActions.selectObject(u), uuid);
+	await peer.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), uuid);
 	await peer.page.waitForTimeout(400);
 	await runRecipe(peer, options);
-	await peer.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await peer.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await peer.page.waitForTimeout(300);
 	// the node whose selector names this object
 	const nodes = await nodesOf(peer, 'collectible');
@@ -162,7 +162,7 @@ h.run(async () => {
 	// a clean slate — earlier flights share this app instance
 	for (const peer of [A, B])
 		await peer.page.evaluate(() => {
-			const s = window.__stores;
+			const s = window.__tp?.test.v1;
 			s.clearGraphs();
 			s.gameState.clearGameState();
 			s.peerVars.clearPeerVars(false);
@@ -174,7 +174,7 @@ h.run(async () => {
 	// 0. PREMISE — the module registered its two nodes and its toolbox
 	// =====================================================================
 	const registered = await A.page.evaluate(() => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		let groups;
 		s.moduleSDK.moduleNodeGroups.subscribe((v) => (groups = v))();
 		const items = (groups ?? []).flatMap((g) => (g.items ?? []).map((i) => i.type));
@@ -225,7 +225,7 @@ h.run(async () => {
 	await A.page.keyboard.press('Escape');
 	await A.page.waitForTimeout(400);
 	const viewportRow = await A.page.evaluate(() => {
-		const t = window.__stores.moduleToolboxes;
+		const t = window.__tp.test.v1.moduleToolboxes;
 		let list, open;
 		t.moduleToolboxes.subscribe((v) => (list = v))();
 		t.openToolboxes.subscribe((v) => (open = v))();
@@ -236,7 +236,7 @@ h.run(async () => {
 		'but the viewport menu still offers it (' + JSON.stringify(viewportRow) + ')'
 	);
 	// the real card button in the real manager
-	await A.page.evaluate(() => window.__stores.modulesOpen.set(true));
+	await A.page.evaluate(() => window.__tp.test.v1.modulesOpen.set(true));
 	await A.page.waitForTimeout(800);
 	await A.page.getByRole('tab', { name: /^User/ }).click();
 	await A.page.waitForTimeout(400);
@@ -244,7 +244,7 @@ h.run(async () => {
 	await A.page.waitForTimeout(900);
 	const viaCard = await A.page.evaluate(() => {
 		let open;
-		window.__stores.modulesOpen.subscribe((v) => (open = v))();
+		window.__tp.test.v1.modulesOpen.subscribe((v) => (open = v))();
 		return { managerOpen: open, visible: !!document.querySelector('.collectible-manager') };
 	});
 	h.check(viaCard.visible, 'the "Open Collectibles" card button opens the toolbox for real');
@@ -268,7 +268,7 @@ h.run(async () => {
 	// select BOTH and run the recipe once — it must build a pair per object
 	await A.page.evaluate(
 		({ a, b }) => {
-			const s = window.__stores;
+			const s = window.__tp?.test.v1;
 			s.objectActions.selectObject(a);
 			s.objectActions.selectObject(b, false, true); // additive
 		},
@@ -277,12 +277,12 @@ h.run(async () => {
 	await A.page.waitForTimeout(500);
 	const selectedTwo = await A.page.evaluate(() => {
 		let set;
-		window.__stores.selectedObjects.subscribe((v) => (set = v))();
+		window.__tp.test.v1.selectedObjects.subscribe((v) => (set = v))();
 		return [...(set ?? [])].length;
 	});
 	h.check(selectedTwo === 2, 'premise: two objects selected (' + selectedTwo + ')');
 	await runRecipe(A, { variable: 'gems', scope: 'shared', trigger: 'click', hide: 'on', respawn: 0 });
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 
 	const built = await nodesOf(A, 'collectible');
 	h.check(built.length === 2, 'the recipe built ONE collectible node per selected object (' + built.length + ')');
@@ -323,7 +323,7 @@ h.run(async () => {
 	// ONE undo entry per object built: assert the PROPERTY, never the stack DEPTH — a
 	// correct gesture can leave the depth unchanged once recordEntry's LIMIT trim evicts
 	// the oldest entry
-	await A.page.evaluate(() => window.__stores.history.undo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.undo());
 	await A.page.waitForTimeout(900);
 	const afterUndo = await nodesOf(A, 'collectible');
 	h.check(
@@ -332,7 +332,7 @@ h.run(async () => {
 	);
 	const selectorsAfter = (await nodesOf(A, 'objectselector')).length;
 	h.check(selectorsAfter === 1, 'the selector went with it (' + selectorsAfter + ')');
-	await A.page.evaluate(() => window.__stores.history.redo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.redo());
 	await A.page.waitForTimeout(900);
 	h.check((await nodesOf(A, 'collectible')).length === 2, 'and one redo restores it');
 	await h.eventually(
@@ -342,10 +342,10 @@ h.run(async () => {
 	);
 
 	// running the recipe again on the same object must not double it up
-	await A.page.evaluate((u) => window.__stores.objectActions.selectObject(u), gem1);
+	await A.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), gem1);
 	await A.page.waitForTimeout(400);
 	await runRecipe(A, { variable: 'gems', scope: 'shared', trigger: 'click', hide: 'on', respawn: 0 });
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	h.check(
 		(await nodesOf(A, 'collectible')).length === 2,
 		'an already-collectible object is SKIPPED rather than doubled'
@@ -405,7 +405,7 @@ h.run(async () => {
 		'an item row carries NO select of its own — trigger and scope live on the group header'
 	);
 	await A.page.evaluate(
-		(id) => window.__stores.nodesHandler.setNodeData(id, { scope: 'player' }, 'scene'),
+		(id) => window.__tp.test.v1.nodesHandler.setNodeData(id, { scope: 'player' }, 'scene'),
 		nodeGem2.id
 	);
 	await A.page.waitForTimeout(1000);
@@ -515,7 +515,7 @@ h.run(async () => {
 	// manual visibility must WIN now — the reported 21-F2 bug, module edition
 	await A.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		const object = group?.getObjectByProperty('uuid', u);
 		if (object) object.visible = false;
 	}, gem1);
@@ -526,7 +526,7 @@ h.run(async () => {
 	);
 	await A.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		const object = group?.getObjectByProperty('uuid', u);
 		if (object) object.visible = true;
 	}, gem1);
@@ -537,7 +537,7 @@ h.run(async () => {
 	// a tiny inline module gives the flight api.flow.addNodes for CORE node types, so the
 	// legacy chain is built exactly the way a user's graph holds it
 	await A.page.evaluate(() => {
-		window.__stores.moduleSDK.initModules([
+		window.__tp.test.v1.moduleSDK.initModules([
 			{
 				id: 'ctest',
 				name: 'collectible flight helper',
@@ -623,7 +623,7 @@ h.run(async () => {
 	await A.page.waitForTimeout(900);
 	await setPlay(A, true);
 	await A.page.waitForTimeout(700);
-	await A.page.evaluate((u) => window.__stores.flowRuntime.fireObjectClick(u), relic);
+	await A.page.evaluate((u) => window.__tp.test.v1.flowRuntime.fireObjectClick(u), relic);
 	await h.eventually(
 		() => valueOf(A, readers[1]),
 		(v) => v === 1,
@@ -646,7 +646,7 @@ h.run(async () => {
 	);
 
 	// the debug line now has something to say, and says it for every variable in use
-	const debug = await A.page.evaluate(() => window.__stores.moduleHudKinds.moduleDebugLineTexts());
+	const debug = await A.page.evaluate(() => window.__tp.test.v1.moduleHudKinds.moduleDebugLineTexts());
 	h.check(
 		debug.some((line) => line.includes('collectibles (trove): 2 collected, 0 left of 2')),
 		'the debug line reports the same numbers (' + JSON.stringify(debug) + ')'
@@ -693,13 +693,13 @@ h.run(async () => {
 	);
 	const gateRow = panel.locator('.cm-row').filter({ hasText: 'Gate' });
 	h.check(await gateRow.count() === 1, 'a row is named after its target object');
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await A.page.waitForTimeout(300);
 	await gateRow.locator('.cm-name').click();
 	await A.page.waitForTimeout(600);
 	const selected = await A.page.evaluate(() => {
 		let set;
-		window.__stores.selectedObjects.subscribe((v) => (set = v))();
+		window.__tp.test.v1.selectedObjects.subscribe((v) => (set = v))();
 		return [...(set ?? [])];
 	});
 	h.check(selected.includes(gate), 'clicking a row SELECTS its object (' + JSON.stringify(selected.length) + ' selected)');
@@ -786,7 +786,7 @@ h.run(async () => {
 	const scopeOf = async (uuid) =>
 		A.page.evaluate((id) => {
 			let graphs;
-			window.__stores.flowGraphs.subscribe((v) => (graphs = v))();
+			window.__tp.test.v1.flowGraphs.subscribe((v) => (graphs = v))();
 			const nodes = graphs.scene?.nodes ?? [];
 			const edges = graphs.scene?.edges ?? [];
 			const sel = nodes.filter((n) => n.type === 'objectselector' && n.data?.selected === id);
@@ -839,14 +839,14 @@ h.run(async () => {
 		'premise: three fresh boxes for a group of their own'
 	);
 	await A.page.evaluate((list) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.objectActions.selectObject(list[0]);
 		for (const uuid of list.slice(1)) s.objectActions.selectObject(uuid, false, true);
 	}, rubies);
 	await A.page.waitForTimeout(500);
 	await openToolbox(A);
 	await runRecipe(A, { variable: 'rubies', scope: 'shared', trigger: 'click', hide: 'on', respawn: 0 });
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await A.page.waitForTimeout(700);
 
 	const panel2 = A.page.locator('.collectible-manager');
@@ -907,7 +907,7 @@ h.run(async () => {
 	);
 	// the fold is a LOCAL PREF, not panel state: it has to survive a re-mount, which is what
 	// closing and reopening the window is
-	await A.page.evaluate((id) => window.__stores.moduleToolboxes.closeModuleToolbox(id), TOOLBOX);
+	await A.page.evaluate((id) => window.__tp.test.v1.moduleToolboxes.closeModuleToolbox(id), TOOLBOX);
 	await A.page.waitForTimeout(500);
 	await openToolbox(A);
 	h.check(
@@ -950,7 +950,7 @@ h.run(async () => {
 	// ---- 10d. MIXED, and resolving it --------------------------------------------
 	// break the agreement from OUTSIDE the panel — a peer's edit looks exactly like this
 	await A.page.evaluate(
-		(id) => window.__stores.nodesHandler.setNodeData(id, { trigger: 'click' }, 'scene'),
+		(id) => window.__tp.test.v1.nodesHandler.setNodeData(id, { trigger: 'click' }, 'scene'),
 		afterBulk[0].id
 	);
 	await A.page.waitForTimeout(1300);
@@ -1052,15 +1052,15 @@ h.run(async () => {
 	const selectionNow = () =>
 		A.page.evaluate(() => {
 			let set;
-			window.__stores.selectedObjects.subscribe((v) => (set = v))();
+			window.__tp.test.v1.selectedObjects.subscribe((v) => (set = v))();
 			return [...(set ?? [])];
 		});
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await A.page.waitForTimeout(300);
 	await ruby2Row.locator('.cm-status').click(); // the STATE, not the name: the whole row is the target
 	await A.page.waitForTimeout(600);
 	h.check((await selectionNow()).includes(rubies[1]), 'clicking anywhere on a row still SELECTS its object');
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await A.page.waitForTimeout(300);
 	await ruby1Row.locator('input[type=number]').click();
 	await A.page.waitForTimeout(600);

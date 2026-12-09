@@ -24,7 +24,7 @@ Plain node scripts, no test framework, same shape as the core repo's
 
 | Helper | What it does |
 |---|---|
-| `launch()` / `setupPage(browser, 'A')` | headless Chromium + a page with the `window.__stores` debug hook on, waited through hydration |
+| `launch()` / `setupPage(browser, 'A')` | headless Chromium + a page with the `window.__tp.test.v1` debug hook on, waited through hydration |
 | `installModule(peer, 'door-keypad')` | the real manager install (add a third arg when the zip name and module id differ) |
 | `connect(A, B)` | dial + approve, then let the mesh settle |
 | `sceneCommand(page, '/create Box')` | run a scene command the way the UI does |
@@ -32,7 +32,7 @@ Plain node scripts, no test framework, same shape as the core repo's
 | `check(ok, label)` / `eventually(fn, pred, label)` | the assertions; `finish(browser)` sets the exit code |
 
 The debug hook (`localStorage.debugStores = 'true'`) publishes the app's
-singletons on `window.__stores` — `moduleSDK`, `objectsGroup`, `peers`,
+singletons on `window.__tp.test.v1` — `moduleSDK`, `objectsGroup`, `peers`,
 `toastStore`, `commandsHandler` and the rest. That is how a flight reaches a
 module's registries without the module exporting anything.
 

@@ -34,7 +34,7 @@ const TOOLBOX = 'mod-collectible-manager';
 const nodesOf = (peer, type) =>
 	peer.page.evaluate(
 		(t) =>
-			window.__stores
+			window.__tp?.test.v1
 				.allNodes()
 				.filter((n) => !t || n.type === t)
 				.map((n) => ({ id: n.id, type: n.type, graph: n.__graph ?? 'scene', data: { ...(n.data ?? {}) } })),
@@ -44,7 +44,7 @@ const nodesOf = (peer, type) =>
 const edgesOf = (peer) =>
 	peer.page.evaluate(() => {
 		let graphs;
-		window.__stores.flowGraphs.subscribe((v) => (graphs = v))();
+		window.__tp.test.v1.flowGraphs.subscribe((v) => (graphs = v))();
 		return Object.entries(graphs ?? {}).flatMap(([graphId, doc]) =>
 			(doc.edges ?? []).map((e) => ({
 				id: e.id,
@@ -59,37 +59,37 @@ const edgesOf = (peer) =>
 const visibleOf = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		return group?.getObjectByProperty('uuid', u)?.visible ?? null;
 	}, uuid);
 
 /** core's own round-aware trigger-log read — the module polls exactly this */
 const stampOf = (peer, id) =>
-	peer.page.evaluate((i) => window.__stores.flowRuntime.nodeTriggerStamp(i), id);
+	peer.page.evaluate((i) => window.__tp.test.v1.flowRuntime.nodeTriggerStamp(i), id);
 
 /** a value node's published output (flowValues republishes ~6/s) */
 const valueOf = (peer, id) =>
 	peer.page.evaluate((i) => {
 		let values;
-		window.__stores.flowValues.subscribe((v) => (values = v))();
+		window.__tp.test.v1.flowValues.subscribe((v) => (values = v))();
 		return values?.[i];
 	}, id);
 
 const sharedVar = (peer, name) =>
-	peer.page.evaluate((n) => window.__stores.gameState.gameVar(n, 0), name);
+	peer.page.evaluate((n) => window.__tp.test.v1.gameState.gameVar(n, 0), name);
 const myVar = (peer, name) =>
-	peer.page.evaluate((n) => window.__stores.peerVars.myPeerVar(n, 0), name);
+	peer.page.evaluate((n) => window.__tp.test.v1.peerVars.myPeerVar(n, 0), name);
 
 const setPlay = (peer, value) =>
-	peer.page.evaluate((v) => window.__stores.isLocked.set(v), value);
+	peer.page.evaluate((v) => window.__tp.test.v1.isLocked.set(v), value);
 const setState = (peer, state) =>
-	peer.page.evaluate((s) => window.__stores.gameState.setGameState(s), state);
+	peer.page.evaluate((s) => window.__tp.test.v1.gameState.setGameState(s), state);
 
 // --- page actions -----------------------------------------------------------------
 /** a fresh replicated box with a distinct name, deselected afterwards */
 async function makeBox(peer, name) {
 	const uuid = await peer.page.evaluate(async () => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.commandsHandler.sceneCommand('/create box');
 		await new Promise((r) => setTimeout(r, 1300));
 		let group;
@@ -100,7 +100,7 @@ async function makeBox(peer, name) {
 	});
 	if (uuid) {
 		await peer.page.evaluate(
-			({ uuid, name }) => window.__stores.objectActions.renameObject(uuid, name),
+			({ uuid, name }) => window.__tp.test.v1.objectActions.renameObject(uuid, name),
 			{ uuid, name }
 		);
 		await peer.page.waitForTimeout(400);
@@ -112,17 +112,17 @@ async function makeBox(peer, name) {
 const clickObject = (peer, uuid) =>
 	peer.page.evaluate((u) => {
 		let group;
-		window.__stores.objectsGroup.subscribe((v) => (group = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (group = v))();
 		const object = group?.getObjectByProperty('uuid', u);
 		if (!object) return 'no-object';
-		window.__stores.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
+		window.__tp.test.v1.moduleSDK.moduleClickHandlers.forEach((fn) => fn(object));
 		return 'dispatched';
 	}, uuid);
 
 /** open the manager toolbox (the real opener core gives a module) */
 async function openToolbox(peer) {
 	await peer.page.evaluate(
-		(id) => window.__stores.moduleToolboxes.openModuleToolbox(id),
+		(id) => window.__tp.test.v1.moduleToolboxes.openModuleToolbox(id),
 		TOOLBOX
 	);
 	await peer.page.waitForTimeout(700);
@@ -143,10 +143,10 @@ async function runRecipe(peer, options) {
 
 /** select one object, run the recipe on it */
 async function collectibleFrom(peer, uuid, options) {
-	await peer.page.evaluate((u) => window.__stores.objectActions.selectObject(u), uuid);
+	await peer.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), uuid);
 	await peer.page.waitForTimeout(400);
 	await runRecipe(peer, options);
-	await peer.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await peer.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await peer.page.waitForTimeout(300);
 	// the node whose selector names this object
 	const nodes = await nodesOf(peer, 'collectible');
@@ -167,7 +167,7 @@ h.run(async () => {
 	await h.connect(A, B);
 	for (const peer of [A, B])
 		await peer.page.evaluate(() => {
-			const s = window.__stores;
+			const s = window.__tp?.test.v1;
 			s.clearGraphs();
 			s.gameState.clearGameState();
 			s.peerVars.clearPeerVars(false);
@@ -175,7 +175,7 @@ h.run(async () => {
 		});
 	await A.page.waitForTimeout(1000);
 	await A.page.evaluate(() => {
-		window.__stores.moduleSDK.initModules([
+		window.__tp.test.v1.moduleSDK.initModules([
 			{ id: 'ctest', name: 'collectible flight helper', version: '1.0.0', register(api) { window.__ct = api; } }
 		]);
 	});
@@ -183,11 +183,11 @@ h.run(async () => {
 	// three rubies through the real form — rows for the manager to hold
 	const rubies = [await makeBox(A, 'Ruby1'), await makeBox(A, 'Ruby2'), await makeBox(A, 'Ruby3')];
 	await A.page.evaluate((uuids) => {
-		for (const u of uuids) window.__stores.objectActions.selectObject(u, false, true);
+		for (const u of uuids) window.__tp.test.v1.objectActions.selectObject(u, false, true);
 	}, rubies);
 	await A.page.waitForTimeout(400);
 	await runRecipe(A, { variable: 'rubies', scope: 'shared', trigger: 'click', hide: 'on', respawn: 0 });
-	await A.page.evaluate(() => window.__stores.objectActions.deselectObject());
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await A.page.waitForTimeout(700);
 	const rubyNodes = async (peer) =>
 		(await nodesOf(peer, 'collectible')).filter((n) => n.data.variable === 'rubies');
@@ -227,8 +227,8 @@ h.run(async () => {
 	const rubyTarget = (await rubyNodes(A))[0];
 	await B.page.evaluate(
 		(id) => {
-			const n = window.__stores.allNodes().find((x) => x.id === id);
-			window.__stores.nodesHandler.setNodeData(id, { respawn: 7 }, n?.__graph ?? 'scene');
+			const n = window.__tp.test.v1.allNodes().find((x) => x.id === id);
+			window.__tp.test.v1.nodesHandler.setNodeData(id, { respawn: 7 }, n?.__graph ?? 'scene');
 		},
 		rubyTarget.id
 	);
@@ -247,8 +247,8 @@ h.run(async () => {
 	await A.page.evaluate((y) => window.__ct.flow.addNodes({ nodes: [{ type: 'time', x: 60, y, data: {} }] }), nextRowY);
 	const tiles = [await makeBox(A, 'Tile1'), await makeBox(A, 'Tile2')];
 	await A.page.evaluate((uuids) => {
-		window.__stores.objectActions.deselectObject();
-		for (const u of uuids) window.__stores.objectActions.selectObject(u, false, true);
+		window.__tp.test.v1.objectActions.deselectObject();
+		for (const u of uuids) window.__tp.test.v1.objectActions.selectObject(u, false, true);
 	}, tiles);
 	await A.page.waitForTimeout(400);
 	const picked = await A.page.evaluate(() => window.__ct.selectedUuids());
@@ -294,7 +294,7 @@ h.run(async () => {
 	const undoTop = () =>
 		A.page.evaluate(() => {
 			let v;
-			window.__stores.history.undoStack.subscribe((x) => (v = x))();
+			window.__tp.test.v1.history.undoStack.subscribe((x) => (v = x))();
 			const e = v[v.length - 1];
 			return { depth: v.length, kind: e?.kind, op: e?.op, items: e?.items?.length ?? 0, moduleId: e?.moduleId };
 		});
@@ -313,7 +313,7 @@ h.run(async () => {
 		'the press still replicates node by node — all twenty on the peer',
 		25000
 	);
-	await A.page.evaluate(() => window.__stores.history.undo());
+	await A.page.evaluate(() => window.__tp.test.v1.history.undo());
 	await h.eventually(
 		async () => [await bulkNodes(A), await bulkNodes(B)],
 		([a, b]) => a.length === 20 && b.length === 20 && [...a, ...b].every((n) => n.data.trigger === 'click'),
@@ -328,7 +328,7 @@ h.run(async () => {
 	await D.page.evaluate(async (src) => {
 		const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
 		const mod = (await import(url)).default;
-		await window.__stores.moduleSDK.initModules([
+		await window.__tp.test.v1.moduleSDK.initModules([
 			{
 				id: 'collectible',
 				name: 'Collectibles (1.14 api)',
@@ -347,19 +347,19 @@ h.run(async () => {
 			}
 		]);
 	}, source);
-	await D.page.evaluate(() => window.__stores.moduleToolboxes.openModuleToolbox('mod-collectible-manager'));
+	await D.page.evaluate(() => window.__tp.test.v1.moduleToolboxes.openModuleToolbox('mod-collectible-manager'));
 	await D.page.waitForTimeout(800);
 	const panelD = D.page.locator('.collectible-manager');
 	h.check((await panelD.getAttribute('data-refresh')) === 'poll', 'on an app without onChange the manager falls back to its poll');
 	const oldBoxes = [];
 	for (const name of ['Old1', 'Old2']) oldBoxes.push(await makeBox(D, name));
 	await D.page.evaluate((uuids) => {
-		for (const u of uuids) window.__stores.objectActions.selectObject(u, false, true);
+		for (const u of uuids) window.__tp.test.v1.objectActions.selectObject(u, false, true);
 	}, oldBoxes);
 	await D.page.waitForTimeout(400);
 	await runRecipe(D, { variable: 'old', scope: 'shared', trigger: 'click', hide: 'on', respawn: 0 });
 	const oldPos = await D.page.evaluate(() =>
-		window.__stores
+		window.__tp?.test.v1
 			.allNodes()
 			.filter((n) => n.type === 'collectible')
 			.map((n) => n.position.y)

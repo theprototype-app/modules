@@ -39,7 +39,7 @@ const COLUMNS = ['list', 'select', 'move', 'editQuiet', 'interact', 'play'];
 // in-page toolkit, installed once per page as window.__audit
 // ---------------------------------------------------------------------------------
 function pageLib() {
-	const s = window.__stores;
+	const s = window.__tp?.test.v1;
 	// NOT 0: core's flyTo divides by its duration, and a 0 ms tween leaves the camera at NaN
 	// for a frame (measured: the door-keypad row's listener threw "non-finite AudioParam")
 	const FLY_MS = 1;
@@ -307,7 +307,7 @@ async function installLib(page) {
 	// what left this machine: the peer's own send, wrapped (editor-modes' spy)
 	await page.evaluate(() => {
 		let p;
-		window.__stores.peers.subscribe((v) => (p = v))();
+		window.__tp.test.v1.peers.subscribe((v) => (p = v))();
 		window.__auditSent = [];
 		if (!p || p.__auditSpied) return;
 		const real = p.send.bind(p);
@@ -324,7 +324,7 @@ const lib = (page, call, ...args) => page.evaluate(({ call, args }) => window.__
 async function menu(page, label) {
 	const ok = await page.evaluate((label) => {
 		let list;
-		window.__stores.moduleSDK.moduleMenuItems.subscribe((v) => (list = v))();
+		window.__tp.test.v1.moduleSDK.moduleMenuItems.subscribe((v) => (list = v))();
 		const item = list.find((m) => m.label === label);
 		if (!item) return false;
 		item.action();
@@ -333,11 +333,11 @@ async function menu(page, label) {
 	if (!ok) throw new Error('no module menu item "' + label + '"');
 }
 async function create(page, command) {
-	await page.evaluate((c) => window.__stores.commandsHandler.sceneCommand(c), command);
+	await page.evaluate((c) => window.__tp.test.v1.commandsHandler.sceneCommand(c), command);
 	await page.waitForTimeout(400);
 	return page.evaluate(() => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		return g.children[g.children.length - 1]?.uuid ?? null;
 	});
 }
@@ -346,11 +346,11 @@ function place(page, uuid, pos) {
 	return page.evaluate(
 		({ uuid, pos }) => {
 			let g;
-			window.__stores.objectsGroup.subscribe((v) => (g = v))();
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 			const o = g.getObjectByProperty('uuid', uuid);
 			o.position.set(pos[0], pos[1], pos[2]);
 			o.updateMatrixWorld(true);
-			window.__stores.objectsGroup.update((v) => v);
+			window.__tp.test.v1.objectsGroup.update((v) => v);
 		},
 		{ uuid, pos }
 	);
@@ -369,10 +369,10 @@ async function waitFor(page, fn, arg, timeout = 15000) {
 function devicesOf(page, prefix) {
 	return page.evaluate((prefix) => {
 		const out = [];
-		for (const d of window.__stores.audioDevices.devicesDebug().built)
+		for (const d of window.__tp.test.v1.audioDevices.devicesDebug().built)
 			if (d.kind.startsWith(prefix)) {
 				let g;
-				window.__stores.objectsGroup.subscribe((v) => (g = v))();
+				window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 				const o = g.getObjectByProperty('uuid', d.uuid);
 				if (o && o.parent === g) out.push({ uuid: d.uuid, label: d.kind.slice(prefix.length) });
 			}
@@ -384,7 +384,7 @@ async function loadTemplate(page, slug) {
 	if (!fs.existsSync(file)) throw new Error('template not found: ' + file);
 	const bytes = fs.readFileSync(file);
 	await page.evaluate(async (arr) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		await s.sessions.applySession(await s.sessions.readSessionZip(new Uint8Array(arr).buffer), { backup: false });
 	}, Array.from(bytes));
 	await page.waitForTimeout(2500);
@@ -392,7 +392,7 @@ async function loadTemplate(page, slug) {
 const byName = (page, name) =>
 	page.evaluate((n) => {
 		let g;
-		window.__stores.objectsGroup.subscribe((v) => (g = v))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
 		return g.children.find((c) => c.name === n)?.uuid ?? null;
 	}, name);
 
@@ -428,7 +428,7 @@ const MODULES = [
 		id: 'music-lab',
 		async make(page) {
 			await menu(page, 'Music Lab: piano + speaker');
-			await waitFor(page, () => window.__stores.audioDevices.devicesDebug().built.length >= 2);
+			await waitFor(page, () => window.__tp.test.v1.audioDevices.devicesDebug().built.length >= 2);
 			await page.waitForTimeout(800);
 			const devices = await devicesOf(page, 'mod-music-lab-');
 			const piano = devices.find((d) => d.label === 'piano');
@@ -442,7 +442,7 @@ const MODULES = [
 		id: 'music-dj',
 		async make(page) {
 			await menu(page, 'Music DJ: booth');
-			await waitFor(page, () => window.__stores.audioDevices.devicesDebug().built.length >= 3);
+			await waitFor(page, () => window.__tp.test.v1.audioDevices.devicesDebug().built.length >= 3);
 			await page.waitForTimeout(800);
 			const devices = await devicesOf(page, 'mod-music-dj-');
 			const deck = devices.find((d) => d.label === 'deck');
@@ -450,7 +450,7 @@ const MODULES = [
 				items: devices,
 				interact: {
 					target: { uuid: deck?.uuid, part: '^dk-play$' },
-					effect: (page) => page.evaluate((uuid) => String(window.__stores.audioDevices.devicesDebug().built.find((d) => d.uuid === uuid)?.params?.playing), deck?.uuid)
+					effect: (page) => page.evaluate((uuid) => String(window.__tp.test.v1.audioDevices.devicesDebug().built.find((d) => d.uuid === uuid)?.params?.playing), deck?.uuid)
 				}
 			};
 		}
@@ -459,7 +459,7 @@ const MODULES = [
 		id: 'music-voice',
 		async make(page) {
 			await menu(page, 'Music Voice: demo');
-			await waitFor(page, () => window.__stores.audioDevices.devicesDebug().built.length >= 4);
+			await waitFor(page, () => window.__tp.test.v1.audioDevices.devicesDebug().built.length >= 4);
 			await page.waitForTimeout(800);
 			const devices = await devicesOf(page, 'mod-music-voice-');
 			const synth = devices.find((d) => d.label === 'synth');
@@ -473,7 +473,7 @@ const MODULES = [
 		id: 'music-fx',
 		async make(page) {
 			await menu(page, 'Music FX: demo chain');
-			await waitFor(page, () => window.__stores.audioDevices.devicesDebug().built.length >= 6);
+			await waitFor(page, () => window.__tp.test.v1.audioDevices.devicesDebug().built.length >= 6);
 			await page.waitForTimeout(800);
 			return { items: await devicesOf(page, 'mod-music-fx-'), ...noClick('no click handler: its knobs are Inspector params and its cables are core\'s patch (mode-free)') };
 		}
@@ -530,10 +530,10 @@ const MODULES = [
 			await place(page, b, [1.5, 0.5, 0]);
 			// the module's OWN recipe: select both, its toolbox, Make collectible
 			await page.evaluate((ids) => {
-				window.__stores.objectActions.selectObject(ids[0]);
-				window.__stores.objectActions.selectObject(ids[1], false, true);
+				window.__tp.test.v1.objectActions.selectObject(ids[0]);
+				window.__tp.test.v1.objectActions.selectObject(ids[1], false, true);
 			}, [a, b]);
-			await page.evaluate(() => window.__stores.moduleToolboxes.openModuleToolbox('mod-collectible-manager'));
+			await page.evaluate(() => window.__tp.test.v1.moduleToolboxes.openModuleToolbox('mod-collectible-manager'));
 			await page.waitForTimeout(900);
 			const panel = page.locator('.collectible-manager');
 			await panel.locator('.cm-form input[type=text]').fill('gems');
@@ -541,12 +541,12 @@ const MODULES = [
 			await panel.getByRole('button', { name: 'Make collectible' }).click();
 			await page.waitForTimeout(1500);
 			await page.evaluate(() => {
-				window.__stores.objectActions.deselectObject();
-				window.__stores.moduleToolboxes.closeModuleToolbox?.('mod-collectible-manager');
+				window.__tp.test.v1.objectActions.deselectObject();
+				window.__tp.test.v1.moduleToolboxes.closeModuleToolbox?.('mod-collectible-manager');
 			});
 			const nodes = await page.evaluate(() => {
 				let g;
-				window.__stores.flowGraphs.subscribe((v) => (g = v))();
+				window.__tp.test.v1.flowGraphs.subscribe((v) => (g = v))();
 				return Object.values(g ?? {}).flatMap((graph) => graph.nodes ?? []).filter((n) => n.type === 'collectible').length;
 			});
 			if (nodes < 1) throw new Error('the recipe built no collectible node');
@@ -625,11 +625,11 @@ const MODULES = [
 	{
 		id: 'dungeon',
 		async make(page) {
-			await page.evaluate(() => window.__stores.moduleToolboxes.openModuleToolbox('mod-dungeon-kit'));
+			await page.evaluate(() => window.__tp.test.v1.moduleToolboxes.openModuleToolbox('mod-dungeon-kit'));
 			await waitFor(page, () => !!document.getElementById('dk-generate'));
 			await page.evaluate(() => document.getElementById('dk-generate').click());
 			await waitFor(page, () => (window.__audit.scene().getObjectByName('dungeon-module')?.children.length ?? 0) > 0, null, 20000);
-			await page.evaluate(() => window.__stores.moduleToolboxes.closeModuleToolbox?.('mod-dungeon-kit'));
+			await page.evaluate(() => window.__tp.test.v1.moduleToolboxes.closeModuleToolbox?.('mod-dungeon-kit'));
 			await page.waitForTimeout(800);
 			return {
 				items: [{ label: 'the dungeon', group: 'dungeon-module', listLabel: 'Dungeon', children: true, from: [0, 1.6, 0.4] }],
@@ -710,7 +710,7 @@ const cell = (v, note = '') => ({ v, note });
 
 async function setMode(page, mode) {
 	await page.evaluate((m) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		s.isLocked.set(false);
 		s.objectActions.deselectObject();
 		s.objectActions.setEditorMode(m);
@@ -721,8 +721,8 @@ async function setMode(page, mode) {
 
 async function checkList(page, items, id) {
 	await page.evaluate(() => {
-		window.__stores.objectListClose.set(false);
-		window.__stores.inspectorClose?.set(true);
+		window.__tp.test.v1.objectListClose.set(false);
+		window.__tp.test.v1.inspectorClose?.set(true);
 	});
 	await page.waitForTimeout(1200);
 	const notes = [];
@@ -776,7 +776,7 @@ async function checkList(page, items, id) {
 		fs.mkdirSync(process.env.AUDIT_SHOTS, { recursive: true });
 		await page.screenshot({ path: path.join(process.env.AUDIT_SHOTS, id + '-object-list.png') });
 	}
-	await page.evaluate(() => window.__stores.objectListClose.set(true));
+	await page.evaluate(() => window.__tp.test.v1.objectListClose.set(true));
 	await page.waitForTimeout(500);
 	return cell(ok ? 'PASS' : 'FAIL', notes.join('; '));
 }
@@ -834,8 +834,8 @@ async function checkSelect(page, items) {
 async function gizmoDrag(page, item) {
 	await setMode(page, 'edit');
 	await page.evaluate((uuid) => {
-		window.__stores.transformMode.set('translate');
-		window.__stores.objectActions.selectObject(uuid);
+		window.__tp.test.v1.transformMode.set('translate');
+		window.__tp.test.v1.objectActions.selectObject(uuid);
 	}, item.uuid);
 	await lib(page, 'frame', item, { from: [0.35, 0.8, 1.4], dist: 3.2 });
 	await page.waitForTimeout(900);
@@ -879,19 +879,19 @@ async function checkMove(page, items) {
 			any = true;
 			await setMode(page, 'edit');
 			const selected = await page.evaluate((g) => {
-				window.__stores.objectActions.selectModuleGroup?.(g);
-				return window.__stores.moduleSDK.moduleContentDebug().selection?.name ?? null;
+				window.__tp.test.v1.objectActions.selectModuleGroup?.(g);
+				return window.__tp.test.v1.moduleSDK.moduleContentDebug().selection?.name ?? null;
 			}, item.group);
 			// the object list is the documented way: its row click selects the proxy
 			let proxy = selected;
 			if (proxy !== item.group) {
-				await page.evaluate(() => window.__stores.objectListClose.set(false));
+				await page.evaluate(() => window.__tp.test.v1.objectListClose.set(false));
 				await page.waitForTimeout(900);
 				const row = page.locator(`#module-content .module-content-row[data-group="${item.group}"] .module-content-name`);
 				if (await row.count()) await row.click();
 				await page.waitForTimeout(600);
 				proxy = await lib(page, 'moduleSelection');
-				await page.evaluate(() => window.__stores.objectListClose.set(true));
+				await page.evaluate(() => window.__tp.test.v1.objectListClose.set(true));
 			}
 			const gizmo = await lib(page, 'gizmoObject');
 			const sel = await lib(page, 'selection');
@@ -916,7 +916,7 @@ async function clickEffect(page, mode, spec) {
 	await setMode(page, mode);
 	const aim = await frameAndAim(page, spec.target, spec.target.from);
 	if (!aim.ok) return { ok: null, note: 'no clean pixel (' + aim.why + ')' };
-	await page.evaluate(() => window.__stores.toastStore.set([]));
+	await page.evaluate(() => window.__tp.test.v1.toastStore.set([]));
 	const mark = await page.evaluate(() => window.__auditSent.length);
 	const before = await effectOf(page, spec);
 	await page.mouse.click(aim.x, aim.y);
@@ -967,19 +967,19 @@ async function checkPlay(page, spec) {
 	if (!p || p.na) return cell('N-A', p?.na ?? 'no interactive part');
 	if (p.saber) return saberCheck(page, 'play');
 	await setMode(page, 'edit');
-	await page.evaluate(() => window.__stores.isLocked.set(true));
+	await page.evaluate(() => window.__tp.test.v1.isLocked.set(true));
 	await page.waitForTimeout(800);
 	// a game whose Start screen is up in play holds the pointer for its menu (21-E3's
 	// substate) — press Start the way its button does: the game state goes to playing
 	const started = await page.evaluate(() => {
 		let free;
-		window.__stores.playPointerFree.subscribe((v) => (free = v))();
+		window.__tp.test.v1.playPointerFree.subscribe((v) => (free = v))();
 		if (!free) return false;
 		// the REAL Start button when the menu has one (a module's own start rides it — Dungeon
 		// Realms claims a slot and starts its round there), else the state write
 		const start = [...document.querySelectorAll('#hud-layer button')].find((b) => /^\s*start/i.test(b.textContent || ''));
 		if (start) start.click();
-		else window.__stores.gameState.setGameState('playing');
+		else window.__tp.test.v1.gameState.setGameState('playing');
 		return true;
 	});
 	if (started) await page.waitForTimeout(800);
@@ -993,16 +993,16 @@ async function checkPlay(page, spec) {
 		aim = await lib(page, 'centreAim', target);
 	}
 	if (!aim.ok) {
-		await page.evaluate(() => window.__stores.isLocked.set(false));
+		await page.evaluate(() => window.__tp.test.v1.isLocked.set(false));
 		return cell('FAIL', 'the crosshair is not on it (' + aim.first + ' @ ' + aim.distance + ')');
 	}
-	await page.evaluate(() => window.__stores.toastStore.set([]));
+	await page.evaluate(() => window.__tp.test.v1.toastStore.set([]));
 	const before = await effectOf(page, p);
 	await tap(page);
 	await page.waitForTimeout(900);
 	const after = await effectOf(page, p);
 	const debug = await lib(page, 'playDebug');
-	await page.evaluate(() => window.__stores.isLocked.set(false));
+	await page.evaluate(() => window.__tp.test.v1.isLocked.set(false));
 	await page.waitForTimeout(400);
 	return cell(changed(before, after) ? 'PASS' : 'FAIL', JSON.stringify(before) + ' -> ' + JSON.stringify(after) + ' (crosshair on ' + aim.first + (started ? '; Start pressed' : '') + '; play ' + JSON.stringify(debug) + ')');
 }
@@ -1011,15 +1011,15 @@ async function checkPlay(page, spec) {
  * Play: the crosshair ray, 30 P4) and spark a hit */
 async function saberCheck(page, mode) {
 	await setMode(page, 'edit');
-	if (mode === 'interact') await page.evaluate(() => window.__stores.objectActions.setEditorMode('interact'));
+	if (mode === 'interact') await page.evaluate(() => window.__tp.test.v1.objectActions.setEditorMode('interact'));
 	if (mode === 'play') {
-		await page.evaluate(() => window.__stores.isLocked.set(true));
+		await page.evaluate(() => window.__tp.test.v1.isLocked.set(true));
 		await page.waitForTimeout(800);
 	}
 	const box = await create(page, '/create box');
 	// one metre down the ray through the view's centre: inside the blade (0.55 .. 1.75 m)
 	await page.evaluate((uuid) => {
-		const s = window.__stores;
+		const s = window.__tp?.test.v1;
 		let camera;
 		s.globalCamera.subscribe((v) => (camera = v))();
 		const at = camera.getWorldPosition(new s.THREE.Vector3()).addScaledVector(camera.getWorldDirection(new s.THREE.Vector3()), 1.1);
@@ -1038,8 +1038,8 @@ async function saberCheck(page, mode) {
 	}
 	await page.waitForTimeout(600);
 	const after = await sentOp('hit')(page);
-	if (mode === 'play') await page.evaluate(() => window.__stores.isLocked.set(false));
-	await page.evaluate((uuid) => window.__stores.commandsHandler.sceneCommand('/clear ' + uuid), box);
+	if (mode === 'play') await page.evaluate(() => window.__tp.test.v1.isLocked.set(false));
+	await page.evaluate((uuid) => window.__tp.test.v1.commandsHandler.sceneCommand('/clear ' + uuid), box);
 	return cell(after > before ? 'PASS' : 'FAIL', 'hit sparks ' + before + ' -> ' + after);
 }
 
@@ -1054,8 +1054,8 @@ async function auditModule(browser, spec) {
 		for (const zip of spec.zips ?? [spec.id]) await h.installModule(peer, zip, zip === spec.id ? spec.moduleId ?? zip : zip);
 		await installLib(page);
 		await page.evaluate(() => {
-			window.__stores.objectListClose.set(true);
-			window.__stores.inspectorClose?.set(true);
+			window.__tp.test.v1.objectListClose.set(true);
+			window.__tp.test.v1.inspectorClose?.set(true);
 		});
 		const made = await spec.make(page);
 		made.items = (made.items ?? []).filter((i) => i.uuid || i.group);
