@@ -24,129 +24,137 @@
 import { NPC_DEFAULTS, STATES } from './brain.js';
 import { BAKE_DEFAULTS } from './bakeDefaults.js';
 import { NPC_EVENTS, WHY } from './runtime.js';
+import { nodeTable } from './rows.js';
 
 const enabledInput = { enabled: 'boolean' };
 export const STATE_READS = ['state', 'chasing', 'alert', 'reachable'];
 
+// the node table: what each node is. Their functions are set in registerNodes() (see rows.js)
+export const nodes = nodeTable('Navigation', [
+	{
+		type: 'navnpc',
+		run: true,
+		inputs: { path: 'object', ...enabledInput },
+		label: 'Enemy (NPC)',
+		params: { ...NPC_DEFAULTS, path: '', enabled: true, faceOffset: 0 },
+		controls: [
+			{ key: 'sightAngle', kind: 'range', min: 10, max: 360, step: 5 },
+			{ key: 'sightRange', kind: 'range', min: 1, max: 60, step: 0.5 },
+			{ key: 'hearing', kind: 'range', min: 0, max: 40, step: 0.5 },
+			{ key: 'chaseRange', kind: 'range', min: 2, max: 120, step: 1 },
+			{ key: 'attackRange', kind: 'range', min: 0.3, max: 10, step: 0.1 },
+			{ key: 'attackEvery', kind: 'range', min: 0.2, max: 10, step: 0.1 },
+			{ key: 'alert', kind: 'range', min: 0, max: 10, step: 0.25 },
+			{ key: 'giveUp', kind: 'range', min: 0.5, max: 30, step: 0.5 },
+			{ key: 'speed', kind: 'range', min: 0.2, max: 8, step: 0.1 },
+			{ key: 'run', kind: 'range', min: 0.2, max: 12, step: 0.1 },
+			{ key: 'faceOffset', kind: 'range', min: -180, max: 180, step: 90 }
+		]
+	},
+	{
+		type: 'navchase',
+		run: true,
+		inputs: { target: 'object', ...enabledInput },
+		label: 'Chase',
+		params: { target: '', speed: 3.5, stopAt: 1.2, maxPath: 0, enabled: true },
+		controls: [
+			{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 },
+			{ key: 'stopAt', kind: 'range', min: 0.3, max: 10, step: 0.1 },
+			{ key: 'maxPath', kind: 'range', min: 0, max: 200, step: 1 }
+		]
+	},
+	{
+		type: 'navflee',
+		run: true,
+		inputs: { from: 'object', ...enabledInput },
+		label: 'Flee',
+		params: { from: '', distance: 8, speed: 3.5, enabled: true },
+		controls: [
+			{ key: 'distance', kind: 'range', min: 1, max: 40, step: 0.5 },
+			{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }
+		]
+	},
+	{
+		type: 'navmoveto',
+		run: true,
+		inputs: { target: 'object', ...enabledInput },
+		label: 'Move To',
+		params: { target: '', speed: 2, enabled: true },
+		controls: [{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }]
+	},
+	{
+		type: 'navpatrol',
+		run: true,
+		inputs: { path: 'object', ...enabledInput },
+		label: 'Patrol (Path)',
+		params: { path: '', speed: 1.6, enabled: true },
+		controls: [{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }]
+	},
+	{
+		type: 'navwander',
+		run: true,
+		inputs: { ...enabledInput },
+		label: 'Wander',
+		params: { radius: 6, pause: 2, speed: 1.2, enabled: true },
+		controls: [
+			{ key: 'radius', kind: 'range', min: 1, max: 50, step: 0.5 },
+			{ key: 'pause', kind: 'range', min: 0, max: 20, step: 0.5 },
+			{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }
+		]
+	},
+	{
+		type: 'navnoise',
+		out: 'event',
+		inputs: { trigger: 'event', at: 'object' },
+		label: 'Make Noise',
+		params: { loudness: 1, at: '', trigger: 0 },
+		controls: [{ key: 'loudness', kind: 'range', min: 0.1, max: 5, step: 0.1 }]
+	},
+	{
+		type: 'navevent',
+		out: 'event',
+		inputs: { npc: 'object' },
+		label: 'On NPC Event',
+		params: { event: 'spotted', why: 'any', npc: '' },
+		controls: [
+			{ key: 'event', kind: 'select', options: NPC_EVENTS },
+			{ key: 'why', kind: 'select', options: WHY }
+		]
+	},
+	{
+		type: 'navstate',
+		out: 'number',
+		inputs: { npc: 'object' },
+		label: 'NPC State',
+		params: { read: 'state', npc: '' },
+		controls: [{ key: 'read', kind: 'select', options: STATE_READS }]
+	},
+	{
+		type: 'navmesh',
+		out: 'number',
+		label: 'Navmesh',
+		params: { ...BAKE_DEFAULTS },
+		controls: [
+			{ key: 'cell', kind: 'range', min: 0.08, max: 1, step: 0.02 },
+			{ key: 'radius', kind: 'range', min: 0.1, max: 2, step: 0.05 },
+			{ key: 'height', kind: 'range', min: 0.4, max: 4, step: 0.1 },
+			{ key: 'climb', kind: 'range', min: 0, max: 2, step: 0.05 },
+			{ key: 'slope', kind: 'range', min: 5, max: 70, step: 1 },
+			{ key: 'ledge', kind: 'range', min: 0, max: 3, step: 0.05 },
+			{ key: 'jump', kind: 'range', min: 0, max: 4, step: 0.05 }
+		]
+	}
+]);
+
 /** @param {any} api @param {ReturnType<import('./runtime.js').createRuntime>} rt */
 export function registerNodes(api, rt) {
-	api.registerNodeGroup({
-		group: 'Navigation',
-		items: [
-			{
-				type: 'navnpc',
-				label: 'Enemy (NPC)',
-				defaults: { ...NPC_DEFAULTS, path: '', enabled: true, faceOffset: 0 },
-				params: [
-					{ key: 'sightAngle', kind: 'range', min: 10, max: 360, step: 5 },
-					{ key: 'sightRange', kind: 'range', min: 1, max: 60, step: 0.5 },
-					{ key: 'hearing', kind: 'range', min: 0, max: 40, step: 0.5 },
-					{ key: 'chaseRange', kind: 'range', min: 2, max: 120, step: 1 },
-					{ key: 'attackRange', kind: 'range', min: 0.3, max: 10, step: 0.1 },
-					{ key: 'attackEvery', kind: 'range', min: 0.2, max: 10, step: 0.1 },
-					{ key: 'alert', kind: 'range', min: 0, max: 10, step: 0.25 },
-					{ key: 'giveUp', kind: 'range', min: 0.5, max: 30, step: 0.5 },
-					{ key: 'speed', kind: 'range', min: 0.2, max: 8, step: 0.1 },
-					{ key: 'run', kind: 'range', min: 0.2, max: 12, step: 0.1 },
-					{ key: 'faceOffset', kind: 'range', min: -180, max: 180, step: 90 }
-				]
-			},
-			{
-				type: 'navchase',
-				label: 'Chase',
-				defaults: { target: '', speed: 3.5, stopAt: 1.2, maxPath: 0, enabled: true },
-				params: [
-					{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 },
-					{ key: 'stopAt', kind: 'range', min: 0.3, max: 10, step: 0.1 },
-					{ key: 'maxPath', kind: 'range', min: 0, max: 200, step: 1 }
-				]
-			},
-			{
-				type: 'navflee',
-				label: 'Flee',
-				defaults: { from: '', distance: 8, speed: 3.5, enabled: true },
-				params: [
-					{ key: 'distance', kind: 'range', min: 1, max: 40, step: 0.5 },
-					{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }
-				]
-			},
-			{
-				type: 'navmoveto',
-				label: 'Move To',
-				defaults: { target: '', speed: 2, enabled: true },
-				params: [{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }]
-			},
-			{
-				type: 'navpatrol',
-				label: 'Patrol (Path)',
-				defaults: { path: '', speed: 1.6, enabled: true },
-				params: [{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }]
-			},
-			{
-				type: 'navwander',
-				label: 'Wander',
-				defaults: { radius: 6, pause: 2, speed: 1.2, enabled: true },
-				params: [
-					{ key: 'radius', kind: 'range', min: 1, max: 50, step: 0.5 },
-					{ key: 'pause', kind: 'range', min: 0, max: 20, step: 0.5 },
-					{ key: 'speed', kind: 'range', min: 0.2, max: 12, step: 0.1 }
-				]
-			},
-			{
-				type: 'navnoise',
-				label: 'Make Noise',
-				defaults: { loudness: 1, at: '', trigger: 0 },
-				params: [{ key: 'loudness', kind: 'range', min: 0.1, max: 5, step: 0.1 }]
-			},
-			{
-				type: 'navevent',
-				label: 'On NPC Event',
-				defaults: { event: 'spotted', why: 'any', npc: '' },
-				params: [
-					{ key: 'event', kind: 'select', options: NPC_EVENTS },
-					{ key: 'why', kind: 'select', options: WHY }
-				]
-			},
-			{
-				type: 'navstate',
-				label: 'NPC State',
-				defaults: { read: 'state', npc: '' },
-				params: [{ key: 'read', kind: 'select', options: STATE_READS }]
-			},
-			{
-				type: 'navmesh',
-				label: 'Navmesh',
-				defaults: { ...BAKE_DEFAULTS },
-				params: [
-					{ key: 'cell', kind: 'range', min: 0.08, max: 1, step: 0.02 },
-					{ key: 'radius', kind: 'range', min: 0.1, max: 2, step: 0.05 },
-					{ key: 'height', kind: 'range', min: 0.4, max: 4, step: 0.1 },
-					{ key: 'climb', kind: 'range', min: 0, max: 2, step: 0.05 },
-					{ key: 'slope', kind: 'range', min: 5, max: 70, step: 1 },
-					{ key: 'ledge', kind: 'range', min: 0, max: 3, step: 0.05 },
-					{ key: 'jump', kind: 'range', min: 0, max: 4, step: 0.05 }
-				]
-			}
-		]
-	});
-
 	for (const type of ['navnpc', 'navchase', 'navflee', 'navmoveto', 'navpatrol', 'navwander']) {
-		const inputs =
-			type === 'navnpc' || type === 'navpatrol'
-				? { path: 'object', ...enabledInput }
-				: type === 'navchase' || type === 'navmoveto'
-					? { target: 'object', ...enabledInput }
-					: type === 'navflee'
-						? { from: 'object', ...enabledInput }
-						: { ...enabledInput };
-		api.registerEffect(type, (/** @type {any} */ object, /** @type {any} */ base, /** @type {any} */ data, /** @type {number} */ _time, /** @type {any} */ ctx) => rt.drive(type, object, base, data, ctx ?? {}), { inputs });
+		nodes.run(type, (/** @type {any} */ object, /** @type {any} */ base, /** @type {any} */ data, /** @type {number} */ _time, /** @type {any} */ ctx) => rt.drive(type, object, base, data, ctx ?? {}));
 	}
 
-	// the event nodes' pulses are fired by the runtime (authority only, replicated)
-	api.registerValueNode('navnoise', () => 0, { vtype: 'event', inputs: { trigger: 'event', at: 'object' } });
-	api.registerValueNode('navevent', () => 0, { vtype: 'event', inputs: { npc: 'object' } });
+	// navnoise and navevent have no function here: the runtime fires their pulses (authority only, replicated)
 	// pure of the replicated snapshot (the value-node rule): every peer reads the same state
-	api.registerValueNode(
+	nodes.value(
 		'navstate',
 		(/** @type {any} */ data, /** @type {number} */ _t, /** @type {any} */ ctx) => {
 			const npc = typeof data?.npc === 'string' && data.npc && data.npc !== '-None-' ? data.npc : ctx?.graphId && ctx.graphId !== 'scene' ? ctx.graphId : null;
@@ -162,9 +170,7 @@ export function registerNodes(api, rt) {
 				default:
 					return Math.max(0, STATES.indexOf(state));
 			}
-		},
-		{ vtype: 'number', inputs: { npc: 'object' } }
+		}
 	);
-	api.registerValueNode('navmesh', () => 0, { vtype: 'number' });
 }
 

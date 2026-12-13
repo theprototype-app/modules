@@ -1,7 +1,7 @@
 {
 	"id": "flow-toolkit",
 	"name": "Flow Toolkit",
-	"version": "1.0.0",
-	"description": "Example module: ships code-editable flow nodes (registerNodeDefs) that pair with per-object flows.",
+	"version": "1.1.0",
+	"description": "Example module: ships code-editable flow nodes (a node whose code is text) that pair with per-object flows.",
 	"entry": "module.js"
 }

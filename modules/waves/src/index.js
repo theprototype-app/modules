@@ -9,7 +9,7 @@
 // own peerVars row (the health module credits them). Needs the health module.
 
 import { createWavesEngine } from './engine.js';
-import { registerNodes } from './nodes.js';
+import { nodes, registerNodes } from './nodes.js';
 import { registerToolbox } from './toolbox.js';
 import { arenaHud, hudGraph } from './hud.js';
 import { DEFAULTS } from './curve.js';
@@ -34,13 +34,15 @@ export const ROOT = MODULE_ROOT;
 export default {
 	id: 'waves',
 	name: 'Waves',
-	version: '2.3.0',
+	version: '2.4.0',
+	sdk: 2,
+	provides: { nodes: nodes.rows },
 	description:
 		'A VR wave shooter on the health module: a gun in your hand, five levels of grunts, runners and tanks walking from the portals to your crystal, a loadout of guns and abilities — every wave derived on every peer, no authority.',
 
 	/** @param {any} api the module SDK surface */
 	register(api) {
-		if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.all || !api.registerValueNode) {
+		if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.all) {
 			api.toast('Waves needs a newer app build (the game SDK seams are missing)');
 			return;
 		}

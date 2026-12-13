@@ -36,9 +36,11 @@ be read start-to-finish by a person **or** pasted whole into an AI assistant.
 ## 1. What a module is
 
 A folder with a `manifest.json` and one self-contained JavaScript file that
-default-exports `{ id, name, version, description, register(api) }`. The app
-calls `register(api)` once, and everything your module does — objects, clicks,
-flow nodes, netcode — is wired through that `api` object.
+default-exports `{ id, name, version, sdk: 2, description, provides, register(api) }`.
+`sdk: 2` says the file is written for app version 2 (a module without it is not loaded).
+`provides.nodes` lists the module's flow nodes (§5a); the app reads it first, then calls
+`register(api)` once, and everything else your module does (objects, clicks, netcode) is
+wired through that `api` object.
 
 ```bash
 npm install                          # once, for the pack + test scripts
@@ -253,14 +255,14 @@ Full signatures live in the docs site; this is the map.
 |---|---|
 | Scene | `scene()`, `objectsGroup()`, `registerPrimitive(name, builder, entry?)`, `registerInteractiveGroup(name)`, `registerSystemGroup(name)`, `registerListedGroup(name, {label})` (§6), `onSceneClear(fn)` |
 | Interaction | `registerClickHandler(fn, {modes})` (desktop click **and** VR trigger; which editor modes — §6), `pointerRay()` (the crosshair ray in play under a pointer lock), `registerFrameTask(time => …)` |
-| Flow | `registerNodeGroup(group, components?)`, `registerEffect(type, fn)`, `registerNodeDefs(defs)` |
+| Flow | no node calls on `api`: nodes are listed under `provides.nodes` (§5a). At run time: `fireNodeTrigger(type, match?)`, `flow.*` |
 | Netcode | `send(payload)`, `onMessage(fn)`, `registerStateSync({getState, applyState})`, `peerId()` |
 | Input | `registerBindings(list)`, `input()`, `onInput(fn)`, `claimInput(scope)`, `releaseInput(scope)` |
 | Physics | `physics.isInitiator()`, `applyImpulse`, `applyTorqueImpulse`, `setJointMotor`, `joints()` |
 | Knock | `onHit(cb)` — every knock this peer sees (its own hand's and every peer's `hit`) as `{uuid, by, at, speed, point, linvel, angvel, probe, local}`; returns the unsubscribe, torn down with the module · `hitLog()` — a COPY `{last, recent}` (last hit per live body, the last 32 in order; runtime state, a late joiner's starts empty) |
 | Player | `possess(uuid, {camera})`, `releasePossess()`, `selectedUuid()` |
 | UI | `registerMenu(label, action)`, `registerVRMenuEntry(entry)`, `toast(text)` |
-| Misc | `THREE`, `assetUrl(path)`, `now()`, `sceneAssets()` |
+| Misc | `THREE`, `assetUrl(path)`, `now()` |
 
 The worked example for the game SDK (`api.game`, `api.peerVars`, `onHit`, `registerStateSync`, `registerToolbox`) is [football](modules/football/): rules as flow nodes, last-touch attribution evaluated BY EACH PEER from `onHit` (no module message for a touch), the physics initiator as the one goal authority, and each player's goals written to their OWN `peerVars` row.
 
@@ -283,6 +285,67 @@ Three that are easy to miss:
   only when `hit.by === api.peerId()` (or `hit.local`), or every peer banks it.
 
 ---
+
+## 5a. Flow nodes: `provides.nodes`
+
+A module's nodes are data on its export, not calls in `register()`. The app reads the list
+before `register(api)` runs and takes the nodes away again when the module unloads.
+
+```js
+// what the nodes call at run time: set in register()
+const nodeFns = {};
+
+export default {
+	id: 'my-module',
+	name: 'My Module',
+	version: '1.0.0',
+	sdk: 2,
+	provides: {
+		nodes: [
+			{
+				type: 'mywave', // unique across modules: prefix it
+				group: 'My Module', // the palette group (default: the module's name)
+				label: 'Wave (mine)',
+				def: {
+					doc: 'Rocks the object it is wired to.',
+					params: { amplitude: 0.4 }, // the node's own values and their defaults
+					controls: [{ key: 'amplitude', kind: 'range', min: 0, max: 1.5, step: 0.05 }],
+					// an EFFECT node: runs every frame on the object it is wired to
+					run(inputs, params, { object, base, time }) {
+						object.rotation.z = base.rot[2] + Math.sin(time * 2) * (params.amplitude ?? 0.4);
+					}
+				}
+			},
+			{
+				type: 'myscore',
+				label: 'Score (mine)',
+				def: {
+					inputs: { target: { id: 'target', type: 'object' } }, // typed, named input sockets
+					outputs: { out: { id: 'out', type: 'number' } }, // one output
+					// a VALUE node: other nodes read what it returns
+					eval: (inputs, params, ctx) => ({ out: nodeFns.score?.(params) ?? 0 })
+				}
+			}
+		]
+	},
+	register(api) {
+		nodeFns.score = () => 3; // read your replicated state here
+	}
+};
+```
+
+- **`run`** makes an effect node, **`eval`** a value node. `params` is the node's data: the
+  defaults, what the person set, and the wired input values under their input names.
+- **`eval` must be pure** of its arguments and replicated state: values are never sent, every
+  peer works them out on its own. Reading local-only state there desyncs everything downstream.
+- **An event node** is a value node with `outputs: { out: { id: 'out', type: 'event' } }` that
+  returns `{ out: 0 }`; fire its pulses with `api.fireNodeTrigger(type, (data) => ...)`.
+- **`run` given as text** makes a code-editable node: the person can open it in the Node
+  designer, and their edit wins over a module reload (see `modules/flow-toolkit`).
+- **A row cannot close over `api`** (it exists before `register()` runs). Keep a file-level
+  object, set its functions in `register()`, call them from the row (`modules/collectible`).
+  The bundled games do the same through a small table helper (`modules/health/src/rows.js`).
+- `v` and `upgrade: { 1: (node) => node }` on a row upgrade nodes saved by an older version.
 
 ## 6. Edit, Interact, Play
 
@@ -356,6 +419,12 @@ content), quiet in Edit, working in Interact and in Play.
 - Changing the shape of an `api.send` payload or `getState` is a **breaking**
   change for anyone mid-session on the old version. Tolerate missing fields when
   you can (`data.at ?? api.now()`).
+- **`sdk: 2` is required.** App version 2 does not load a module without it: the person sees
+  "needs updating for this version" and the scene still opens. To move a 1.x module: add
+  `sdk: 2`; move `registerNodeGroup` / `registerEffect` / `registerValueNode` /
+  `registerNodeDefs` calls into `provides.nodes` rows (§5a); drop calls to the members
+  removed in 2.0 (listed in the app's MODULES.md, "Removed in 2.0"). A module that says
+  `sdk: 2` and still calls a removed member fails to load with a notice.
 - Modules do not pin an app version. If you need a capability that may be
   absent, feature-detect it: `if (typeof api.pointerRay === 'function')`.
 
@@ -579,10 +648,10 @@ list when something bites you.
   (`claimInput('keys')`) only while your mode is active, and ignore input when
   it is not.
 - **An EFFECT node pins its target's pose.** The runtime re-seats an effect target's base
-  pose every frame while the effect is active (in play), so a `registerEffect` node on an
+  pose every frame while the effect is active (in play), so an effect node (a row with `def.run`) on an
   object that must move — a knocked crate, a walking enemy — fights every move, replicated
   or not (football's "no node may target the ball"). If your node only needs to *know* its
-  object, make it a `registerValueNode` with an `{inputs: {target: 'object'}}` socket and
+  object, make it a value node (a row with `def.eval`) with an `inputs: { target: { id: 'target', type: 'object' } }` socket and
   wire the Object Selector IN; hide/show the object yourself and restore only what you hid
   (`health` does this).
 - **Two clocks.** `api.now()` and every trigger-log stamp are seconds of day on the synced

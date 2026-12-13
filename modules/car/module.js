@@ -19,7 +19,8 @@
 export default {
 	id: 'car',
 	name: 'Drivable Car',
-	version: '1.3.0',
+	version: '1.4.0',
+	sdk: 2,
 	description: 'Spawn a jointed demo car; click its body in Interact mode (I) to claim it, then drive with WASD in Play mode while a simulation runs.',
 	/** @param {any} api */
 	register(api) {

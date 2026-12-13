@@ -98,7 +98,8 @@ function removePiano() {
 export default {
 	id: 'piano',
 	name: 'Piano',
-	version: '1.1.1',
+	version: '1.2.0',
+	sdk: 2,
 	description: 'One-octave synth keyboard - every peer hears and sees your notes.',
 	/** @param {any} api */
 	register(api) {

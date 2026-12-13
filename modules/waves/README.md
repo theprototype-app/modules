@@ -215,8 +215,8 @@ refresh — fixed in core by 31-perf. The module's own share, cut in 2.2.0:
   ours receives shadows, the walk and the figures allocate nothing, the engine keeps a uuid →
   object map (it searched the scene per enemy per frame), and the gun/board place themselves
   without forcing the module root's whole subtree (every bone tree) per hand per frame.
-- `api.lod` is not called: it skips skinned meshes; the static guns and crystal are under the
-  module root, which core's automatic LOD already covers.
+- No LOD call is needed: the static guns and crystal are under the module root, which core's
+  automatic LOD already covers.
 
 Tests: `test/budget.test.mjs` (pure: tris, LOD1 on the same skin, texture sizes, the levels, the
 governor), `tests/waves-quality.test.cjs` (the levels played), `tests/waves-stuck.test.cjs`

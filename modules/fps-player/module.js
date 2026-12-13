@@ -24,7 +24,8 @@
 export default {
 	id: 'fps-player',
 	name: 'FPS Player',
-	version: '1.0.0',
+	version: '1.1.0',
+	sdk: 2,
 	description: 'Walk mode: mouse look with WASD, sprint, jump and crouch.',
 
 	/** @param {any} api */

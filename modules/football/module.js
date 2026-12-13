@@ -1505,10 +1505,10 @@ function createCommand(o) {
 }
 function pitchGraph(names, opts = {}) {
   const sel = (name) => names?.[name] ?? name;
-  const nodes = [];
+  const nodes2 = [];
   const edges = [];
   const N = (id, type, label, x, y2, data) => {
-    nodes.push({ id, type, position: { x, y: y2 }, data: { label, ...data }, class: "w-[150px]" });
+    nodes2.push({ id, type, position: { x, y: y2 }, data: { label, ...data }, class: "w-[150px]" });
     return id;
   };
   const E = (source, target, handle) => {
@@ -1607,11 +1607,131 @@ function pitchGraph(names, opts = {}) {
   N("gomenu", "setgamestate", "Match: menu", 280, y, { state: "menu", outcome: "", reset: true });
   E("evnew", "gomenu", "trigger");
   row();
-  return { nodes, edges };
+  return { nodes: nodes2, edges };
+}
+
+// modules/football/src/rows.js
+function nodeTable(group, table) {
+  const runs = {};
+  const values = {};
+  const rows = table.map(({ type, params, controls, inputs, out, run, ...rest }) => {
+    const def = { params: params ?? {} };
+    if (controls) def.controls = controls;
+    if (inputs) def.inputs = Object.fromEntries(Object.entries(inputs).map(([name, socket]) => [name, { id: name, type: socket }]));
+    if (out) {
+      def.outputs = { out: { id: "out", type: out } };
+      def.eval = (_inputs, data, ctx) => ({ out: values[type] ? values[type](data, ctx?.time, ctx) : 0 });
+    }
+    if (run) def.run = (_inputs, data, ctx) => runs[type]?.(ctx.object, ctx.base, data, ctx.time, ctx);
+    return { type, group, ...rest, def };
+  });
+  return {
+    rows,
+    /** @param {string} type @param {Function} fn */
+    run: (type, fn) => void (runs[type] = fn),
+    /** @param {string} type @param {Function} fn */
+    value: (type, fn) => void (values[type] = fn)
+  };
 }
 
 // modules/football/src/nodes.js
 var EXPIRE_FRAMES = 40;
+var nodes = nodeTable("Football", [
+  {
+    type: "fbrules",
+    run: true,
+    inputs: { ball: "object" },
+    label: "Match Rules",
+    params: { ...DEFAULT_RULES, ball: "", apply: true },
+    controls: [
+      { key: "mode", kind: "select", options: MODES },
+      { key: "winBy", kind: "select", options: WIN_BY },
+      { key: "goalsToWin", kind: "range", min: 1, max: 20, step: 1 },
+      { key: "matchSeconds", kind: "range", min: 30, max: 1800, step: 10 },
+      { key: "serve", kind: "select", options: SERVE },
+      { key: "serveDelay", kind: "range", min: 0.5, max: 5, step: 0.1 },
+      { key: "serveSpeed", kind: "range", min: 0.5, max: 10, step: 0.1 },
+      { key: "ownGoals", kind: "select", options: OWN_GOALS },
+      { key: "tie", kind: "select", options: TIE },
+      { key: "apply", kind: "toggle" }
+    ]
+  },
+  {
+    type: "fbgate",
+    run: true,
+    label: "Team Gate",
+    params: { team: "red", label: "" },
+    controls: [
+      { key: "team", kind: "select", options: ["red", "blue"] },
+      { key: "label", kind: "text", placeholder: "gate label", maxLength: 24 }
+    ]
+  },
+  {
+    type: "fbbutton",
+    run: true,
+    inputs: { press: "number" },
+    label: "Match Button",
+    params: { action: "start", press: 0, physical: true },
+    controls: [
+      { key: "action", kind: "select", options: ACTIONS },
+      // 30b: off = only the wired `press` acts; a click on the target object is left to
+      // the object's own Match Button (several HUD buttons may share one target)
+      { key: "physical", kind: "toggle" }
+    ]
+  },
+  {
+    type: "fbserve",
+    run: true,
+    inputs: { trigger: "number" },
+    label: "Serve",
+    params: { trigger: 0 },
+    controls: []
+  },
+  {
+    type: "fblamp",
+    run: true,
+    label: "Score Lamp",
+    params: { team: "red", index: 1 },
+    controls: [
+      { key: "team", kind: "select", options: ["red", "blue"] },
+      { key: "index", kind: "range", min: 1, max: 20, step: 1 }
+    ]
+  },
+  {
+    type: "fbrecords",
+    run: true,
+    label: "Records",
+    params: { show: "all", element: "fb-sheet", scoreElement: "fb-score", logElement: "", clockElement: "", tickerElement: "" },
+    controls: [
+      { key: "show", kind: "select", options: ["goals", "touches", "owngoals", "all"] },
+      { key: "element", kind: "text", placeholder: "HUD list id (sheet)", maxLength: 40 },
+      { key: "scoreElement", kind: "text", placeholder: "HUD list id (score)", maxLength: 40 },
+      { key: "logElement", kind: "text", placeholder: "HUD list id (match log)", maxLength: 40 },
+      { key: "clockElement", kind: "text", placeholder: "HUD list id (clock m:ss)", maxLength: 40 },
+      { key: "tickerElement", kind: "text", placeholder: "HUD list id (last touch)", maxLength: 40 }
+    ]
+  },
+  {
+    type: "fbvalue",
+    out: "number",
+    label: "Football Value",
+    params: { read: "red" },
+    controls: [
+      {
+        key: "read",
+        kind: "select",
+        options: ["red", "blue", "goals", "myteam", "lastteam", "started", "left", "players", "serves", "mygoals", "matches"]
+      }
+    ]
+  },
+  {
+    type: "fbevent",
+    out: "event",
+    label: "Football Event",
+    params: { event: "goal" },
+    controls: [{ key: "event", kind: "select", options: ["goal", "redgoal", "bluegoal", "serve", "start", "over", "reset", "touch"] }]
+  }
+]);
 function registerNodes(api, game) {
   let frame = 0;
   let rulesSeen = -1;
@@ -1619,95 +1739,7 @@ function registerNodes(api, game) {
   const buttons = /* @__PURE__ */ new Map();
   const pressLevel = /* @__PURE__ */ new Map();
   const serveLevel = /* @__PURE__ */ new Map();
-  api.registerNodeGroup({
-    group: "Football",
-    items: [
-      {
-        type: "fbrules",
-        label: "Match Rules",
-        defaults: { ...DEFAULT_RULES, ball: "", apply: true },
-        params: [
-          { key: "mode", kind: "select", options: MODES },
-          { key: "winBy", kind: "select", options: WIN_BY },
-          { key: "goalsToWin", kind: "range", min: 1, max: 20, step: 1 },
-          { key: "matchSeconds", kind: "range", min: 30, max: 1800, step: 10 },
-          { key: "serve", kind: "select", options: SERVE },
-          { key: "serveDelay", kind: "range", min: 0.5, max: 5, step: 0.1 },
-          { key: "serveSpeed", kind: "range", min: 0.5, max: 10, step: 0.1 },
-          { key: "ownGoals", kind: "select", options: OWN_GOALS },
-          { key: "tie", kind: "select", options: TIE },
-          { key: "apply", kind: "toggle" }
-        ]
-      },
-      {
-        type: "fbgate",
-        label: "Team Gate",
-        defaults: { team: "red", label: "" },
-        params: [
-          { key: "team", kind: "select", options: ["red", "blue"] },
-          { key: "label", kind: "text", placeholder: "gate label", maxLength: 24 }
-        ]
-      },
-      {
-        type: "fbbutton",
-        label: "Match Button",
-        defaults: { action: "start", press: 0, physical: true },
-        params: [
-          { key: "action", kind: "select", options: ACTIONS },
-          // 30b: off = only the wired `press` acts; a click on the target object is left to
-          // the object's own Match Button (several HUD buttons may share one target)
-          { key: "physical", kind: "toggle" }
-        ]
-      },
-      {
-        type: "fbserve",
-        label: "Serve",
-        defaults: { trigger: 0 },
-        params: []
-      },
-      {
-        type: "fblamp",
-        label: "Score Lamp",
-        defaults: { team: "red", index: 1 },
-        params: [
-          { key: "team", kind: "select", options: ["red", "blue"] },
-          { key: "index", kind: "range", min: 1, max: 20, step: 1 }
-        ]
-      },
-      {
-        type: "fbrecords",
-        label: "Records",
-        defaults: { show: "all", element: "fb-sheet", scoreElement: "fb-score", logElement: "", clockElement: "", tickerElement: "" },
-        params: [
-          { key: "show", kind: "select", options: ["goals", "touches", "owngoals", "all"] },
-          { key: "element", kind: "text", placeholder: "HUD list id (sheet)", maxLength: 40 },
-          { key: "scoreElement", kind: "text", placeholder: "HUD list id (score)", maxLength: 40 },
-          { key: "logElement", kind: "text", placeholder: "HUD list id (match log)", maxLength: 40 },
-          { key: "clockElement", kind: "text", placeholder: "HUD list id (clock m:ss)", maxLength: 40 },
-          { key: "tickerElement", kind: "text", placeholder: "HUD list id (last touch)", maxLength: 40 }
-        ]
-      },
-      {
-        type: "fbvalue",
-        label: "Football Value",
-        defaults: { read: "red" },
-        params: [
-          {
-            key: "read",
-            kind: "select",
-            options: ["red", "blue", "goals", "myteam", "lastteam", "started", "left", "players", "serves", "mygoals", "matches"]
-          }
-        ]
-      },
-      {
-        type: "fbevent",
-        label: "Football Event",
-        defaults: { event: "goal" },
-        params: [{ key: "event", kind: "select", options: ["goal", "redgoal", "bluegoal", "serve", "start", "over", "reset", "touch"] }]
-      }
-    ]
-  });
-  api.registerEffect(
+  nodes.run(
     "fbrules",
     (object, base, data) => {
       if (data.apply === false) return;
@@ -1727,17 +1759,16 @@ function registerNodes(api, game) {
       const wired = typeof data.ball === "string" && data.ball && data.ball !== "-None-" ? data.ball : null;
       const uuid = wired ?? api.objectsGroup()?.getObjectByName("Football")?.uuid ?? null;
       if (uuid !== game.config.ballUuid) game.config.ballUuid = uuid;
-    },
-    { inputs: { ball: "object" } }
+    }
   );
-  api.registerEffect("fbgate", (object, base, data) => {
+  nodes.run("fbgate", (object, base, data) => {
     const team = data.team === "blue" ? "blue" : "red";
     gateSeen[object.uuid] = frame;
     const current = game.config.gates[object.uuid];
     if (!current || current.team !== team || current.label !== (data.label ?? ""))
       game.config.gates[object.uuid] = { team, label: data.label ?? "" };
   });
-  api.registerEffect(
+  nodes.run(
     "fbbutton",
     (object, base, data, time, ctx) => {
       const action = ACTIONS.includes(data.action) ? data.action : "none";
@@ -1748,13 +1779,9 @@ function registerNodes(api, game) {
       pressLevel.set(key, level);
       if (was === void 0 || was === level) return;
       if (level === 1) game.act(action);
-    },
-    // 'number', not 'event': a pulse reaches a module node as a VALUE (1 while the
-    // window is open), and an event output coerces to a number — so an On Click, a
-    // Delay bridging a HUD Button, a Compare or a Toggle all drive this input
-    { inputs: { press: "number" } }
+    }
   );
-  api.registerEffect(
+  nodes.run(
     "fbserve",
     (object, base, data, time, ctx) => {
       const level = Number(data.trigger) > 0 ? 1 : 0;
@@ -1763,11 +1790,9 @@ function registerNodes(api, game) {
       serveLevel.set(key, level);
       if (was === void 0 || was === level) return;
       if (level === 1) game.serve("button");
-    },
-    { inputs: { trigger: "number" } }
-    // the `press` rule, one node over
+    }
   );
-  api.registerEffect("fblamp", (object, base, data) => {
+  nodes.run("fblamp", (object, base, data) => {
     const team = data.team === "blue" ? "blue" : "red";
     const index = Math.max(1, Math.round(Number(data.index) || 1));
     const lit = (game.state.score[team] ?? 0) >= index;
@@ -1784,7 +1809,7 @@ function registerNodes(api, game) {
     }
   });
   let lastRows = "";
-  api.registerEffect("fbrecords", (object, base, data) => {
+  nodes.run("fbrecords", (object, base, data) => {
     if (!api.hud?.rows) return;
     const show = data.show ?? "all";
     const rows = game.sheetRows().map((r) => {
@@ -1814,7 +1839,7 @@ function registerNodes(api, game) {
     if (data.clockElement) each(data.clockElement, clock);
     if (data.tickerElement) each(data.tickerElement, ticker);
   });
-  api.registerValueNode(
+  nodes.value(
     "fbvalue",
     (data) => {
       const s = game.state;
@@ -1844,10 +1869,8 @@ function registerNodes(api, game) {
         default:
           return s.score.red;
       }
-    },
-    { vtype: "number" }
+    }
   );
-  api.registerValueNode("fbevent", () => 0, { vtype: "event" });
   function clickButton(mesh) {
     let cursor = mesh;
     while (cursor && !buttons.has(cursor.uuid)) cursor = cursor.parent;
@@ -2331,17 +2354,19 @@ function createKicker(api, game) {
 var index_default = {
   id: "football",
   name: "Football",
-  version: "1.4.0",
+  version: "1.5.0",
+  sdk: 2,
+  provides: { nodes: nodes.rows },
   description: 'VR football on the knock: floating ball, two team gates, last-touch attribution, modes, per-player records and a saved match log. The match decisions are the "Football rules" node on the Main graph; this module is the engine.',
   /** @param {any} api the module SDK surface */
   register(api) {
     const game = createGame(api);
-    const nodes = registerNodes(api, game);
+    const nodes2 = registerNodes(api, game);
     const hitSource = game.wireHits();
     const toolbox = registerToolbox(api, game, { hitSource: () => hitSource });
     const kicker = createKicker(api, game);
     game.onCoreHitByMe(() => kicker.noteCoreHit());
-    api.registerClickHandler((mesh) => nodes.clickButton(mesh) || kicker.clickKick(mesh), { modes: ["interact", "play"] });
+    api.registerClickHandler((mesh) => nodes2.clickButton(mesh) || kicker.clickKick(mesh), { modes: ["interact", "play"] });
     api.onMessage((data) => game.handleMessage(data));
     api.registerStateSync({
       getState: () => game.getState(),
@@ -2349,7 +2374,7 @@ var index_default = {
     });
     api.onSceneClear(() => game.clear());
     api.registerFrameTask((time) => {
-      nodes.tick();
+      nodes2.tick();
       game.tick(time);
       kicker.tick();
     });
@@ -2361,7 +2386,7 @@ var index_default = {
     if (typeof window !== "undefined") {
       window.__football = {
         game,
-        nodes,
+        nodes: nodes2,
         toolbox,
         kicker,
         hud: pitchHud,
@@ -2374,7 +2399,7 @@ var index_default = {
           gates: { ...game.config.gates },
           ball: game.config.ballUuid,
           authority: game.isAuthority(),
-          buttons: nodes.buttons(),
+          buttons: nodes2.buttons(),
           sheet: game.sheetRows(),
           log: game.matchLog(),
           hitSource

@@ -11,6 +11,7 @@
 // to, pulsed on the peer where the event happened — fireNodeTrigger replicates).
 
 import { DEFAULT_RULES, DEFAULT_MENU } from './rules.js';
+import { nodeTable } from './rows.js';
 
 const EXPIRE_FRAMES = 40; // node gone from the graph -> defaults return
 
@@ -20,6 +21,82 @@ export const ROWS = ['objective', 'players', 'level', 'gems', 'all'];
 /** 30: what a Realms Button does — the menu's actions, plus `quit` (back to the Start screen,
  * the round reset on every peer) */
 export const BUTTON_ACTIONS = ['join-p1', 'join-p2', 'start', 'new-dungeon', 'quit'];
+const MENU_OPTIONS = ['none', 'join-p1', 'join-p2', 'start', 'resume', 'new-dungeon'];
+
+// the node table: what each node is. Their functions are set in registerNodes() (see rows.js)
+export const nodes = nodeTable('Dungeon Realms', [
+	{
+		type: 'drrules',
+		run: true,
+		label: 'Game Rules',
+		params: { ...DEFAULT_RULES },
+		controls: [
+			{ key: 'gemShare', kind: 'range', min: 0.05, max: 1, step: 0.05 },
+			{ key: 'pickupRadius', kind: 'range', min: 0.4, max: 3, step: 0.1 },
+			{ key: 'allPlayersPortal', kind: 'toggle' },
+			{ key: 'disableFlight', kind: 'toggle' }
+		]
+	},
+	{
+		type: 'drmenu',
+		run: true,
+		label: 'Start Menu',
+		params: { ...DEFAULT_MENU },
+		controls: [
+			{ key: 'show', kind: 'select', options: ['auto', 'always', 'never'] },
+			{ key: 'button1', kind: 'select', options: MENU_OPTIONS },
+			{ key: 'button2', kind: 'select', options: MENU_OPTIONS },
+			{ key: 'button3', kind: 'select', options: MENU_OPTIONS },
+			{ key: 'button4', kind: 'select', options: MENU_OPTIONS }
+		]
+	},
+	{
+		type: 'drprop',
+		run: true,
+		label: 'Prop Counter',
+		params: { prop: 'score', initial: 0, showInHud: true },
+		controls: [
+			{ key: 'prop', kind: 'select', options: ['score', 'keys', 'skulls', 'torches'] },
+			{ key: 'initial', kind: 'range', min: 0, max: 100, step: 1 },
+			{ key: 'showInHud', kind: 'toggle' }
+		]
+	},
+	{
+		type: 'drvalue',
+		out: 'number',
+		label: 'Realms Value',
+		params: { read: 'gems' },
+		controls: [{ key: 'read', kind: 'select', options: READS }]
+	},
+	{
+		type: 'drrows',
+		run: true,
+		label: 'Realms HUD Rows',
+		params: { element: '', show: 'objective' },
+		controls: [
+			{ key: 'element', kind: 'text', placeholder: 'HUD list id', maxLength: 40 },
+			{ key: 'show', kind: 'select', options: ROWS }
+		]
+	},
+	{
+		// 30: the menu on core HUD screens — a HUD Button (through a Delay, DEVX #22) or an
+		// On Click pulses `press`, and the action runs on the presser's peer
+		type: 'drbutton',
+		run: true,
+		// a number: a Delay pulse, an On Click, a Compare all drive it (DEVX #22)
+		inputs: { press: 'number' },
+		label: 'Realms Button',
+		params: { action: 'start', press: 0 },
+		controls: [{ key: 'action', kind: 'select', options: BUTTON_ACTIONS }]
+	},
+	{
+		type: 'drevent',
+		out: 'event',
+		label: 'Realms Event',
+		params: { event: 'start' },
+		controls: [{ key: 'event', kind: 'select', options: EVENTS }]
+	}
+]);
 
 /** @param {any} api @param {ReturnType<import('./game.js').createGame>} game */
 export function registerNodes(api, game) {
@@ -30,75 +107,6 @@ export function registerNodes(api, game) {
 	/** @type {Map<string, number>} node id -> last `press` level (rising-edge detection) */
 	const pressLevel = new Map();
 
-	const MENU_OPTIONS = ['none', 'join-p1', 'join-p2', 'start', 'resume', 'new-dungeon'];
-
-	api.registerNodeGroup({
-		group: 'Dungeon Realms',
-		items: [
-			{
-				type: 'drrules',
-				label: 'Game Rules',
-				defaults: { ...DEFAULT_RULES },
-				params: [
-					{ key: 'gemShare', kind: 'range', min: 0.05, max: 1, step: 0.05 },
-					{ key: 'pickupRadius', kind: 'range', min: 0.4, max: 3, step: 0.1 },
-					{ key: 'allPlayersPortal', kind: 'toggle' },
-					{ key: 'disableFlight', kind: 'toggle' }
-				]
-			},
-			{
-				type: 'drmenu',
-				label: 'Start Menu',
-				defaults: { ...DEFAULT_MENU },
-				params: [
-					{ key: 'show', kind: 'select', options: ['auto', 'always', 'never'] },
-					{ key: 'button1', kind: 'select', options: MENU_OPTIONS },
-					{ key: 'button2', kind: 'select', options: MENU_OPTIONS },
-					{ key: 'button3', kind: 'select', options: MENU_OPTIONS },
-					{ key: 'button4', kind: 'select', options: MENU_OPTIONS }
-				]
-			},
-			{
-				type: 'drprop',
-				label: 'Prop Counter',
-				defaults: { prop: 'score', initial: 0, showInHud: true },
-				params: [
-					{ key: 'prop', kind: 'select', options: ['score', 'keys', 'skulls', 'torches'] },
-					{ key: 'initial', kind: 'range', min: 0, max: 100, step: 1 },
-					{ key: 'showInHud', kind: 'toggle' }
-				]
-			},
-			{
-				type: 'drvalue',
-				label: 'Realms Value',
-				defaults: { read: 'gems' },
-				params: [{ key: 'read', kind: 'select', options: READS }]
-			},
-			{
-				type: 'drrows',
-				label: 'Realms HUD Rows',
-				defaults: { element: '', show: 'objective' },
-				params: [
-					{ key: 'element', kind: 'text', placeholder: 'HUD list id', maxLength: 40 },
-					{ key: 'show', kind: 'select', options: ROWS }
-				]
-			},
-			{
-				// 30: the menu on core HUD screens — a HUD Button (through a Delay, DEVX #22) or an
-				// On Click pulses `press`, and the action runs on the presser's peer
-				type: 'drbutton',
-				label: 'Realms Button',
-				defaults: { action: 'start', press: 0 },
-				params: [{ key: 'action', kind: 'select', options: BUTTON_ACTIONS }]
-			},
-			{
-				type: 'drevent',
-				label: 'Realms Event',
-				defaults: { event: 'start' },
-				params: [{ key: 'event', kind: 'select', options: EVENTS }]
-			}
-		]
-	});
 
 	/** shallow-compare + assign; marks the GUI dirty only on real change */
 	const assign = (target, next) => {
@@ -112,7 +120,7 @@ export function registerNodes(api, game) {
 		if (changed) game.markGuiDirty();
 	};
 
-	api.registerEffect('drrules', (object, base, data) => {
+	nodes.run('drrules', (object, base, data) => {
 		seen.rules = frame;
 		assign(game.config.rules, {
 			gemShare: Math.min(1, Math.max(0.05, data.gemShare ?? DEFAULT_RULES.gemShare)),
@@ -122,7 +130,7 @@ export function registerNodes(api, game) {
 		});
 	});
 
-	api.registerEffect('drmenu', (object, base, data) => {
+	nodes.run('drmenu', (object, base, data) => {
 		seen.menu = frame;
 		assign(game.config.menu, {
 			show: data.show ?? DEFAULT_MENU.show,
@@ -133,7 +141,7 @@ export function registerNodes(api, game) {
 		});
 	});
 
-	api.registerEffect('drprop', (object, base, data) => {
+	nodes.run('drprop', (object, base, data) => {
 		const name = data.prop ?? 'score';
 		propSeen[name] = frame;
 		const existing = game.config.props[name];
@@ -147,7 +155,7 @@ export function registerNodes(api, game) {
 	// ---- 30: Realms Button — a rising `press` runs a menu action -------------------------
 	// the football Match Button rule: act on the rising edge, never on the level first seen (a
 	// joiner arriving inside a pulse must not press a button it never touched)
-	api.registerEffect(
+	nodes.run(
 		'drbutton',
 		(object, base, data, time, ctx) => {
 			const level = Number(data.press) > 0 ? 1 : 0;
@@ -157,15 +165,13 @@ export function registerNodes(api, game) {
 			if (was === undefined || was === level || level !== 1) return;
 			const action = BUTTON_ACTIONS.includes(data.action) ? data.action : 'start';
 			game.menuAction(action);
-		},
-		// 'number': a Delay's pulse, an On Click, a Compare all drive it (DEVX #22)
-		{ inputs: { press: 'number' } }
+		}
 	);
 
 	// ---- the HUD half: rows into a core HUD list element, by id ------------------------
 	/** @type {Record<string, string>} node id -> last pushed rows (push on change only) */
 	const lastRows = {};
-	api.registerEffect('drrows', (object, base, data, time, ctx) => {
+	nodes.run('drrows', (object, base, data, time, ctx) => {
 		if (!api.hud?.rows) return;
 		const element = String(data.element ?? '').trim();
 		if (!element) return;
@@ -201,7 +207,7 @@ export function registerNodes(api, game) {
 	// ---- the readable half: a number a core HUD Text / Compare / Gate consumes --------------
 	// PURE of (data) over replicated state: collected/slots/started ride this module's
 	// ops + state sync, the floor rides the Kit's (the value-node contract)
-	api.registerValueNode(
+	nodes.value(
 		'drvalue',
 		(data) => {
 			const s = game.state;
@@ -218,11 +224,9 @@ export function registerNodes(api, game) {
 				case 'score': return s.propValues.score ?? game.config.props.score?.initial ?? 0;
 				default: return have;
 			}
-		},
-		{ vtype: 'number' }
+		}
 	);
-	// the event half is pulsed by game.js on the ORIGINATING peer (fireNodeTrigger replicates)
-	api.registerValueNode('drevent', () => 0, { vtype: 'event' });
+	// drevent has no function here: game.js pulses it on the ORIGINATING peer (fireNodeTrigger replicates)
 	game.onEvent((event) => {
 		if (typeof api.fireNodeTrigger !== 'function') return;
 		api.fireNodeTrigger('drevent', (data) => (data?.event ?? 'start') === event);

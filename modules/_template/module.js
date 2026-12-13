@@ -17,6 +17,7 @@ export default {
 	id: 'my-module', // stable + unique: it routes your messages
 	name: 'My Module',
 	version: '1.0.0', // peers toast when versions differ; bump on behavior changes
+	sdk: 2, // the module format of app version 2: a module without it is not loaded
 	description: 'One line describing what this module adds to a session.',
 
 	/** @param {any} api the module SDK surface — see AUTHORING.md */
@@ -120,17 +121,23 @@ export default {
 
 		// ---- more of the API (uncomment what you need) -------------------------
 		//
-		// Flow nodes + a per-frame effect (deterministic, zero messages):
-		//   api.registerNodeGroup({ group: 'My Module', items: [
-		//     { type: 'mywave', label: 'Wave (mine)', defaults: { amplitude: 0.4 },
-		//       params: [{ key: 'amplitude', kind: 'range', min: 0, max: 1.5, step: 0.05 }] }
-		//   ]});
-		//   api.registerEffect('mywave', (object, base, data, time) => {
-		//     object.rotation.z = base.rot[2] + Math.sin(time * 2) * (data.amplitude ?? 0.4);
-		//   });
-		//
-		// Code-editable nodes shipped with the module (see modules/flow-toolkit):
-		//   api.registerNodeDefs([{ key: 'wobble', name: 'Wobble', params: [], code: '...' }]);
+		// Flow nodes are NOT added here: list them under `provides.nodes` next to `sdk: 2` above
+		// (core reads the list before register() runs). An effect node that rocks its object:
+		//   provides: { nodes: [{
+		//     type: 'mywave', group: 'My Module', label: 'Wave (mine)',
+		//     def: {
+		//       params: { amplitude: 0.4 },
+		//       controls: [{ key: 'amplitude', kind: 'range', min: 0, max: 1.5, step: 0.05 }],
+		//       run(inputs, params, { object, base, time }) {
+		//         object.rotation.z = base.rot[2] + Math.sin(time * 2) * (params.amplitude ?? 0.4);
+		//       }
+		//     }
+		//   }] },
+		// A value node has `outputs: { out: { id: 'out', type: 'number' } }` and
+		// `eval(inputs, params, ctx) { return { out: 1 }; }` instead of `run`.
+		// `run` given as TEXT makes a code-editable node (see modules/flow-toolkit).
+		// A node that needs something register() creates: keep a file-level `const nodeFns = {}`,
+		// set nodeFns.x in register(), call nodeFns.x?.() from the node (see modules/collectible).
 		//
 		// Your own scene content (NOT part of the shared scene — rebuild it from
 		// your state on every peer instead of syncing meshes):

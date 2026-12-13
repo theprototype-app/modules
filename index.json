@@ -2,7 +2,7 @@
 	{
 		"id": "avatar",
 		"name": "Avatar Controller",
-		"version": "1.1.0",
+		"version": "1.2.0",
 		"description": "Possess the selected object: WASD drives it with a chase or first-person camera (Esc releases).",
 		"author": "theprototype-app",
 		"source": "modules/avatar",
@@ -16,7 +16,7 @@
 	{
 		"id": "blocks",
 		"name": "Blocks",
-		"version": "1.0.0",
+		"version": "1.1.0",
 		"description": "Drop 100 blocks that tumble and pile up: one instanced draw call and a local physics world — a performance showcase.",
 		"author": "theprototype-app",
 		"source": "modules/blocks",
@@ -30,7 +30,7 @@
 	{
 		"id": "car",
 		"name": "Drivable Car",
-		"version": "1.3.0",
+		"version": "1.4.0",
 		"description": "Spawn a jointed demo car with steered front wheels; click its body in Interact mode (I) to claim it, then drive with WASD in Play mode while a simulation runs.",
 		"author": "theprototype-app",
 		"source": "modules/car",
@@ -44,7 +44,7 @@
 	{
 		"id": "collectible",
 		"name": "Collectibles",
-		"version": "1.1.2",
+		"version": "1.2.0",
 		"description": "One node makes an object collectible: click it or walk into it, it hides and counts. Shared or per-player score, with respawn and never-hiding checkpoints.",
 		"author": "theprototype-app",
 		"source": "modules/collectible",
@@ -59,7 +59,7 @@
 	{
 		"id": "door-keypad",
 		"name": "Door & Keypad",
-		"version": "1.0.1",
+		"version": "1.1.0",
 		"description": "A combination-lock keypad that opens an actuated door. Replicated, VR and desktop, with late-joiner catch-up.",
 		"author": "theprototype-app",
 		"source": "modules/door-keypad",
@@ -74,7 +74,7 @@
 	{
 		"id": "dungeon",
 		"name": "Dungeon Kit",
-		"version": "2.4.0",
+		"version": "2.5.0",
 		"description": "Level generation toolbox: a seeded multi-floor dungeon generator (rooms, corridors, decor, torches) rendered as torch-lit stone — every torch is the props-kit wall torch, glows, throws a halo and a pool and lights the stone around it, the real lights follow you — with a toolbox, a Dungeon node and the userData.play contract the app walks (and collides with) in play mode. In a game view it draws only the torches near you and follows the quality/headset budget; it publishes play bounds so a bounded teleport stays inside the walls. The playable game is Dungeon Realms.",
 		"author": "theprototype-app",
 		"source": "modules/dungeon",
@@ -89,7 +89,7 @@
 	{
 		"id": "dungeon-realms",
 		"name": "Dungeon Realms",
-		"version": "2.4.0",
+		"version": "2.5.0",
 		"description": "Co-op dungeon crawl on the Dungeon Kit: walk (or, on a core with bounded teleport, teleport) through five torch-lit floors (no clipping through walls, never out of the dungeon), collect glowing gems to unseal the portal, stand on it together and climb to the dragon's hoard. Footsteps, gem chimes and sparkles, a portal that sings, a Floor banner, dungeon music and haptics in VR. A clickable start menu (mouse, keys, gamepad or VR laser), pause and victory screens - every rule and readout a flow node. Requires the dungeon (Dungeon Kit) module.",
 		"author": "theprototype-app",
 		"source": "modules/dungeon-realms",
@@ -105,7 +105,7 @@
 	{
 		"id": "essentials",
 		"name": "VR Essentials",
-		"version": "1.1.1",
+		"version": "1.2.0",
 		"description": "Clickable starter interactables: button, lever, spawner, teleport pad, sound tile, target.",
 		"author": "theprototype-app",
 		"source": "modules/essentials",
@@ -119,8 +119,8 @@
 	{
 		"id": "flow-toolkit",
 		"name": "Flow Toolkit",
-		"version": "1.0.0",
-		"description": "Example module: ships code-editable flow nodes (registerNodeDefs) that pair with per-object flows.",
+		"version": "1.1.0",
+		"description": "Example module: ships code-editable flow nodes (a node whose code is text) that pair with per-object flows.",
 		"author": "theprototype-app",
 		"source": "modules/flow-toolkit",
 		"zip": "flow-toolkit.zip",
@@ -133,7 +133,7 @@
 	{
 		"id": "football",
 		"name": "Football",
-		"version": "1.4.0",
+		"version": "1.5.0",
 		"description": "VR football in a floodlit glass arena built for the Quest frame budget (plain glass, two lights, no shadow maps): hit the floating ball with your hands and put it through the glowing gate. Hit the ball to kick off (or pick a side and Start): a 3-2-1 kick-off, GOAL! banners, confetti and a crowd, the conceding team kicks off, first to 5 or 3:00 with a golden goal - a live scoreboard with a match clock, score lamps over each gate, last-touch attribution, modes, per-player records and a saved match log - every rule a flow node.",
 		"author": "theprototype-app",
 		"source": "modules/football",
@@ -150,7 +150,7 @@
 	{
 		"id": "fps-player",
 		"name": "FPS Player",
-		"version": "1.0.0",
+		"version": "1.1.0",
 		"description": "Walk mode: mouse look with WASD, sprint, jump and crouch, on a capsule that peers can see.",
 		"author": "theprototype-app",
 		"source": "modules/fps-player",
@@ -164,7 +164,7 @@
 	{
 		"id": "health",
 		"name": "Health",
-		"version": "1.0.0",
+		"version": "1.1.0",
 		"description": "Hit points for objects and players: damage and heal nodes, death and respawn, converging on every peer with no authority - an object's hp from core Counters, a player's on their own peer row.",
 		"author": "theprototype-app",
 		"source": "modules/health",
@@ -179,7 +179,7 @@
 	{
 		"id": "music-dj",
 		"name": "Music DJ",
-		"version": "0.1.1",
+		"version": "0.2.0",
 		"description": "Two decks and a crossfader as audio devices: drop a track on a deck, scrub the platter, ride the pitch, fade between them - every peer hears the same position.",
 		"author": "theprototype-app",
 		"source": "modules/music-dj",
@@ -193,7 +193,7 @@
 	{
 		"id": "music-fx",
 		"name": "Music FX",
-		"version": "0.2.1",
+		"version": "0.3.0",
 		"description": "A four-channel mixer and five pedals - delay, reverb, filter, distortion, bitcrush - as audio devices. Cable them in any order; re-plug to re-order. Stomp a footswitch or press a mute button (a VR sweep flips them too).",
 		"author": "theprototype-app",
 		"source": "modules/music-fx",
@@ -208,7 +208,7 @@
 	{
 		"id": "music-lab",
 		"name": "Music Lab",
-		"version": "0.3.0",
+		"version": "0.4.0",
 		"description": "A Piano, a Speaker, a Transport, a Drum machine and Sampler pads as audio devices: cable them, paint a beat, press Play - every peer hears the same beat.",
 		"author": "theprototype-app",
 		"source": "modules/music-lab",
@@ -222,7 +222,7 @@
 	{
 		"id": "music-voice",
 		"name": "Music Voice",
-		"version": "0.1.2",
+		"version": "0.2.0",
 		"description": "A Mic, a Looper, a Synth and a Theremin as audio devices: sing into the graph, loop what is patched in on the bar, play chords, wave a hand - every peer hears the same thing.",
 		"author": "theprototype-app",
 		"source": "modules/music-voice",
@@ -236,7 +236,7 @@
 	{
 		"id": "navigation",
 		"name": "Navigation",
-		"version": "1.1.0",
+		"version": "1.2.0",
 		"description": "Enemies that walk: a navmesh baked from your scene, Move To / Chase / Patrol / Flee / Wander nodes, and guards that see, hear, chase, attack and give up. Right-click an object, Make this an enemy.",
 		"author": "theprototype-app",
 		"source": "modules/navigation",
@@ -252,7 +252,7 @@
 	{
 		"id": "piano",
 		"name": "Piano",
-		"version": "1.1.1",
+		"version": "1.2.0",
 		"description": "One-octave synth keyboard - every peer hears and sees your notes.",
 		"author": "theprototype-app",
 		"source": "modules/piano",
@@ -266,7 +266,7 @@
 	{
 		"id": "sabers",
 		"name": "Sabers",
-		"version": "1.0.1",
+		"version": "1.1.0",
 		"description": "A glowing blade held wherever you point - VR controller or desktop mouse - with hit sparks and peers seeing your blade.",
 		"author": "theprototype-app",
 		"source": "modules/sabers",
@@ -280,7 +280,7 @@
 	{
 		"id": "smart-unwrap",
 		"name": "Smart unwrap (xatlas)",
-		"version": "1.0.0",
+		"version": "1.1.0",
 		"description": "Adds \"Smart (xatlas)\" to the UV editor's Unwrap menu: automatic seams, flattened charts and an overlap-free packed atlas, from xatlas compiled to WebAssembly (the .wasm ships in the zip).",
 		"author": "theprototype-app",
 		"source": "modules/smart-unwrap",
@@ -296,7 +296,7 @@
 	{
 		"id": "tutorial-room",
 		"name": "Tutorial Room",
-		"version": "1.1.0",
+		"version": "1.2.0",
 		"description": "An in-scene onboarding room: signs and clickable stations teaching select, build, connect, flow and VR.",
 		"author": "theprototype-app",
 		"source": "modules/tutorial-room",
@@ -310,7 +310,7 @@
 	{
 		"id": "untangle",
 		"name": "Untangle",
-		"version": "2.4.2",
+		"version": "2.5.0",
 		"description": "Untangle the graph: drag the dots until no edges cross, on a flat 2D board or around a 3D globe (great-circle arcs). 30 levels with ONE progress across both modes (switching keeps your level), best times kept on your device, reset any time. In VR: you start in front of the board, grab dots with the trigger (laser or tip), hold, turn and scale the globe, the stick pushes the board or the held globe farther and pulls it closer like an object in the editor, the grips move and scale the world, a level picker with Globe / 2D in the headset and a waist-height level bar, haptics. Procedural and replicated, with game sounds and quiet puzzle music - board pose, level and readouts as flow nodes.",
 		"author": "theprototype-app",
 		"source": "modules/untangle",
@@ -326,7 +326,7 @@
 	{
 		"id": "waves",
 		"name": "Waves",
-		"version": "2.3.0",
+		"version": "2.4.0",
 		"description": "A VR wave shooter in a sunset arena: a sci-fi gun in your hand (Blaster, Scatter or Beam) and an ability on your grip (Shield, Slow-mo or Pulse); five levels of walking robot grunts, runners and tanks march out of the portals toward your crystal - shoot them down before they breach it. Menu, how to play, loadout and options reachable in VR; best run saved; derived on every peer. Needs the health module.",
 		"author": "theprototype-app",
 		"source": "modules/waves",

@@ -4,6 +4,7 @@
 // here is ever sent.
 
 import { flashLevel, coreGlow, FLASH } from './look.js';
+import { nodes } from './nodes.js';
 
 /** the colour a kind of enemy dies in */
 const POP_COLOR = { grunt: 0xff8a5c, runner: 0xd8ff4a, tank: 0xb070ff };
@@ -72,7 +73,7 @@ export function registerFx(api, engine, juice = null, feel = null, figureOf = nu
 	// runtime re-seats the base every frame, so nothing accumulates) and its emissive follows
 	// `value` — the core dims as the player it protects loses health
 	// (the node's palette entry lives with the family in nodes.js)
-	api.registerEffect(
+	nodes.run(
 		'wavescore',
 		(/** @type {any} */ object, /** @type {any} */ base, /** @type {any} */ data, /** @type {number} */ time) => {
 			const m = object.material;
@@ -83,8 +84,7 @@ export function registerFx(api, engine, juice = null, feel = null, figureOf = nu
 			const spin = Number(data.spin ?? 0.6);
 			object.rotation.y = (base?.rot?.[1] ?? 0) + time * spin;
 			object.position.y = (base?.pos?.[1] ?? object.position.y) + Math.sin(time * 1.3) * 0.08;
-		},
-		{ inputs: { value: 'number' } }
+		}
 	);
 
 	return { flashes };

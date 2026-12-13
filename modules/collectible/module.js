@@ -37,10 +37,67 @@
 // Shared adds are computed per peer from one replicated stamp — core's Set Variable
 // semantics exactly, race included; per-player rows have one writer by construction.
 
+const DEFAULT_VAR = 'gems';
+
+// what the nodes in `provides` call: set by register(), which runs right after core reads the list
+/** @type {Record<string, any>} */
+const nodeFns = {};
+
 export default {
 	id: 'collectible',
 	name: 'Collectibles',
-	version: '1.1.2',
+	version: '1.2.0',
+	sdk: 2,
+	// the nodes this module adds (the 2.0 module manifest); their run-time parts are set on `nodeFns` in register()
+	provides: {
+		nodes: [
+			{
+				type: 'collectible',
+				group: 'Collectibles',
+				label: 'Collectible',
+				def: {
+					// perRound + whilePlaying are CORE's flags, stamped here so a collectible
+					// is round-scoped and play-scoped out of the box: a new round hands every
+					// gem back, and leaving play hands this peer's gems back to the editor.
+					params: {
+						variable: DEFAULT_VAR,
+						scope: 'shared',
+						trigger: 'click',
+						radius: 1.5,
+						respawn: 0,
+						hide: 'on',
+						perRound: true,
+						whilePlaying: true
+					},
+					controls: [
+						{ key: 'variable', kind: 'text', placeholder: DEFAULT_VAR, maxLength: 40 },
+						{ key: 'scope', kind: 'select', options: ['shared', 'player'] },
+						{ key: 'trigger', kind: 'select', options: ['click', 'touch'] },
+						{ key: 'radius', kind: 'range', min: 0.5, max: 10, step: 0.5 },
+						{ key: 'respawn', kind: 'range', min: 0, max: 120, step: 1 },
+						{ key: 'hide', kind: 'select', options: ['on', 'off'] }
+					],
+					// an effect node: runs on the object it is wired to, every frame
+					run: (/** @type {any} */ _inputs, /** @type {any} */ params, /** @type {any} */ ctx) => nodeFns.collectible?.(ctx.object, params, ctx.trigger)
+				}
+			},
+			{
+				type: 'collectiblecount',
+				group: 'Collectibles',
+				label: 'Collectibles',
+				def: {
+					outputs: { out: { id: 'out', type: 'number' } },
+					params: { variable: DEFAULT_VAR, read: 'left' },
+					controls: [
+						{ key: 'variable', kind: 'text', placeholder: DEFAULT_VAR, maxLength: 40 },
+						{ key: 'read', kind: 'select', options: ['left', 'collected', 'total'] }
+					],
+					// a value node: reads 0 until register() has run
+					eval: (/** @type {any} */ _inputs, /** @type {any} */ params) => ({ out: nodeFns.count?.(params) ?? 0 })
+				}
+			}
+		]
+	},
 	description:
 		'One node makes an object collectible: click it or walk into it, it hides and counts.',
 
@@ -54,7 +111,6 @@ export default {
 		}
 
 		const SCENE = 'scene'; // flowStore's SCENE_GRAPH
-		const DEFAULT_VAR = 'gems';
 		/** local sweep cadence for touch + counting. Not replicated — a pure schedule. */
 		const SWEEP = 0.1;
 		/** recipe layout: one node pair per row, stacked under whatever is already there */
@@ -305,65 +361,21 @@ export default {
 		// =====================================================================
 		// 6. THE NODE
 		// =====================================================================
-		api.registerEffect('collectible', (object, base, data, time, ctx) => {
+		nodeFns.collectible = (/** @type {any} */ object, /** @type {any} */ data, /** @type {any} */ trigger) => {
 			// `hide: 'off'` is a COUNTING CHECKPOINT — a lap gate, a trigger plate — which
 			// still collects and still counts, it just does not disappear.
 			if (data.hide === 'off') return;
-			if (collectedFrom(ctx?.trigger, data.respawn)) object.visible = false;
+			if (collectedFrom(trigger, data.respawn)) object.visible = false;
 			// and nothing else, deliberately: giving the object BACK is core's restore loop,
 			// which is the only path that also lets manual visibility win outside play
-		});
+		};
 
-		api.registerValueNode(
-			'collectiblecount',
-			(/** @type {any} */ data) => {
-				const stats = statsFor(data?.variable);
-				if (data?.read === 'total') return stats.total;
-				if (data?.read === 'collected') return stats.collected;
-				return stats.left;
-			},
-			{ vtype: 'number' }
-		);
-
-		api.registerNodeGroup({
-			group: 'Collectibles',
-			items: [
-				{
-					type: 'collectible',
-					label: 'Collectible',
-					// perRound + whilePlaying are CORE's flags, stamped here so a collectible
-					// is round-scoped and play-scoped out of the box: a new round hands every
-					// gem back, and leaving play hands this peer's gems back to the editor.
-					defaults: {
-						variable: DEFAULT_VAR,
-						scope: 'shared',
-						trigger: 'click',
-						radius: 1.5,
-						respawn: 0,
-						hide: 'on',
-						perRound: true,
-						whilePlaying: true
-					},
-					params: [
-						{ key: 'variable', kind: 'text', placeholder: DEFAULT_VAR, maxLength: 40 },
-						{ key: 'scope', kind: 'select', options: ['shared', 'player'] },
-						{ key: 'trigger', kind: 'select', options: ['click', 'touch'] },
-						{ key: 'radius', kind: 'range', min: 0.5, max: 10, step: 0.5 },
-						{ key: 'respawn', kind: 'range', min: 0, max: 120, step: 1 },
-						{ key: 'hide', kind: 'select', options: ['on', 'off'] }
-					]
-				},
-				{
-					type: 'collectiblecount',
-					label: 'Collectibles',
-					defaults: { variable: DEFAULT_VAR, read: 'left' },
-					params: [
-						{ key: 'variable', kind: 'text', placeholder: DEFAULT_VAR, maxLength: 40 },
-						{ key: 'read', kind: 'select', options: ['left', 'collected', 'total'] }
-					]
-				}
-			]
-		});
+		nodeFns.count = (/** @type {any} */ data) => {
+			const stats = statsFor(data?.variable);
+			if (data?.read === 'total') return stats.total;
+			if (data?.read === 'collected') return stats.collected;
+			return stats.left;
+		};
 
 		// =====================================================================
 		// 7. COUNTING BOTH SHAPES — module nodes AND core's legacy chain

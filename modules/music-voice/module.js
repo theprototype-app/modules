@@ -1173,7 +1173,8 @@ function voiceFrame(api, time) {
 export default {
 	id: 'music-voice',
 	name: 'Music Voice',
-	version: '0.1.1',
+	version: '0.2.0',
+	sdk: 2,
 	description: 'A Mic, a Looper, a Synth and a Theremin on the engine: sing into the graph, loop what is patched in on the bar, play chords, wave a hand.',
 	/** @param {any} api */
 	register(api) {

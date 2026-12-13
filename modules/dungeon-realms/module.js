@@ -1125,85 +1125,115 @@ function createGame(api) {
   };
 }
 
+// modules/dungeon-realms/src/rows.js
+function nodeTable(group, table) {
+  const runs = {};
+  const values = {};
+  const rows = table.map(({ type, params, controls, inputs, out, run, ...rest }) => {
+    const def = { params: params ?? {} };
+    if (controls) def.controls = controls;
+    if (inputs) def.inputs = Object.fromEntries(Object.entries(inputs).map(([name, socket]) => [name, { id: name, type: socket }]));
+    if (out) {
+      def.outputs = { out: { id: "out", type: out } };
+      def.eval = (_inputs, data, ctx2) => ({ out: values[type] ? values[type](data, ctx2?.time, ctx2) : 0 });
+    }
+    if (run) def.run = (_inputs, data, ctx2) => runs[type]?.(ctx2.object, ctx2.base, data, ctx2.time, ctx2);
+    return { type, group, ...rest, def };
+  });
+  return {
+    rows,
+    /** @param {string} type @param {Function} fn */
+    run: (type, fn) => void (runs[type] = fn),
+    /** @param {string} type @param {Function} fn */
+    value: (type, fn) => void (values[type] = fn)
+  };
+}
+
 // modules/dungeon-realms/src/nodes.js
 var EXPIRE_FRAMES = 40;
 var EVENTS = ["start", "gem", "unseal", "travel", "victory", "reset"];
 var READS = ["gems", "need", "total", "level", "levels", "players", "started", "won", "sealed", "score"];
 var ROWS = ["objective", "players", "level", "gems", "all"];
 var BUTTON_ACTIONS = ["join-p1", "join-p2", "start", "new-dungeon", "quit"];
+var MENU_OPTIONS = ["none", "join-p1", "join-p2", "start", "resume", "new-dungeon"];
+var nodes = nodeTable("Dungeon Realms", [
+  {
+    type: "drrules",
+    run: true,
+    label: "Game Rules",
+    params: { ...DEFAULT_RULES },
+    controls: [
+      { key: "gemShare", kind: "range", min: 0.05, max: 1, step: 0.05 },
+      { key: "pickupRadius", kind: "range", min: 0.4, max: 3, step: 0.1 },
+      { key: "allPlayersPortal", kind: "toggle" },
+      { key: "disableFlight", kind: "toggle" }
+    ]
+  },
+  {
+    type: "drmenu",
+    run: true,
+    label: "Start Menu",
+    params: { ...DEFAULT_MENU },
+    controls: [
+      { key: "show", kind: "select", options: ["auto", "always", "never"] },
+      { key: "button1", kind: "select", options: MENU_OPTIONS },
+      { key: "button2", kind: "select", options: MENU_OPTIONS },
+      { key: "button3", kind: "select", options: MENU_OPTIONS },
+      { key: "button4", kind: "select", options: MENU_OPTIONS }
+    ]
+  },
+  {
+    type: "drprop",
+    run: true,
+    label: "Prop Counter",
+    params: { prop: "score", initial: 0, showInHud: true },
+    controls: [
+      { key: "prop", kind: "select", options: ["score", "keys", "skulls", "torches"] },
+      { key: "initial", kind: "range", min: 0, max: 100, step: 1 },
+      { key: "showInHud", kind: "toggle" }
+    ]
+  },
+  {
+    type: "drvalue",
+    out: "number",
+    label: "Realms Value",
+    params: { read: "gems" },
+    controls: [{ key: "read", kind: "select", options: READS }]
+  },
+  {
+    type: "drrows",
+    run: true,
+    label: "Realms HUD Rows",
+    params: { element: "", show: "objective" },
+    controls: [
+      { key: "element", kind: "text", placeholder: "HUD list id", maxLength: 40 },
+      { key: "show", kind: "select", options: ROWS }
+    ]
+  },
+  {
+    // 30: the menu on core HUD screens — a HUD Button (through a Delay, DEVX #22) or an
+    // On Click pulses `press`, and the action runs on the presser's peer
+    type: "drbutton",
+    run: true,
+    // a number: a Delay pulse, an On Click, a Compare all drive it (DEVX #22)
+    inputs: { press: "number" },
+    label: "Realms Button",
+    params: { action: "start", press: 0 },
+    controls: [{ key: "action", kind: "select", options: BUTTON_ACTIONS }]
+  },
+  {
+    type: "drevent",
+    out: "event",
+    label: "Realms Event",
+    params: { event: "start" },
+    controls: [{ key: "event", kind: "select", options: EVENTS }]
+  }
+]);
 function registerNodes(api, game) {
   let frame = 0;
   const seen = { rules: -1, menu: -1 };
   const propSeen = {};
   const pressLevel = /* @__PURE__ */ new Map();
-  const MENU_OPTIONS = ["none", "join-p1", "join-p2", "start", "resume", "new-dungeon"];
-  api.registerNodeGroup({
-    group: "Dungeon Realms",
-    items: [
-      {
-        type: "drrules",
-        label: "Game Rules",
-        defaults: { ...DEFAULT_RULES },
-        params: [
-          { key: "gemShare", kind: "range", min: 0.05, max: 1, step: 0.05 },
-          { key: "pickupRadius", kind: "range", min: 0.4, max: 3, step: 0.1 },
-          { key: "allPlayersPortal", kind: "toggle" },
-          { key: "disableFlight", kind: "toggle" }
-        ]
-      },
-      {
-        type: "drmenu",
-        label: "Start Menu",
-        defaults: { ...DEFAULT_MENU },
-        params: [
-          { key: "show", kind: "select", options: ["auto", "always", "never"] },
-          { key: "button1", kind: "select", options: MENU_OPTIONS },
-          { key: "button2", kind: "select", options: MENU_OPTIONS },
-          { key: "button3", kind: "select", options: MENU_OPTIONS },
-          { key: "button4", kind: "select", options: MENU_OPTIONS }
-        ]
-      },
-      {
-        type: "drprop",
-        label: "Prop Counter",
-        defaults: { prop: "score", initial: 0, showInHud: true },
-        params: [
-          { key: "prop", kind: "select", options: ["score", "keys", "skulls", "torches"] },
-          { key: "initial", kind: "range", min: 0, max: 100, step: 1 },
-          { key: "showInHud", kind: "toggle" }
-        ]
-      },
-      {
-        type: "drvalue",
-        label: "Realms Value",
-        defaults: { read: "gems" },
-        params: [{ key: "read", kind: "select", options: READS }]
-      },
-      {
-        type: "drrows",
-        label: "Realms HUD Rows",
-        defaults: { element: "", show: "objective" },
-        params: [
-          { key: "element", kind: "text", placeholder: "HUD list id", maxLength: 40 },
-          { key: "show", kind: "select", options: ROWS }
-        ]
-      },
-      {
-        // 30: the menu on core HUD screens — a HUD Button (through a Delay, DEVX #22) or an
-        // On Click pulses `press`, and the action runs on the presser's peer
-        type: "drbutton",
-        label: "Realms Button",
-        defaults: { action: "start", press: 0 },
-        params: [{ key: "action", kind: "select", options: BUTTON_ACTIONS }]
-      },
-      {
-        type: "drevent",
-        label: "Realms Event",
-        defaults: { event: "start" },
-        params: [{ key: "event", kind: "select", options: EVENTS }]
-      }
-    ]
-  });
   const assign = (target, next) => {
     let changed = false;
     for (const key of Object.keys(next)) {
@@ -1214,7 +1244,7 @@ function registerNodes(api, game) {
     }
     if (changed) game.markGuiDirty();
   };
-  api.registerEffect("drrules", (object, base, data) => {
+  nodes.run("drrules", (object, base, data) => {
     seen.rules = frame;
     assign(game.config.rules, {
       gemShare: Math.min(1, Math.max(0.05, data.gemShare ?? DEFAULT_RULES.gemShare)),
@@ -1223,7 +1253,7 @@ function registerNodes(api, game) {
       disableFlight: !!(data.disableFlight ?? DEFAULT_RULES.disableFlight)
     });
   });
-  api.registerEffect("drmenu", (object, base, data) => {
+  nodes.run("drmenu", (object, base, data) => {
     seen.menu = frame;
     assign(game.config.menu, {
       show: data.show ?? DEFAULT_MENU.show,
@@ -1233,7 +1263,7 @@ function registerNodes(api, game) {
       button4: data.button4 ?? DEFAULT_MENU.button4
     });
   });
-  api.registerEffect("drprop", (object, base, data) => {
+  nodes.run("drprop", (object, base, data) => {
     const name = data.prop ?? "score";
     propSeen[name] = frame;
     const existing = game.config.props[name];
@@ -1243,7 +1273,7 @@ function registerNodes(api, game) {
       game.markGuiDirty();
     }
   });
-  api.registerEffect(
+  nodes.run(
     "drbutton",
     (object, base, data, time, ctx2) => {
       const level = Number(data.press) > 0 ? 1 : 0;
@@ -1253,12 +1283,10 @@ function registerNodes(api, game) {
       if (was === void 0 || was === level || level !== 1) return;
       const action = BUTTON_ACTIONS.includes(data.action) ? data.action : "start";
       game.menuAction(action);
-    },
-    // 'number': a Delay's pulse, an On Click, a Compare all drive it (DEVX #22)
-    { inputs: { press: "number" } }
+    }
   );
   const lastRows = {};
-  api.registerEffect("drrows", (object, base, data, time, ctx2) => {
+  nodes.run("drrows", (object, base, data, time, ctx2) => {
     if (!api.hud?.rows) return;
     const element = String(data.element ?? "").trim();
     if (!element) return;
@@ -1283,7 +1311,7 @@ function registerNodes(api, game) {
     if (show === "gems") return p ? [gems, ...props] : [];
     return p ? [gems, level, ...players, ...props, game.objective()] : [];
   }
-  api.registerValueNode(
+  nodes.value(
     "drvalue",
     (data) => {
       const s = game.state;
@@ -1310,10 +1338,8 @@ function registerNodes(api, game) {
         default:
           return have;
       }
-    },
-    { vtype: "number" }
+    }
   );
-  api.registerValueNode("drevent", () => 0, { vtype: "event" });
   game.onEvent((event) => {
     if (typeof api.fireNodeTrigger !== "function") return;
     api.fireNodeTrigger("drevent", (data) => (data?.event ?? "start") === event);
@@ -1343,12 +1369,14 @@ function registerNodes(api, game) {
 var index_default = {
   id: "dungeon-realms",
   name: "Dungeon Realms",
-  version: "2.4.0",
+  version: "2.5.0",
+  sdk: 2,
+  provides: { nodes: nodes.rows },
   description: 'Co-op dungeon crawl on the Dungeon Kit: gem-gated portals, P1/P2 play, travel-together floors \u2014 every rule and readout a flow node. Requires the "dungeon" (Dungeon Kit) module.',
   /** @param {any} api the module SDK surface */
   register(api) {
     const game = createGame(api);
-    const nodes = registerNodes(api, game);
+    const nodes2 = registerNodes(api, game);
     api.registerSystemGroup(GROUP_NAME);
     api.registerInteractiveGroup(GROUP_NAME);
     api.registerListedGroup?.(GROUP_NAME, { label: "Dungeon Realms" });
@@ -1395,7 +1423,7 @@ var index_default = {
     });
     api.onSceneClear(() => game.clear());
     api.registerFrameTask((time) => {
-      nodes.tick();
+      nodes2.tick();
       game.tick(time);
     });
     if (api.hud?.registerDebugLine)
@@ -1410,7 +1438,7 @@ var index_default = {
       { label: "Menu \u2014 confirm", keys: "Enter" }
     ]);
     if (typeof window !== "undefined") {
-      window.__dungeonRealms = { game, nodes, api };
+      window.__dungeonRealms = { game, nodes: nodes2, api };
     }
   }
 };

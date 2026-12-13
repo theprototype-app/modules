@@ -12,8 +12,107 @@
 
 import { MODES, WIN_BY, SERVE, OWN_GOALS, TIE, ACTIONS, DEFAULT_RULES, teamOf, matchClock } from './rules.js';
 import { RED, BLUE, LAMP_DIM } from './pitch.js';
+import { nodeTable } from './rows.js';
 
 const EXPIRE_FRAMES = 40;
+
+// the node table: what each node is. Their functions are set in registerNodes() (see rows.js)
+export const nodes = nodeTable('Football', [
+	{
+		type: 'fbrules',
+		run: true,
+		inputs: { ball: 'object' },
+		label: 'Match Rules',
+		params: { ...DEFAULT_RULES, ball: '', apply: true },
+		controls: [
+			{ key: 'mode', kind: 'select', options: MODES },
+			{ key: 'winBy', kind: 'select', options: WIN_BY },
+			{ key: 'goalsToWin', kind: 'range', min: 1, max: 20, step: 1 },
+			{ key: 'matchSeconds', kind: 'range', min: 30, max: 1800, step: 10 },
+			{ key: 'serve', kind: 'select', options: SERVE },
+			{ key: 'serveDelay', kind: 'range', min: 0.5, max: 5, step: 0.1 },
+			{ key: 'serveSpeed', kind: 'range', min: 0.5, max: 10, step: 0.1 },
+			{ key: 'ownGoals', kind: 'select', options: OWN_GOALS },
+			{ key: 'tie', kind: 'select', options: TIE },
+			{ key: 'apply', kind: 'toggle' }
+		]
+	},
+	{
+		type: 'fbgate',
+		run: true,
+		label: 'Team Gate',
+		params: { team: 'red', label: '' },
+		controls: [
+			{ key: 'team', kind: 'select', options: ['red', 'blue'] },
+			{ key: 'label', kind: 'text', placeholder: 'gate label', maxLength: 24 }
+		]
+	},
+	{
+		type: 'fbbutton',
+		run: true,
+		inputs: { press: 'number' },
+		label: 'Match Button',
+		params: { action: 'start', press: 0, physical: true },
+		controls: [
+			{ key: 'action', kind: 'select', options: ACTIONS },
+			// 30b: off = only the wired `press` acts; a click on the target object is left to
+			// the object's own Match Button (several HUD buttons may share one target)
+			{ key: 'physical', kind: 'toggle' }
+		]
+	},
+	{
+		type: 'fbserve',
+		run: true,
+		inputs: { trigger: 'number' },
+		label: 'Serve',
+		params: { trigger: 0 },
+		controls: []
+	},
+	{
+		type: 'fblamp',
+		run: true,
+		label: 'Score Lamp',
+		params: { team: 'red', index: 1 },
+		controls: [
+			{ key: 'team', kind: 'select', options: ['red', 'blue'] },
+			{ key: 'index', kind: 'range', min: 1, max: 20, step: 1 }
+		]
+	},
+	{
+		type: 'fbrecords',
+		run: true,
+		label: 'Records',
+		params: { show: 'all', element: 'fb-sheet', scoreElement: 'fb-score', logElement: '', clockElement: '', tickerElement: '' },
+		controls: [
+			{ key: 'show', kind: 'select', options: ['goals', 'touches', 'owngoals', 'all'] },
+			{ key: 'element', kind: 'text', placeholder: 'HUD list id (sheet)', maxLength: 40 },
+			{ key: 'scoreElement', kind: 'text', placeholder: 'HUD list id (score)', maxLength: 40 },
+			{ key: 'logElement', kind: 'text', placeholder: 'HUD list id (match log)', maxLength: 40 },
+			{ key: 'clockElement', kind: 'text', placeholder: 'HUD list id (clock m:ss)', maxLength: 40 },
+			{ key: 'tickerElement', kind: 'text', placeholder: 'HUD list id (last touch)', maxLength: 40 }
+		]
+	},
+	{
+		type: 'fbvalue',
+		out: 'number',
+		label: 'Football Value',
+		params: { read: 'red' },
+		controls: [
+			{
+				key: 'read',
+				kind: 'select',
+				options: ['red', 'blue', 'goals', 'myteam', 'lastteam', 'started', 'left', 'players', 'serves', 'mygoals', 'matches']
+			}
+		]
+	},
+	{
+		type: 'fbevent',
+		out: 'event',
+		label: 'Football Event',
+		params: { event: 'goal' },
+		controls: [{ key: 'event', kind: 'select', options: ['goal', 'redgoal', 'bluegoal', 'serve', 'start', 'over', 'reset', 'touch'] }]
+	}
+]);
 
 /** @param {any} api @param {ReturnType<import('./game.js').createGame>} game */
 export function registerNodes(api, game) {
@@ -28,97 +127,8 @@ export function registerNodes(api, game) {
 	/** @type {Map<string, number>} node id -> last `trigger` level (Serve) */
 	const serveLevel = new Map();
 
-	api.registerNodeGroup({
-		group: 'Football',
-		items: [
-			{
-				type: 'fbrules',
-				label: 'Match Rules',
-				defaults: { ...DEFAULT_RULES, ball: '', apply: true },
-				params: [
-					{ key: 'mode', kind: 'select', options: MODES },
-					{ key: 'winBy', kind: 'select', options: WIN_BY },
-					{ key: 'goalsToWin', kind: 'range', min: 1, max: 20, step: 1 },
-					{ key: 'matchSeconds', kind: 'range', min: 30, max: 1800, step: 10 },
-					{ key: 'serve', kind: 'select', options: SERVE },
-					{ key: 'serveDelay', kind: 'range', min: 0.5, max: 5, step: 0.1 },
-					{ key: 'serveSpeed', kind: 'range', min: 0.5, max: 10, step: 0.1 },
-					{ key: 'ownGoals', kind: 'select', options: OWN_GOALS },
-					{ key: 'tie', kind: 'select', options: TIE },
-					{ key: 'apply', kind: 'toggle' }
-				]
-			},
-			{
-				type: 'fbgate',
-				label: 'Team Gate',
-				defaults: { team: 'red', label: '' },
-				params: [
-					{ key: 'team', kind: 'select', options: ['red', 'blue'] },
-					{ key: 'label', kind: 'text', placeholder: 'gate label', maxLength: 24 }
-				]
-			},
-			{
-				type: 'fbbutton',
-				label: 'Match Button',
-				defaults: { action: 'start', press: 0, physical: true },
-				params: [
-					{ key: 'action', kind: 'select', options: ACTIONS },
-					// 30b: off = only the wired `press` acts; a click on the target object is left to
-					// the object's own Match Button (several HUD buttons may share one target)
-					{ key: 'physical', kind: 'toggle' }
-				]
-			},
-			{
-				type: 'fbserve',
-				label: 'Serve',
-				defaults: { trigger: 0 },
-				params: []
-			},
-			{
-				type: 'fblamp',
-				label: 'Score Lamp',
-				defaults: { team: 'red', index: 1 },
-				params: [
-					{ key: 'team', kind: 'select', options: ['red', 'blue'] },
-					{ key: 'index', kind: 'range', min: 1, max: 20, step: 1 }
-				]
-			},
-			{
-				type: 'fbrecords',
-				label: 'Records',
-				defaults: { show: 'all', element: 'fb-sheet', scoreElement: 'fb-score', logElement: '', clockElement: '', tickerElement: '' },
-				params: [
-					{ key: 'show', kind: 'select', options: ['goals', 'touches', 'owngoals', 'all'] },
-					{ key: 'element', kind: 'text', placeholder: 'HUD list id (sheet)', maxLength: 40 },
-					{ key: 'scoreElement', kind: 'text', placeholder: 'HUD list id (score)', maxLength: 40 },
-					{ key: 'logElement', kind: 'text', placeholder: 'HUD list id (match log)', maxLength: 40 },
-					{ key: 'clockElement', kind: 'text', placeholder: 'HUD list id (clock m:ss)', maxLength: 40 },
-					{ key: 'tickerElement', kind: 'text', placeholder: 'HUD list id (last touch)', maxLength: 40 }
-				]
-			},
-			{
-				type: 'fbvalue',
-				label: 'Football Value',
-				defaults: { read: 'red' },
-				params: [
-					{
-						key: 'read',
-						kind: 'select',
-						options: ['red', 'blue', 'goals', 'myteam', 'lastteam', 'started', 'left', 'players', 'serves', 'mygoals', 'matches']
-					}
-				]
-			},
-			{
-				type: 'fbevent',
-				label: 'Football Event',
-				defaults: { event: 'goal' },
-				params: [{ key: 'event', kind: 'select', options: ['goal', 'redgoal', 'bluegoal', 'serve', 'start', 'over', 'reset', 'touch'] }]
-			}
-		]
-	});
-
 	// ---- Match Rules: owns the rules and names the ball --------------------------------
-	api.registerEffect(
+	nodes.run(
 		'fbrules',
 		(object, base, data) => {
 			if (data.apply === false) return;
@@ -140,12 +150,11 @@ export function registerNodes(api, game) {
 			const wired = typeof data.ball === 'string' && data.ball && data.ball !== '-None-' ? data.ball : null;
 			const uuid = wired ?? api.objectsGroup()?.getObjectByName('Football')?.uuid ?? null;
 			if (uuid !== game.config.ballUuid) game.config.ballUuid = uuid;
-		},
-		{ inputs: { ball: 'object' } }
+		}
 	);
 
 	// ---- Team Gate: the object this node targets IS the gate's sensor ---------------------
-	api.registerEffect('fbgate', (object, base, data) => {
+	nodes.run('fbgate', (object, base, data) => {
 		const team = data.team === 'blue' ? 'blue' : 'red';
 		gateSeen[object.uuid] = frame;
 		const current = game.config.gates[object.uuid];
@@ -154,7 +163,7 @@ export function registerNodes(api, game) {
 	});
 
 	// ---- Match Button: a click on the target object, or a rising `press`, acts ------------
-	api.registerEffect(
+	nodes.run(
 		'fbbutton',
 		(object, base, data, time, ctx) => {
 			const action = ACTIONS.includes(data.action) ? data.action : 'none';
@@ -168,15 +177,11 @@ export function registerNodes(api, game) {
 			pressLevel.set(key, level);
 			if (was === undefined || was === level) return;
 			if (level === 1) game.act(action);
-		},
-		// 'number', not 'event': a pulse reaches a module node as a VALUE (1 while the
-		// window is open), and an event output coerces to a number — so an On Click, a
-		// Delay bridging a HUD Button, a Compare or a Toggle all drive this input
-		{ inputs: { press: 'number' } }
+		}
 	);
 
 	// ---- Serve: a rising trigger serves now (an On Rest, a Delay, a button) ----------------
-	api.registerEffect(
+	nodes.run(
 		'fbserve',
 		(object, base, data, time, ctx) => {
 			const level = Number(data.trigger) > 0 ? 1 : 0;
@@ -185,12 +190,11 @@ export function registerNodes(api, game) {
 			serveLevel.set(key, level);
 			if (was === undefined || was === level) return;
 			if (level === 1) game.serve('button');
-		},
-		{ inputs: { trigger: 'number' } } // the `press` rule, one node over
+		}
 	);
 
 	// ---- Score Lamp: lit while its team's score reaches its index ----------------------------
-	api.registerEffect('fblamp', (object, base, data) => {
+	nodes.run('fblamp', (object, base, data) => {
 		const team = data.team === 'blue' ? 'blue' : 'red';
 		const index = Math.max(1, Math.round(Number(data.index) || 1));
 		const lit = (game.state.score[team] ?? 0) >= index;
@@ -209,7 +213,7 @@ export function registerNodes(api, game) {
 
 	// ---- Records: rows into HUD lists (the sheet, the score line, the saved log) ----------
 	let lastRows = '';
-	api.registerEffect('fbrecords', (object, base, data) => {
+	nodes.run('fbrecords', (object, base, data) => {
 		if (!api.hud?.rows) return;
 		const show = data.show ?? 'all';
 		const rows = game.sheetRows().map((r) => {
@@ -252,7 +256,7 @@ export function registerNodes(api, game) {
 	});
 
 	// ---- the readable half: a number a core HUD Text / Compare can consume --------------------
-	api.registerValueNode(
+	nodes.value(
 		'fbvalue',
 		(data) => {
 			const s = game.state;
@@ -283,11 +287,9 @@ export function registerNodes(api, game) {
 				default:
 					return s.score.red;
 			}
-		},
-		{ vtype: 'number' }
+		}
 	);
-	// the event half is pulsed by game.js through api.fireNodeTrigger
-	api.registerValueNode('fbevent', () => 0, { vtype: 'event' });
+	// fbevent has no function here: game.js fires its pulses through api.fireNodeTrigger
 
 	/** the click path: desktop click or VR trigger on a button object (play mode included)
 	 * @param {any} mesh */

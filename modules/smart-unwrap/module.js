@@ -1307,7 +1307,8 @@ function unwrapFaces(xa, faces, options = {}) {
 export default {
 	id: 'smart-unwrap',
 	name: 'Smart unwrap (xatlas)',
-	version: '1.0.0',
+	version: '1.1.0',
+	sdk: 2,
 	description:
 		'Adds "Smart (xatlas)" to the UV editor\'s Unwrap menu: automatic seams, flattened charts and an overlap-free packed atlas, from xatlas compiled to WebAssembly.',
 

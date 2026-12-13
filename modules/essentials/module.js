@@ -13,7 +13,8 @@
 export default {
 	id: 'essentials',
 	name: 'VR Essentials',
-	version: '1.1.1',
+	version: '1.2.0',
+	sdk: 2,
 	description: 'Clickable starter interactables: button, lever, spawner, teleport pad, sound tile, target.',
 	/** @param {any} api */
 	register(api) {

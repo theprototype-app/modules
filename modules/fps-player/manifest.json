@@ -1,7 +1,7 @@
 {
 	"id": "fps-player",
 	"name": "FPS Player",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"format": 1,
 	"description": "Walk mode: mouse look with WASD, sprint, jump and crouch, on a capsule that peers can see.",
 	"entry": "module.js",

@@ -11,7 +11,7 @@
 // keeps the match log in gameState.vars (fork 3).
 
 import { createGame } from './game.js';
-import { registerNodes } from './nodes.js';
+import { nodes, registerNodes } from './nodes.js';
 import { registerToolbox } from './toolbox.js';
 import { pitchHud } from './hud.js';
 import { createKicker } from './kicker.js';
@@ -19,7 +19,9 @@ import { createKicker } from './kicker.js';
 export default {
 	id: 'football',
 	name: 'Football',
-	version: '1.4.0',
+	version: '1.5.0',
+	sdk: 2,
+	provides: { nodes: nodes.rows },
 	description:
 		'VR football on the knock: floating ball, two team gates, last-touch attribution, modes, per-player records and a saved match log. The match decisions are the "Football rules" node on the Main graph; this module is the engine.',
 

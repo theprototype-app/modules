@@ -1884,15 +1884,73 @@ function pointPush(dist, y) {
   return next - dist;
 }
 
+// modules/untangle/src/rows.js
+function nodeTable(group, table) {
+  const runs = {};
+  const values = {};
+  const rows = table.map(({ type, params, controls, inputs, out, run, ...rest }) => {
+    const def = { params: params ?? {} };
+    if (controls) def.controls = controls;
+    if (inputs) def.inputs = Object.fromEntries(Object.entries(inputs).map(([name, socket]) => [name, { id: name, type: socket }]));
+    if (out) {
+      def.outputs = { out: { id: "out", type: out } };
+      def.eval = (_inputs, data, ctx) => ({ out: values[type] ? values[type](data, ctx?.time, ctx) : 0 });
+    }
+    if (run) def.run = (_inputs, data, ctx) => runs[type]?.(ctx.object, ctx.base, data, ctx.time, ctx);
+    return { type, group, ...rest, def };
+  });
+  return {
+    rows,
+    /** @param {string} type @param {Function} fn */
+    run: (type, fn) => void (runs[type] = fn),
+    /** @param {string} type @param {Function} fn */
+    value: (type, fn) => void (values[type] = fn)
+  };
+}
+
 // modules/untangle/src/index.js
 var GROUP = "untangle-module";
 var MODES_PLAYED = ["2d", "3d"];
 var GLOBE_R = 0.92;
 var EXPIRE_FRAMES = 40;
+var nodes = nodeTable("Untangle", [
+  {
+    type: "utboard",
+    run: true,
+    label: "Untangle Board",
+    params: { ...DEFAULT_BOARD, apply: true },
+    controls: [
+      { key: "level", kind: "range", min: 1, max: 40, step: 1 },
+      { key: "radius", kind: "range", min: 0.4, max: 3, step: 0.05 },
+      { key: "boardY", kind: "range", min: 0.3, max: 3, step: 0.05 },
+      { key: "x", kind: "range", min: -20, max: 20, step: 0.1 },
+      { key: "z", kind: "range", min: -20, max: 20, step: 0.1 },
+      { key: "yaw", kind: "range", min: -3.15, max: 3.15, step: 0.05 },
+      { key: "autoAdvance", kind: "toggle" },
+      { key: "apply", kind: "toggle" }
+    ]
+  },
+  {
+    type: "utvalue",
+    out: "number",
+    label: "Untangle Value",
+    params: { read: "level" },
+    controls: [{ key: "read", kind: "select", options: ["level", "crossings", "solved", "dots", "edges", "count", "time", "best", "mode", "unlocked"] }]
+  },
+  {
+    type: "utevent",
+    out: "event",
+    label: "Untangle Event",
+    params: { event: "solved" },
+    controls: [{ key: "event", kind: "select", options: ["solved", "level", "start"] }]
+  }
+]);
 var index_default = {
   id: "untangle",
   name: "Untangle",
-  version: "2.4.2",
+  version: "2.5.0",
+  sdk: 2,
+  provides: { nodes: nodes.rows },
   description: "Drag the dots until no edges cross \u2014 on a flat board or around a globe, 30 levels that unlock as you solve them, one progress for both (it stays on your device). In VR: you start in front of the board, grab dots with the trigger, hold/turn/scale the globe, the stick pushes the board or the held globe farther / pulls it closer (as Edit does to a held object), the grips scale the world, a level picker with Globe / 2D and a level bar. Replicated; board pose, level and readouts as flow nodes.",
   /** @param {any} api */
   register(api) {
@@ -2881,39 +2939,7 @@ var index_default = {
         api.send({ op: "drag", i: carried, p: positions[carried] });
       }
     });
-    api.registerNodeGroup({
-      group: "Untangle",
-      items: [
-        {
-          type: "utboard",
-          label: "Untangle Board",
-          defaults: { ...DEFAULT_BOARD, apply: true },
-          params: [
-            { key: "level", kind: "range", min: 1, max: 40, step: 1 },
-            { key: "radius", kind: "range", min: 0.4, max: 3, step: 0.05 },
-            { key: "boardY", kind: "range", min: 0.3, max: 3, step: 0.05 },
-            { key: "x", kind: "range", min: -20, max: 20, step: 0.1 },
-            { key: "z", kind: "range", min: -20, max: 20, step: 0.1 },
-            { key: "yaw", kind: "range", min: -3.15, max: 3.15, step: 0.05 },
-            { key: "autoAdvance", kind: "toggle" },
-            { key: "apply", kind: "toggle" }
-          ]
-        },
-        {
-          type: "utvalue",
-          label: "Untangle Value",
-          defaults: { read: "level" },
-          params: [{ key: "read", kind: "select", options: ["level", "crossings", "solved", "dots", "edges", "count", "time", "best", "mode", "unlocked"] }]
-        },
-        {
-          type: "utevent",
-          label: "Untangle Event",
-          defaults: { event: "solved" },
-          params: [{ key: "event", kind: "select", options: ["solved", "level", "start"] }]
-        }
-      ]
-    });
-    api.registerEffect("utboard", (object, base, data) => {
+    nodes.run("utboard", (object, base, data) => {
       if (data.apply === false) return;
       nodeSeen = frame;
       const next = {
@@ -2944,7 +2970,7 @@ var index_default = {
         refresh();
       }
     });
-    api.registerValueNode(
+    nodes.value(
       "utvalue",
       (data) => {
         switch (data?.read) {
@@ -2969,10 +2995,8 @@ var index_default = {
           default:
             return level;
         }
-      },
-      { vtype: "number" }
+      }
     );
-    api.registerValueNode("utevent", () => 0, { vtype: "event" });
     api.onMessage((data) => {
       if (data.op === "drag") applyMove(data.i, data.p, false);
       else if (data.op === "move") applyMove(data.i, data.p, true);
@@ -3146,5 +3170,6 @@ var index_default = {
   }
 };
 export {
-  index_default as default
+  index_default as default,
+  nodes
 };

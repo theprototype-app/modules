@@ -26,7 +26,8 @@
 export default {
 	id: 'sabers',
 	name: 'Sabers',
-	version: '1.0.1',
+	version: '1.1.0',
+	sdk: 2,
 	description: 'A glowing blade held wherever you point, with hit sparks.',
 
 	/** @param {any} api */

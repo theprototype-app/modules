@@ -19,7 +19,8 @@
 export default {
 	id: 'blocks',
 	name: 'Blocks',
-	version: '1.0.0',
+	version: '1.1.0',
+	sdk: 2,
 	description: 'Drop 100 blocks that tumble and pile up: one instanced draw call and a local physics world — a performance showcase.',
 	/** @param {any} api */
 	register(api) {
