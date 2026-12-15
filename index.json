@@ -179,7 +179,7 @@
 	{
 		"id": "hello",
 		"name": "Hello Wave",
-		"version": "1.0.0",
+		"version": "2.0.0",
 		"description": "Reference module: a Wave animation node that rocks objects.",
 		"author": "theprototype-app",
 		"source": "modules/hello",
