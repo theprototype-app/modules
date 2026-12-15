@@ -177,6 +177,20 @@
 		]
 	},
 	{
+		"id": "hello",
+		"name": "Hello Wave",
+		"version": "2.0.0",
+		"description": "Reference module: a Wave animation node that rocks objects.",
+		"author": "theprototype-app",
+		"source": "modules/hello",
+		"zip": "hello.zip",
+		"category": "example",
+		"tags": [
+			"animation",
+			"starter"
+		]
+	},
+	{
 		"id": "music-dj",
 		"name": "Music DJ",
 		"version": "0.2.0",
