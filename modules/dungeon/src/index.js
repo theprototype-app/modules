@@ -13,14 +13,16 @@
 // group at the SCENE root, never in objectsGroup.
 
 import { createKit } from './kit.js';
-import { registerNodes } from './nodes.js';
+import { nodes, registerNodes } from './nodes.js';
 import { registerToolbox } from './toolbox.js';
 import { GROUP_NAME } from './contract.js';
 
 export default {
 	id: 'dungeon',
 	name: 'Dungeon Kit',
-	version: '2.4.0',
+	version: '2.5.0',
+	sdk: 2,
+	provides: { nodes: nodes.rows },
 	description:
 		'Level generation toolbox: a seeded multi-floor dungeon generator (rooms, corridors, decor, torches) with a toolbox, a Dungeon node and the userData.play contract the app walks in play mode. The playable game is Dungeon Realms.',
 

@@ -495,7 +495,8 @@ function djFrame(api, time) {
 export default {
 	id: 'music-dj',
 	name: 'Music DJ',
-	version: '0.1.1',
+	version: '0.2.0',
+	sdk: 2,
 	description: 'Two decks and a crossfader on the engine: drop a track on a deck, scrub the platter, ride the pitch, fade between them - every peer hears the same position.',
 	/** @param {any} api */
 	register(api) {

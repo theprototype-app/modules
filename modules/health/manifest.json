@@ -1,7 +1,7 @@
 {
 	"id": "health",
 	"name": "Health",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"format": 1,
 	"description": "Hit points for objects and players: damage and heal nodes, death and respawn, converging on every peer with no authority.",
 	"entry": "module.js",

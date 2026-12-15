@@ -7,7 +7,8 @@
 export default {
 	id: 'avatar',
 	name: 'Avatar Controller',
-	version: '1.1.0',
+	version: '1.2.0',
+	sdk: 2,
 	description: 'Possess the selected object: WASD drives it with a chase camera (Esc releases).',
 	/** @param {any} api */
 	register(api) {

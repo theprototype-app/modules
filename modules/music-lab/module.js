@@ -1281,7 +1281,8 @@ function registerBeatLab(api) {
 export default {
 	id: 'music-lab',
 	name: 'Music Lab',
-	version: '0.2.1',
+	version: '0.4.0',
+	sdk: 2,
 	description: 'A Piano, a Speaker, a Transport, a Drum machine and Sampler pads on the engine. Cable them, paint a beat, press Play.',
 	/** @param {any} api */
 	register(api) {

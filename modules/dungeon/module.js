@@ -2222,29 +2222,51 @@ function createKit(api) {
   return { kit, state, group, handleMessage, getState, applyState, tick, ensureGroup: group };
 }
 
+// modules/dungeon/src/rows.js
+function nodeTable(group, table) {
+  const runs = {};
+  const values = {};
+  const rows = table.map(({ type, params, controls, inputs, out, run, ...rest }) => {
+    const def = { params: params ?? {} };
+    if (controls) def.controls = controls;
+    if (inputs) def.inputs = Object.fromEntries(Object.entries(inputs).map(([name, socket]) => [name, { id: name, type: socket }]));
+    if (out) {
+      def.outputs = { out: { id: "out", type: out } };
+      def.eval = (_inputs, data, ctx) => ({ out: values[type] ? values[type](data, ctx?.time, ctx) : 0 });
+    }
+    if (run) def.run = (_inputs, data, ctx) => runs[type]?.(ctx.object, ctx.base, data, ctx.time, ctx);
+    return { type, group, ...rest, def };
+  });
+  return {
+    rows,
+    /** @param {string} type @param {Function} fn */
+    run: (type, fn) => void (runs[type] = fn),
+    /** @param {string} type @param {Function} fn */
+    value: (type, fn) => void (values[type] = fn)
+  };
+}
+
 // modules/dungeon/src/nodes.js
 var NODE_TYPE = "dkdungeon";
+var nodes = nodeTable("Dungeon Kit", [
+  {
+    type: NODE_TYPE,
+    run: true,
+    label: "Dungeon",
+    params: { seed: 1337, roomCount: 0, levelCount: 5, loopChance: 0.15, gemDensity: 1, apply: false },
+    controls: [
+      { key: "seed", kind: "range", min: 0, max: 999999, step: 1 },
+      { key: "roomCount", kind: "range", min: 0, max: 60, step: 2 },
+      { key: "levelCount", kind: "range", min: 1, max: 9, step: 1 },
+      { key: "loopChance", kind: "range", min: 0, max: 0.5, step: 0.05 },
+      { key: "gemDensity", kind: "range", min: 0.25, max: 2, step: 0.05 },
+      { key: "apply", kind: "toggle" }
+    ]
+  }
+]);
 function registerNodes(api, core) {
   const { kit } = core;
-  api.registerNodeGroup({
-    group: "Dungeon Kit",
-    items: [
-      {
-        type: NODE_TYPE,
-        label: "Dungeon",
-        defaults: { seed: 1337, roomCount: 0, levelCount: 5, loopChance: 0.15, gemDensity: 1, apply: false },
-        params: [
-          { key: "seed", kind: "range", min: 0, max: 999999, step: 1 },
-          { key: "roomCount", kind: "range", min: 0, max: 60, step: 2 },
-          { key: "levelCount", kind: "range", min: 1, max: 9, step: 1 },
-          { key: "loopChance", kind: "range", min: 0, max: 0.5, step: 0.05 },
-          { key: "gemDensity", kind: "range", min: 0.25, max: 2, step: 0.05 },
-          { key: "apply", kind: "toggle" }
-        ]
-      }
-    ]
-  });
-  api.registerEffect(NODE_TYPE, (object, base, data) => {
+  nodes.run(NODE_TYPE, (object, base, data) => {
     if (!data.apply) return;
     const seed = Math.max(0, Math.round(Number(data.seed) || 0));
     const params = {
@@ -2413,7 +2435,9 @@ function registerToolbox(api, core) {
 var index_default = {
   id: "dungeon",
   name: "Dungeon Kit",
-  version: "2.4.0",
+  version: "2.5.0",
+  sdk: 2,
+  provides: { nodes: nodes.rows },
   description: "Level generation toolbox: a seeded multi-floor dungeon generator (rooms, corridors, decor, torches) with a toolbox, a Dungeon node and the userData.play contract the app walks in play mode. The playable game is Dungeon Realms.",
   /** @param {any} api the module SDK surface */
   register(api) {

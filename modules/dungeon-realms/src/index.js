@@ -13,13 +13,15 @@
 // replicates only tiny discrete rule events.
 
 import { createGame, GROUP_NAME } from './game.js';
-import { registerNodes } from './nodes.js';
+import { nodes, registerNodes } from './nodes.js';
 import { hash32 } from './hash.js';
 
 export default {
 	id: 'dungeon-realms',
 	name: 'Dungeon Realms',
-	version: '2.4.0',
+	version: '2.5.0',
+	sdk: 2,
+	provides: { nodes: nodes.rows },
 	description:
 		'Co-op dungeon crawl on the Dungeon Kit: gem-gated portals, P1/P2 play, travel-together floors — every rule and readout a flow node. Requires the "dungeon" (Dungeon Kit) module.',
 

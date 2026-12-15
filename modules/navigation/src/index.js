@@ -7,20 +7,22 @@
 // "Make this an enemy" sheet shared with the agent tools (G10).
 
 import { createRuntime } from './runtime.js';
-import { registerNodes } from './nodes.js';
+import { nodes, registerNodes } from './nodes.js';
 import { createOverlay } from './overlay.js';
 import { registerSheet } from './sheet.js';
 
 export default {
 	id: 'navigation',
 	name: 'Navigation',
-	version: '1.0.0',
+	version: '1.2.0',
+	sdk: 2,
+	provides: { nodes: nodes.rows },
 	description:
 		'Enemies that walk: a navmesh baked from your scene, Move To / Chase / Patrol / Flee / Wander nodes, and guards that see, hear, chase, attack and give up. Right-click an object ▸ Make this an enemy.',
 
 	/** @param {any} api the module SDK surface */
 	register(api) {
-		if (!api.colliderGeometry || !api.paths?.of || !api.registerObjectAction || !api.flow?.addNodes || !api.registerValueNode) {
+		if (!api.colliderGeometry || !api.paths?.of || !api.registerObjectAction || !api.flow?.addNodes) {
 			api.toast('Navigation needs a newer app build (the game-world SDK seams are missing).');
 			return;
 		}

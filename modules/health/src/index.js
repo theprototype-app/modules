@@ -9,20 +9,22 @@
 // every bit of state is already replicated. See src/ledger.js for the two models.
 
 import { createEngine } from './engine.js';
-import { registerNodes } from './nodes.js';
+import { nodes, registerNodes } from './nodes.js';
 import { registerToolbox } from './toolbox.js';
 import { DEFAULTS } from './ledger.js';
 
 export default {
 	id: 'health',
 	name: 'Health',
-	version: '1.0.0',
+	version: '1.1.0',
+	sdk: 2,
+	provides: { nodes: nodes.rows },
 	description:
 		'Hit points for objects and players: damage and heal nodes, death and respawn, converging on every peer with no authority.',
 
 	/** @param {any} api the module SDK surface */
 	register(api) {
-		if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.setMine || !api.registerValueNode) {
+		if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.setMine) {
 			api.toast('Health needs a newer app build (the game SDK seams are missing)');
 			return;
 		}

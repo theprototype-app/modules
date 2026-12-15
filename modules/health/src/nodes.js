@@ -21,89 +21,93 @@
 //                locally on every peer from the same derived edge.
 
 import { DEFAULTS, SCOPES, DEATH_ACTIONS, DAMAGE_SOURCES, SCALES, MAX_PULSES } from './ledger.js';
+import { nodeTable } from './rows.js';
 
 export const READS = ['fraction', 'current', 'max', 'alive'];
 export const EVENTS = ['death', 'damage', 'respawn', 'reset'];
 
+// the node table: what each node is. Their functions are set in registerNodes() (see rows.js)
+export const nodes = nodeTable('Health', [
+	{
+		type: 'health',
+		out: 'number',
+		inputs: { target: 'object', damage: 'number', heal: 'number', respawnAt: 'object' },
+		label: 'Health',
+		params: { ...DEFAULTS, target: '', damage: 0, heal: 0, respawnAt: '' },
+		controls: [
+			{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 },
+			{ key: 'scope', kind: 'select', options: SCOPES },
+			{ key: 'max', kind: 'range', min: 1, max: 100, step: 1 },
+			{ key: 'regen', kind: 'range', min: 0, max: 10, step: 0.5 },
+			{ key: 'deathAction', kind: 'select', options: DEATH_ACTIONS },
+			{ key: 'respawnDelay', kind: 'range', min: 0, max: 30, step: 1 }
+		]
+	},
+	{
+		type: 'damage',
+		out: 'event',
+		inputs: { trigger: 'event', zone: 'object' },
+		label: 'Damage',
+		params: { amount: 1, source: 'wired', radius: 1.5, perSecond: 1, scale: 'none', speedRef: 3, trigger: 0, zone: '' },
+		controls: [
+			{ key: 'amount', kind: 'range', min: 1, max: MAX_PULSES, step: 1 },
+			{ key: 'source', kind: 'select', options: DAMAGE_SOURCES },
+			{ key: 'radius', kind: 'range', min: 0.5, max: 10, step: 0.5 },
+			{ key: 'perSecond', kind: 'range', min: 0.5, max: 10, step: 0.5 },
+			{ key: 'scale', kind: 'select', options: SCALES },
+			{ key: 'speedRef', kind: 'range', min: 0.5, max: 10, step: 0.5 }
+		]
+	},
+	{
+		type: 'heal',
+		out: 'event',
+		inputs: { trigger: 'event' },
+		label: 'Heal',
+		params: { amount: 1, trigger: 0 },
+		controls: [{ key: 'amount', kind: 'range', min: 1, max: MAX_PULSES, step: 1 }]
+	},
+	{
+		type: 'healthreset',
+		out: 'event',
+		label: 'Health Reset',
+		params: { name: DEFAULTS.name },
+		controls: [{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 }]
+	},
+	{
+		type: 'healthvalue',
+		out: 'number',
+		label: 'Health Value',
+		params: { name: DEFAULTS.name, read: 'fraction' },
+		controls: [
+			{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 },
+			{ key: 'read', kind: 'select', options: READS }
+		]
+	},
+	{
+		type: 'healthevent',
+		out: 'event',
+		label: 'Health Event',
+		params: { name: DEFAULTS.name, event: 'death' },
+		controls: [
+			{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 },
+			{ key: 'event', kind: 'select', options: EVENTS }
+		]
+	}
+]);
+
 /** @param {any} api @param {ReturnType<import('./engine.js').createEngine>} engine */
 export function registerNodes(api, engine) {
-	api.registerNodeGroup({
-		group: 'Health',
-		items: [
-			{
-				type: 'health',
-				label: 'Health',
-				defaults: { ...DEFAULTS, target: '', damage: 0, heal: 0, respawnAt: '' },
-				params: [
-					{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 },
-					{ key: 'scope', kind: 'select', options: SCOPES },
-					{ key: 'max', kind: 'range', min: 1, max: 100, step: 1 },
-					{ key: 'regen', kind: 'range', min: 0, max: 10, step: 0.5 },
-					{ key: 'deathAction', kind: 'select', options: DEATH_ACTIONS },
-					{ key: 'respawnDelay', kind: 'range', min: 0, max: 30, step: 1 }
-				]
-			},
-			{
-				type: 'damage',
-				label: 'Damage',
-				defaults: { amount: 1, source: 'wired', radius: 1.5, perSecond: 1, scale: 'none', speedRef: 3, trigger: 0, zone: '' },
-				params: [
-					{ key: 'amount', kind: 'range', min: 1, max: MAX_PULSES, step: 1 },
-					{ key: 'source', kind: 'select', options: DAMAGE_SOURCES },
-					{ key: 'radius', kind: 'range', min: 0.5, max: 10, step: 0.5 },
-					{ key: 'perSecond', kind: 'range', min: 0.5, max: 10, step: 0.5 },
-					{ key: 'scale', kind: 'select', options: SCALES },
-					{ key: 'speedRef', kind: 'range', min: 0.5, max: 10, step: 0.5 }
-				]
-			},
-			{
-				type: 'heal',
-				label: 'Heal',
-				defaults: { amount: 1, trigger: 0 },
-				params: [{ key: 'amount', kind: 'range', min: 1, max: MAX_PULSES, step: 1 }]
-			},
-			{
-				type: 'healthreset',
-				label: 'Health Reset',
-				defaults: { name: DEFAULTS.name },
-				params: [{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 }]
-			},
-			{
-				type: 'healthvalue',
-				label: 'Health Value',
-				defaults: { name: DEFAULTS.name, read: 'fraction' },
-				params: [
-					{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 },
-					{ key: 'read', kind: 'select', options: READS }
-				]
-			},
-			{
-				type: 'healthevent',
-				label: 'Health Event',
-				defaults: { name: DEFAULTS.name, event: 'death' },
-				params: [
-					{ key: 'name', kind: 'text', placeholder: DEFAULTS.name, maxLength: 40 },
-					{ key: 'event', kind: 'select', options: EVENTS }
-				]
-			}
-		]
-	});
-
 	// THE NUMBER: a health node reads as its own hp, so a card shows it live and a HUD
 	// can take it straight. The derivation is the engine's (one place), never a copy here.
-	api.registerValueNode(
+	nodes.value(
 		'health',
-		(/** @type {any} */ _data, /** @type {number} */ _time, /** @type {any} */ ctx) => engine.stateOf(ctx?.id)?.hp ?? 0,
-		{ vtype: 'number', inputs: { target: 'object', damage: 'number', heal: 'number', respawnAt: 'object' } }
+		(/** @type {any} */ _data, /** @type {number} */ _time, /** @type {any} */ ctx) => engine.stateOf(ctx?.id)?.hp ?? 0
 	);
 
-	// the event nodes: their pulses are fired by the engine through api.fireNodeTrigger
-	api.registerValueNode('damage', () => 0, { vtype: 'event', inputs: { trigger: 'event', zone: 'object' } });
-	api.registerValueNode('heal', () => 0, { vtype: 'event', inputs: { trigger: 'event' } });
-	api.registerValueNode('healthreset', () => 0, { vtype: 'event' });
-	api.registerValueNode('healthevent', () => 0, { vtype: 'event' });
+	// damage, heal, healthreset and healthevent have no function here: the engine fires their pulses through
+	// api.fireNodeTrigger
 
-	api.registerValueNode(
+	nodes.value(
 		'healthvalue',
 		(/** @type {any} */ data) => {
 			const r = engine.read(String(data?.name ?? '').trim() || DEFAULTS.name);
@@ -117,7 +121,6 @@ export function registerNodes(api, engine) {
 				default:
 					return r.fraction;
 			}
-		},
-		{ vtype: 'number' }
+		}
 	);
 }

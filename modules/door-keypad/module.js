@@ -22,7 +22,8 @@
 export default {
 	id: 'door-keypad',
 	name: 'Door & Keypad',
-	version: '1.0.1',
+	version: '1.1.0',
+	sdk: 2,
 	description: 'A combination-lock keypad that opens an actuated door.',
 
 	/** @param {any} api */

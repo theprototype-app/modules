@@ -64,8 +64,8 @@ function respawnDue(deadAt, delay, now) {
 
 // modules/health/src/graph.js
 var SCENE = "scene";
-function indexGraph(nodes, edges) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
+function indexGraph(nodes2, edges) {
+  const byId = new Map(nodes2.map((n) => [n.id, n]));
   const bySource = /* @__PURE__ */ new Map();
   const byTarget = /* @__PURE__ */ new Map();
   for (const edge of edges) {
@@ -74,7 +74,7 @@ function indexGraph(nodes, edges) {
     if (!byTarget.has(edge.target)) byTarget.set(edge.target, []);
     byTarget.get(edge.target)?.push(edge);
   }
-  return { byId, bySource, byTarget, nodes, edges };
+  return { byId, bySource, byTarget, nodes: nodes2, edges };
 }
 function targetsOf(node, g) {
   const out = [];
@@ -142,7 +142,7 @@ function recipe(spec, layout = {}) {
   const y = (layout.y ?? 40) + spec.row * ROW;
   const name = String(spec.health.name ?? "").trim() || "hp";
   const health = { ...spec.health, name, scope: spec.uuid ? "object" : "player" };
-  const nodes = [
+  const nodes2 = [
     { type: "damage", x: x0, y, data: { ...spec.damage } },
     { type: "counter", x: x0 + COL, y, data: { op: "up", step: 1 } },
     { type: "health", x: x0 + 2 * COL, y, data: health },
@@ -154,10 +154,10 @@ function recipe(spec, layout = {}) {
     { from: 3, to: 1, handle: "reset" }
   ];
   if (spec.uuid) {
-    nodes.push({ type: "objectselector", x: x0 + 3 * COL, y, data: { selected: spec.uuid } });
+    nodes2.push({ type: "objectselector", x: x0 + 3 * COL, y, data: { selected: spec.uuid } });
     edges.push({ from: 4, to: 2, handle: "target" });
   }
-  return { nodes, edges };
+  return { nodes: nodes2, edges };
 }
 
 // modules/health/src/engine.js
@@ -181,9 +181,9 @@ function createEngine(api) {
   const listeners = /* @__PURE__ */ new Set();
   const now = () => api.now();
   function graphView() {
-    const nodes = api.flow.nodes();
+    const nodes2 = api.flow.nodes();
     const edges2 = api.flow.edges();
-    return indexGraph(nodes, edges2);
+    return indexGraph(nodes2, edges2);
   }
   function numberValue(node) {
     const v = api.flow.nodeValue(node.id);
@@ -551,81 +551,106 @@ function createEngine(api) {
   };
 }
 
+// modules/health/src/rows.js
+function nodeTable(group, table) {
+  const runs = {};
+  const values = {};
+  const rows = table.map(({ type, params, controls, inputs, out, run, ...rest }) => {
+    const def = { params: params ?? {} };
+    if (controls) def.controls = controls;
+    if (inputs) def.inputs = Object.fromEntries(Object.entries(inputs).map(([name, socket]) => [name, { id: name, type: socket }]));
+    if (out) {
+      def.outputs = { out: { id: "out", type: out } };
+      def.eval = (_inputs, data, ctx) => ({ out: values[type] ? values[type](data, ctx?.time, ctx) : 0 });
+    }
+    if (run) def.run = (_inputs, data, ctx) => runs[type]?.(ctx.object, ctx.base, data, ctx.time, ctx);
+    return { type, group, ...rest, def };
+  });
+  return {
+    rows,
+    /** @param {string} type @param {Function} fn */
+    run: (type, fn) => void (runs[type] = fn),
+    /** @param {string} type @param {Function} fn */
+    value: (type, fn) => void (values[type] = fn)
+  };
+}
+
 // modules/health/src/nodes.js
 var READS = ["fraction", "current", "max", "alive"];
 var EVENTS = ["death", "damage", "respawn", "reset"];
-function registerNodes(api, engine) {
-  api.registerNodeGroup({
-    group: "Health",
-    items: [
-      {
-        type: "health",
-        label: "Health",
-        defaults: { ...DEFAULTS, target: "", damage: 0, heal: 0, respawnAt: "" },
-        params: [
-          { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
-          { key: "scope", kind: "select", options: SCOPES },
-          { key: "max", kind: "range", min: 1, max: 100, step: 1 },
-          { key: "regen", kind: "range", min: 0, max: 10, step: 0.5 },
-          { key: "deathAction", kind: "select", options: DEATH_ACTIONS },
-          { key: "respawnDelay", kind: "range", min: 0, max: 30, step: 1 }
-        ]
-      },
-      {
-        type: "damage",
-        label: "Damage",
-        defaults: { amount: 1, source: "wired", radius: 1.5, perSecond: 1, scale: "none", speedRef: 3, trigger: 0, zone: "" },
-        params: [
-          { key: "amount", kind: "range", min: 1, max: MAX_PULSES, step: 1 },
-          { key: "source", kind: "select", options: DAMAGE_SOURCES },
-          { key: "radius", kind: "range", min: 0.5, max: 10, step: 0.5 },
-          { key: "perSecond", kind: "range", min: 0.5, max: 10, step: 0.5 },
-          { key: "scale", kind: "select", options: SCALES },
-          { key: "speedRef", kind: "range", min: 0.5, max: 10, step: 0.5 }
-        ]
-      },
-      {
-        type: "heal",
-        label: "Heal",
-        defaults: { amount: 1, trigger: 0 },
-        params: [{ key: "amount", kind: "range", min: 1, max: MAX_PULSES, step: 1 }]
-      },
-      {
-        type: "healthreset",
-        label: "Health Reset",
-        defaults: { name: DEFAULTS.name },
-        params: [{ key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 }]
-      },
-      {
-        type: "healthvalue",
-        label: "Health Value",
-        defaults: { name: DEFAULTS.name, read: "fraction" },
-        params: [
-          { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
-          { key: "read", kind: "select", options: READS }
-        ]
-      },
-      {
-        type: "healthevent",
-        label: "Health Event",
-        defaults: { name: DEFAULTS.name, event: "death" },
-        params: [
-          { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
-          { key: "event", kind: "select", options: EVENTS }
-        ]
-      }
+var nodes = nodeTable("Health", [
+  {
+    type: "health",
+    out: "number",
+    inputs: { target: "object", damage: "number", heal: "number", respawnAt: "object" },
+    label: "Health",
+    params: { ...DEFAULTS, target: "", damage: 0, heal: 0, respawnAt: "" },
+    controls: [
+      { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
+      { key: "scope", kind: "select", options: SCOPES },
+      { key: "max", kind: "range", min: 1, max: 100, step: 1 },
+      { key: "regen", kind: "range", min: 0, max: 10, step: 0.5 },
+      { key: "deathAction", kind: "select", options: DEATH_ACTIONS },
+      { key: "respawnDelay", kind: "range", min: 0, max: 30, step: 1 }
     ]
-  });
-  api.registerValueNode(
+  },
+  {
+    type: "damage",
+    out: "event",
+    inputs: { trigger: "event", zone: "object" },
+    label: "Damage",
+    params: { amount: 1, source: "wired", radius: 1.5, perSecond: 1, scale: "none", speedRef: 3, trigger: 0, zone: "" },
+    controls: [
+      { key: "amount", kind: "range", min: 1, max: MAX_PULSES, step: 1 },
+      { key: "source", kind: "select", options: DAMAGE_SOURCES },
+      { key: "radius", kind: "range", min: 0.5, max: 10, step: 0.5 },
+      { key: "perSecond", kind: "range", min: 0.5, max: 10, step: 0.5 },
+      { key: "scale", kind: "select", options: SCALES },
+      { key: "speedRef", kind: "range", min: 0.5, max: 10, step: 0.5 }
+    ]
+  },
+  {
+    type: "heal",
+    out: "event",
+    inputs: { trigger: "event" },
+    label: "Heal",
+    params: { amount: 1, trigger: 0 },
+    controls: [{ key: "amount", kind: "range", min: 1, max: MAX_PULSES, step: 1 }]
+  },
+  {
+    type: "healthreset",
+    out: "event",
+    label: "Health Reset",
+    params: { name: DEFAULTS.name },
+    controls: [{ key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 }]
+  },
+  {
+    type: "healthvalue",
+    out: "number",
+    label: "Health Value",
+    params: { name: DEFAULTS.name, read: "fraction" },
+    controls: [
+      { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
+      { key: "read", kind: "select", options: READS }
+    ]
+  },
+  {
+    type: "healthevent",
+    out: "event",
+    label: "Health Event",
+    params: { name: DEFAULTS.name, event: "death" },
+    controls: [
+      { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
+      { key: "event", kind: "select", options: EVENTS }
+    ]
+  }
+]);
+function registerNodes(api, engine) {
+  nodes.value(
     "health",
-    (_data, _time, ctx) => engine.stateOf(ctx?.id)?.hp ?? 0,
-    { vtype: "number", inputs: { target: "object", damage: "number", heal: "number", respawnAt: "object" } }
+    (_data, _time, ctx) => engine.stateOf(ctx?.id)?.hp ?? 0
   );
-  api.registerValueNode("damage", () => 0, { vtype: "event", inputs: { trigger: "event", zone: "object" } });
-  api.registerValueNode("heal", () => 0, { vtype: "event", inputs: { trigger: "event" } });
-  api.registerValueNode("healthreset", () => 0, { vtype: "event" });
-  api.registerValueNode("healthevent", () => 0, { vtype: "event" });
-  api.registerValueNode(
+  nodes.value(
     "healthvalue",
     (data) => {
       const r = engine.read(String(data?.name ?? "").trim() || DEFAULTS.name);
@@ -639,8 +664,7 @@ function registerNodes(api, engine) {
         default:
           return r.fraction;
       }
-    },
-    { vtype: "number" }
+    }
   );
 }
 
@@ -868,11 +892,13 @@ function registerToolbox(api, engine) {
 var index_default = {
   id: "health",
   name: "Health",
-  version: "1.0.0",
+  version: "1.1.0",
+  sdk: 2,
+  provides: { nodes: nodes.rows },
   description: "Hit points for objects and players: damage and heal nodes, death and respawn, converging on every peer with no authority.",
   /** @param {any} api the module SDK surface */
   register(api) {
-    if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.setMine || !api.registerValueNode) {
+    if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.setMine) {
       api.toast("Health needs a newer app build (the game SDK seams are missing)");
       return;
     }

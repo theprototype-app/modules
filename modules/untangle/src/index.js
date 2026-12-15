@@ -31,6 +31,7 @@ import { spawnFor } from './stance.js';
 import { makeVRMenu, panelHole, pickerCells, PX_W, PX_H } from './vrmenu.js';
 import { untangleHud } from './def.js';
 import { heldStick, pointPush } from './reel.js';
+import { nodeTable } from './rows.js';
 
 const GROUP = 'untangle-module';
 /** the modes this build plays: the flat board and (P3) the globe */
@@ -39,10 +40,46 @@ const MODES_PLAYED = ['2d', '3d'];
 const GLOBE_R = 0.92;
 const EXPIRE_FRAMES = 40; // a node gone from the graph -> the module's own defaults return
 
+// the node table: what each node is. Their functions are set in register() (see rows.js)
+export const nodes = nodeTable('Untangle', [
+	{
+		type: 'utboard',
+		run: true,
+		label: 'Untangle Board',
+		params: { ...DEFAULT_BOARD, apply: true },
+		controls: [
+			{ key: 'level', kind: 'range', min: 1, max: 40, step: 1 },
+			{ key: 'radius', kind: 'range', min: 0.4, max: 3, step: 0.05 },
+			{ key: 'boardY', kind: 'range', min: 0.3, max: 3, step: 0.05 },
+			{ key: 'x', kind: 'range', min: -20, max: 20, step: 0.1 },
+			{ key: 'z', kind: 'range', min: -20, max: 20, step: 0.1 },
+			{ key: 'yaw', kind: 'range', min: -3.15, max: 3.15, step: 0.05 },
+			{ key: 'autoAdvance', kind: 'toggle' },
+			{ key: 'apply', kind: 'toggle' }
+		]
+	},
+	{
+		type: 'utvalue',
+		out: 'number',
+		label: 'Untangle Value',
+		params: { read: 'level' },
+		controls: [{ key: 'read', kind: 'select', options: ['level', 'crossings', 'solved', 'dots', 'edges', 'count', 'time', 'best', 'mode', 'unlocked'] }]
+	},
+	{
+		type: 'utevent',
+		out: 'event',
+		label: 'Untangle Event',
+		params: { event: 'solved' },
+		controls: [{ key: 'event', kind: 'select', options: ['solved', 'level', 'start'] }]
+	}
+]);
+
 export default {
 	id: 'untangle',
 	name: 'Untangle',
-	version: '2.4.2',
+	version: '2.5.0',
+	sdk: 2,
+	provides: { nodes: nodes.rows },
 	description: 'Drag the dots until no edges cross — on a flat board or around a globe, 30 levels that unlock as you solve them, one progress for both (it stays on your device). In VR: you start in front of the board, grab dots with the trigger, hold/turn/scale the globe, the stick pushes the board or the held globe farther / pulls it closer (as Edit does to a held object), the grips scale the world, a level picker with Globe / 2D and a level bar. Replicated; board pose, level and readouts as flow nodes.',
 	/** @param {any} api */
 	register(api) {
@@ -1232,42 +1269,10 @@ export default {
 		});
 
 		// ---------- the node family (group "Untangle") ----------
-		api.registerNodeGroup({
-			group: 'Untangle',
-			items: [
-				{
-					type: 'utboard',
-					label: 'Untangle Board',
-					defaults: { ...DEFAULT_BOARD, apply: true },
-					params: [
-						{ key: 'level', kind: 'range', min: 1, max: 40, step: 1 },
-						{ key: 'radius', kind: 'range', min: 0.4, max: 3, step: 0.05 },
-						{ key: 'boardY', kind: 'range', min: 0.3, max: 3, step: 0.05 },
-						{ key: 'x', kind: 'range', min: -20, max: 20, step: 0.1 },
-						{ key: 'z', kind: 'range', min: -20, max: 20, step: 0.1 },
-						{ key: 'yaw', kind: 'range', min: -3.15, max: 3.15, step: 0.05 },
-						{ key: 'autoAdvance', kind: 'toggle' },
-						{ key: 'apply', kind: 'toggle' }
-					]
-				},
-				{
-					type: 'utvalue',
-					label: 'Untangle Value',
-					defaults: { read: 'level' },
-					params: [{ key: 'read', kind: 'select', options: ['level', 'crossings', 'solved', 'dots', 'edges', 'count', 'time', 'best', 'mode', 'unlocked'] }]
-				},
-				{
-					type: 'utevent',
-					label: 'Untangle Event',
-					defaults: { event: 'solved' },
-					params: [{ key: 'event', kind: 'select', options: ['solved', 'level', 'start'] }]
-				}
-			]
-		});
 		// the board node OWNS pose + radius + autoAdvance while alive; its `level` is the
 		// STARTING level — applied when the node's value changes (not every frame), so
 		// autoAdvance can move on, and never on first sight over a landed state sync
-		api.registerEffect('utboard', (object, base, data) => {
+		nodes.run('utboard', (object, base, data) => {
 			if (data.apply === false) return;
 			nodeSeen = frame;
 			const next = {
@@ -1298,7 +1303,7 @@ export default {
 				refresh();
 			}
 		});
-		api.registerValueNode(
+		nodes.value(
 			'utvalue',
 			(data) => {
 				switch (data?.read) {
@@ -1313,10 +1318,8 @@ export default {
 					case 'unlocked': return progress[mode]?.unlocked ?? 1;
 					default: return level;
 				}
-			},
-			{ vtype: 'number' }
+			}
 		);
-		api.registerValueNode('utevent', () => 0, { vtype: 'event' });
 
 		// ---------- replication ----------
 		api.onMessage((data) => {

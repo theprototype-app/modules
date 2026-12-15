@@ -220,15 +220,15 @@ function createWavesEngine(api) {
   }
   const worldPos = (object) => object.getWorldPosition(new api.THREE.Vector3()).toArray();
   function graphView() {
-    const nodes = api.flow.nodes();
+    const nodes2 = api.flow.nodes();
     const edges2 = api.flow.edges();
-    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const byId = new Map(nodes2.map((n) => [n.id, n]));
     const byTarget = /* @__PURE__ */ new Map();
     for (const e of edges2) {
       if (!byTarget.has(e.target)) byTarget.set(e.target, []);
       byTarget.get(e.target)?.push(e);
     }
-    return { nodes, edges: edges2, byId, byTarget };
+    return { nodes: nodes2, edges: edges2, byId, byTarget };
   }
   const into = (g, nodeId, handle) => (g.byTarget.get(nodeId) ?? []).filter((e) => (e.targetHandle ?? null) === handle).map((e) => e.source);
   function selectorInto(g, node, handle) {
@@ -702,78 +702,105 @@ function createWavesEngine(api) {
   };
 }
 
+// modules/waves/src/rows.js
+function nodeTable(group, table) {
+  const runs = {};
+  const values = {};
+  const rows = table.map(({ type, params, controls, inputs, out, run, ...rest }) => {
+    const def = { params: params ?? {} };
+    if (controls) def.controls = controls;
+    if (inputs) def.inputs = Object.fromEntries(Object.entries(inputs).map(([name, socket]) => [name, { id: name, type: socket }]));
+    if (out) {
+      def.outputs = { out: { id: "out", type: out } };
+      def.eval = (_inputs, data, ctx) => ({ out: values[type] ? values[type](data, ctx?.time, ctx) : 0 });
+    }
+    if (run) def.run = (_inputs, data, ctx) => runs[type]?.(ctx.object, ctx.base, data, ctx.time, ctx);
+    return { type, group, ...rest, def };
+  });
+  return {
+    rows,
+    /** @param {string} type @param {Function} fn */
+    run: (type, fn) => void (runs[type] = fn),
+    /** @param {string} type @param {Function} fn */
+    value: (type, fn) => void (values[type] = fn)
+  };
+}
+
 // modules/waves/src/nodes.js
 var READS = ["wave", "left", "size", "waves", "done", "level"];
 var EVENTS = ["wave", "over", "start", "level", "breach"];
 var PLAYER_READS = ["ability", "heat", "score", "best"];
-function registerNodes(api, engine, player = {}) {
-  api.registerNodeGroup({
-    group: "Waves",
-    items: [
-      {
-        type: "waves",
-        label: "Waves",
-        defaults: { ...DEFAULTS, spawnPrefix: "Spawn", goal: "" },
-        params: [
-          { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
-          { key: "waves", kind: "range", min: 1, max: 50, step: 1 },
-          { key: "sizeStart", kind: "range", min: 1, max: 50, step: 1 },
-          { key: "sizeStep", kind: "range", min: 0, max: 20, step: 1 },
-          { key: "interval", kind: "range", min: 0, max: 60, step: 0.5 },
-          { key: "speed", kind: "range", min: 0.1, max: 20, step: 0.1 },
-          { key: "stagger", kind: "range", min: 0, max: 10, step: 0.1 },
-          { key: "reach", kind: "range", min: 0.5, max: 10, step: 0.5 },
-          { key: "spawnPrefix", kind: "text", placeholder: "Spawn", maxLength: 40 },
-          // 30b: levels (every N waves; 0 = none), their speed-up, and the breach
-          { key: "perLevel", kind: "range", min: 0, max: 10, step: 1 },
-          { key: "levelSpeed", kind: "range", min: 0, max: 0.5, step: 0.01 },
-          { key: "breach", kind: "toggle" }
-        ]
-      },
-      {
-        type: "wavesvalue",
-        label: "Waves Value",
-        defaults: { name: DEFAULTS.name, read: "wave" },
-        params: [
-          { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
-          { key: "read", kind: "select", options: READS }
-        ]
-      },
-      {
-        // 30: the goal's crystal glows with a 0..1 value (fx.js) — the player's health
-        type: "wavescore",
-        label: "Goal Core",
-        defaults: { value: 1, floor: 0.15, spin: 0.6 },
-        params: [
-          { key: "floor", kind: "range", min: 0, max: 1, step: 0.05 },
-          { key: "spin", kind: "range", min: 0, max: 4, step: 0.1 }
-        ]
-      },
-      {
-        // 30b: THIS player's gun and ability, for the HUD's bars (a local value: each
-        // peer shows its own charge and heat)
-        type: "wavesplayer",
-        label: "Waves Player",
-        defaults: { read: "ability" },
-        params: [{ key: "read", kind: "select", options: PLAYER_READS }]
-      },
-      {
-        type: "wavesevent",
-        label: "Waves Event",
-        defaults: { name: DEFAULTS.name, event: "wave" },
-        params: [
-          { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
-          { key: "event", kind: "select", options: EVENTS }
-        ]
-      }
+var nodes = nodeTable("Waves", [
+  {
+    type: "waves",
+    out: "number",
+    inputs: { goal: "object" },
+    label: "Waves",
+    params: { ...DEFAULTS, spawnPrefix: "Spawn", goal: "" },
+    controls: [
+      { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
+      { key: "waves", kind: "range", min: 1, max: 50, step: 1 },
+      { key: "sizeStart", kind: "range", min: 1, max: 50, step: 1 },
+      { key: "sizeStep", kind: "range", min: 0, max: 20, step: 1 },
+      { key: "interval", kind: "range", min: 0, max: 60, step: 0.5 },
+      { key: "speed", kind: "range", min: 0.1, max: 20, step: 0.1 },
+      { key: "stagger", kind: "range", min: 0, max: 10, step: 0.1 },
+      { key: "reach", kind: "range", min: 0.5, max: 10, step: 0.5 },
+      { key: "spawnPrefix", kind: "text", placeholder: "Spawn", maxLength: 40 },
+      // 30b: levels (every N waves; 0 = none), their speed-up, and the breach
+      { key: "perLevel", kind: "range", min: 0, max: 10, step: 1 },
+      { key: "levelSpeed", kind: "range", min: 0, max: 0.5, step: 0.01 },
+      { key: "breach", kind: "toggle" }
     ]
-  });
-  api.registerValueNode(
+  },
+  {
+    type: "wavesvalue",
+    out: "number",
+    label: "Waves Value",
+    params: { name: DEFAULTS.name, read: "wave" },
+    controls: [
+      { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
+      { key: "read", kind: "select", options: READS }
+    ]
+  },
+  {
+    // 30: the goal's crystal glows with a 0..1 value (fx.js) — the player's health
+    type: "wavescore",
+    run: true,
+    inputs: { value: "number" },
+    label: "Goal Core",
+    params: { value: 1, floor: 0.15, spin: 0.6 },
+    controls: [
+      { key: "floor", kind: "range", min: 0, max: 1, step: 0.05 },
+      { key: "spin", kind: "range", min: 0, max: 4, step: 0.1 }
+    ]
+  },
+  {
+    // 30b: THIS player's gun and ability, for the HUD's bars (a local value: each
+    // peer shows its own charge and heat)
+    type: "wavesplayer",
+    out: "number",
+    label: "Waves Player",
+    params: { read: "ability" },
+    controls: [{ key: "read", kind: "select", options: PLAYER_READS }]
+  },
+  {
+    type: "wavesevent",
+    out: "event",
+    label: "Waves Event",
+    params: { name: DEFAULTS.name, event: "wave" },
+    controls: [
+      { key: "name", kind: "text", placeholder: DEFAULTS.name, maxLength: 40 },
+      { key: "event", kind: "select", options: EVENTS }
+    ]
+  }
+]);
+function registerNodes(api, engine, player = {}) {
+  nodes.value(
     "waves",
-    (_data, _time, ctx) => engine.stateOf(ctx?.id)?.wave ?? 0,
-    { vtype: "number", inputs: { goal: "object" } }
+    (_data, _time, ctx) => engine.stateOf(ctx?.id)?.wave ?? 0
   );
-  api.registerValueNode(
+  nodes.value(
     "wavesvalue",
     (data) => {
       const s = engine.read(String(data?.name ?? "").trim() || DEFAULTS.name);
@@ -792,17 +819,14 @@ function registerNodes(api, engine, player = {}) {
         default:
           return s.wave;
       }
-    },
-    { vtype: "number" }
+    }
   );
-  api.registerValueNode("wavesevent", () => 0, { vtype: "event" });
-  api.registerValueNode(
+  nodes.value(
     "wavesplayer",
     (data) => {
       const fn = player[String(data?.read ?? "ability")];
       return typeof fn === "function" ? Number(fn()) || 0 : 0;
-    },
-    { vtype: "number" }
+    }
   );
 }
 
@@ -832,7 +856,7 @@ function arenaRecipe(spec) {
   const o = spec.options;
   const name = String(o.name ?? "").trim() || DEFAULTS.name;
   const playerName = String(o.playerName ?? "").trim() || "me";
-  const nodes = [];
+  const nodes2 = [];
   const edges = [];
   let row = spec.row;
   const y = () => Y0 + row * ROW;
@@ -841,43 +865,43 @@ function arenaRecipe(spec) {
     ...o.perLevel ? { perLevel: o.perLevel, levelSpeed: o.levelSpeed ?? 0 } : {},
     ...o.breach ? { breach: true } : {}
   };
-  const wavesIdx = nodes.push({ type: "waves", x: X0, y: y(), data: { name, waves: o.waves, sizeStart: o.sizeStart, sizeStep: o.sizeStep, interval: o.interval, speed: o.speed, reach: o.reach, spawnPrefix: o.spawnPrefix, ...extra } }) - 1;
+  const wavesIdx = nodes2.push({ type: "waves", x: X0, y: y(), data: { name, waves: o.waves, sizeStart: o.sizeStart, sizeStep: o.sizeStep, interval: o.interval, speed: o.speed, reach: o.reach, spawnPrefix: o.spawnPrefix, ...extra } }) - 1;
   if (spec.goal) {
-    const sel = nodes.push({ type: "objectselector", x: X0 - 0, y: y() + 100, data: { selected: spec.goal } }) - 1;
+    const sel = nodes2.push({ type: "objectselector", x: X0 - 0, y: y() + 100, data: { selected: spec.goal } }) - 1;
     edges.push({ from: sel, to: wavesIdx, handle: "goal" });
   }
-  const over = nodes.push({ type: "wavesevent", x: X0 + COL, y: y(), data: { name, event: "over" } }) - 1;
-  const setOver = nodes.push({ type: "setgamestate", x: X0 + 2 * COL, y: y(), data: { state: "over", outcome: "won" } }) - 1;
+  const over = nodes2.push({ type: "wavesevent", x: X0 + COL, y: y(), data: { name, event: "over" } }) - 1;
+  const setOver = nodes2.push({ type: "setgamestate", x: X0 + 2 * COL, y: y(), data: { state: "over", outcome: "won" } }) - 1;
   edges.push({ from: over, to: setOver, handle: "trigger" });
   let playerRef = (
     /** @type {number|string|null} */
     spec.playerHealthId
   );
   if (!playerRef) {
-    const pd = nodes.push({ type: "damage", x: X0 + 3 * COL, y: y(), data: { amount: 1, source: "wired" } }) - 1;
-    const pc = nodes.push({ type: "counter", x: X0 + 4 * COL, y: y(), data: { op: "up", step: 1 } }) - 1;
-    const ph = nodes.push({ type: "health", x: X0 + 5 * COL, y: y(), data: { name: playerName, scope: "player", max: o.playerHp, regen: o.playerRegen, deathAction: o.breach ? "nothing" : "respawn", respawnDelay: 3 } }) - 1;
-    const pr = nodes.push({ type: "healthreset", x: X0 + 3 * COL, y: y() + 100, data: { name: playerName } }) - 1;
+    const pd = nodes2.push({ type: "damage", x: X0 + 3 * COL, y: y(), data: { amount: 1, source: "wired" } }) - 1;
+    const pc = nodes2.push({ type: "counter", x: X0 + 4 * COL, y: y(), data: { op: "up", step: 1 } }) - 1;
+    const ph = nodes2.push({ type: "health", x: X0 + 5 * COL, y: y(), data: { name: playerName, scope: "player", max: o.playerHp, regen: o.playerRegen, deathAction: o.breach ? "nothing" : "respawn", respawnDelay: 3 } }) - 1;
+    const pr = nodes2.push({ type: "healthreset", x: X0 + 3 * COL, y: y() + 100, data: { name: playerName } }) - 1;
     edges.push({ from: pd, to: pc, handle: "pulse" }, { from: pc, to: ph, handle: "damage" }, { from: pr, to: pc, handle: "reset" });
     playerRef = ph;
     if (o.breach) {
-      const bd = nodes.push({ type: "damage", x: X0 + 3 * COL, y: y() + 200, data: { amount: o.breachDamage ?? 2, source: "wired" } }) - 1;
-      const be = nodes.push({ type: "wavesevent", x: X0 + 2 * COL, y: y() + 200, data: { name, event: "breach" } }) - 1;
-      const death = nodes.push({ type: "healthevent", x: X0 + 4 * COL, y: y() + 300, data: { name: playerName, event: "death" } }) - 1;
-      const lost = nodes.push({ type: "setgamestate", x: X0 + 5 * COL, y: y() + 300, data: { state: "over", outcome: "lost" } }) - 1;
+      const bd = nodes2.push({ type: "damage", x: X0 + 3 * COL, y: y() + 200, data: { amount: o.breachDamage ?? 2, source: "wired" } }) - 1;
+      const be = nodes2.push({ type: "wavesevent", x: X0 + 2 * COL, y: y() + 200, data: { name, event: "breach" } }) - 1;
+      const death = nodes2.push({ type: "healthevent", x: X0 + 4 * COL, y: y() + 300, data: { name: playerName, event: "death" } }) - 1;
+      const lost = nodes2.push({ type: "setgamestate", x: X0 + 5 * COL, y: y() + 300, data: { state: "over", outcome: "lost" } }) - 1;
       edges.push({ from: be, to: bd, handle: "trigger" }, { from: bd, to: pc, handle: "pulse" }, { from: death, to: lost, handle: "trigger" });
     }
   }
   row++;
   spec.enemies.forEach((uuid, i) => {
-    const d = nodes.push({ type: "damage", x: X0, y: y(), data: { amount: 1, source: o.source, scale: o.source === "hit" ? "speed" : "none", speedRef: 3 } }) - 1;
-    const c = nodes.push({ type: "counter", x: X0 + COL, y: y(), data: { op: "up", step: 1 } }) - 1;
+    const d = nodes2.push({ type: "damage", x: X0, y: y(), data: { amount: 1, source: o.source, scale: o.source === "hit" ? "speed" : "none", speedRef: 3 } }) - 1;
+    const c = nodes2.push({ type: "counter", x: X0 + COL, y: y(), data: { op: "up", step: 1 } }) - 1;
     const hp = spec.hps?.[i] ?? o.hp;
-    const h = nodes.push({ type: "health", x: X0 + 2 * COL, y: y(), data: { name, scope: "object", max: hp, deathAction: "hide", respawnDelay: 3 } }) - 1;
-    const s = nodes.push({ type: "objectselector", x: X0 + 3 * COL, y: y(), data: { selected: uuid } }) - 1;
-    const r = nodes.push({ type: "healthreset", x: X0, y: y() + 100, data: { name } }) - 1;
-    const he = nodes.push({ type: "heal", x: X0 + COL, y: y() + 100, data: { amount: 1 } }) - 1;
-    const hc = nodes.push({ type: "counter", x: X0 + 2 * COL, y: y() + 100, data: { op: "up", step: 1 } }) - 1;
+    const h = nodes2.push({ type: "health", x: X0 + 2 * COL, y: y(), data: { name, scope: "object", max: hp, deathAction: "hide", respawnDelay: 3 } }) - 1;
+    const s = nodes2.push({ type: "objectselector", x: X0 + 3 * COL, y: y(), data: { selected: uuid } }) - 1;
+    const r = nodes2.push({ type: "healthreset", x: X0, y: y() + 100, data: { name } }) - 1;
+    const he = nodes2.push({ type: "heal", x: X0 + COL, y: y() + 100, data: { amount: 1 } }) - 1;
+    const hc = nodes2.push({ type: "counter", x: X0 + 2 * COL, y: y() + 100, data: { op: "up", step: 1 } }) - 1;
     edges.push(
       { from: d, to: c, handle: "pulse" },
       { from: c, to: h, handle: "damage" },
@@ -888,13 +912,13 @@ function arenaRecipe(spec) {
       { from: hc, to: h, handle: "heal" }
     );
     if (o.zone !== false) {
-      const z = nodes.push({ type: "damage", x: X0 + 4 * COL, y: y(), data: { amount: o.enemyDamage, source: "zone", perSecond: o.enemyRate, radius: o.reach } }) - 1;
-      const zs = nodes.push({ type: "objectselector", x: X0 + 4 * COL, y: y() + 100, data: { selected: uuid } }) - 1;
+      const z = nodes2.push({ type: "damage", x: X0 + 4 * COL, y: y(), data: { amount: o.enemyDamage, source: "zone", perSecond: o.enemyRate, radius: o.reach } }) - 1;
+      const zs = nodes2.push({ type: "objectselector", x: X0 + 4 * COL, y: y() + 100, data: { selected: uuid } }) - 1;
       edges.push({ from: zs, to: z, handle: "zone" }, { from: z, to: playerRef, handle: "damage" });
     }
     row++;
   });
-  return { nodes, edges, rows: row - spec.row };
+  return { nodes: nodes2, edges, rows: row - spec.row };
 }
 function registerToolbox(api, engine) {
   function playerHealthId(playerName) {
@@ -1249,7 +1273,7 @@ function arenaHud() {
 function hudGraph(o) {
   const x = o.x ?? 60;
   const y = o.y ?? 40;
-  const nodes = [
+  const nodes2 = [
     { type: "hudbutton", x, y, data: { element: "wv-start" } },
     { type: "setgamestate", x: x + 220, y, data: { state: "playing", outcome: "" } },
     { type: "hudbutton", x, y: y + 100, data: { element: "wv-again" } },
@@ -1288,7 +1312,7 @@ function hudGraph(o) {
     { from: 18, to: 19, handle: "trigger" },
     { from: 18, to: 20, handle: "trigger" }
   ];
-  const add = (node) => nodes.push(node) - 1;
+  const add = (node) => nodes2.push(node) - 1;
   let row = y + 1e3;
   {
     const b = add({ type: "hudbutton", x, y: row, data: { element: "wv-menu" } });
@@ -1321,7 +1345,7 @@ function hudGraph(o) {
     add({ type: "hudbutton", x, y: row, data: { element, perPlayer: true } });
     row += 80;
   }
-  return { nodes, edges, rows: Math.ceil((row - y) / 200) };
+  return { nodes: nodes2, edges, rows: Math.ceil((row - y) / 200) };
 }
 
 // modules/waves/src/look.js
@@ -1392,7 +1416,7 @@ function registerFx(api, engine, juice = null, feel = null, figureOf2 = null) {
       if (level === 0) flashes.delete(uuid);
     }
   });
-  api.registerEffect(
+  nodes.run(
     "wavescore",
     (object, base, data, time) => {
       const m = object.material;
@@ -1403,8 +1427,7 @@ function registerFx(api, engine, juice = null, feel = null, figureOf2 = null) {
       const spin = Number(data.spin ?? 0.6);
       object.rotation.y = (base?.rot?.[1] ?? 0) + time * spin;
       object.position.y = (base?.pos?.[1] ?? object.position.y) + Math.sin(time * 1.3) * 0.08;
-    },
-    { inputs: { value: "number" } }
+    }
   );
   return { flashes };
 }
@@ -3400,11 +3423,13 @@ var ROOT = MODULE_ROOT;
 var index_default = {
   id: "waves",
   name: "Waves",
-  version: "2.3.0",
+  version: "2.4.0",
+  sdk: 2,
+  provides: { nodes: nodes.rows },
   description: "A VR wave shooter on the health module: a gun in your hand, five levels of grunts, runners and tanks walking from the portals to your crystal, a loadout of guns and abilities \u2014 every wave derived on every peer, no authority.",
   /** @param {any} api the module SDK surface */
   register(api) {
-    if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.all || !api.registerValueNode) {
+    if (!api.flow?.addNodes || !api.game?.roundCutoff || !api.peerVars?.all) {
       api.toast("Waves needs a newer app build (the game SDK seams are missing)");
       return;
     }

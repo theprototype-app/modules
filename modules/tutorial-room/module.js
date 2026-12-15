@@ -21,7 +21,8 @@
 export default {
 	id: 'tutorial-room',
 	name: 'Tutorial Room',
-	version: '1.1.0',
+	version: '1.2.0',
+	sdk: 2,
 	description: 'An in-scene onboarding room: signs and clickable stations.',
 
 	/** @param {any} api */

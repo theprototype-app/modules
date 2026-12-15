@@ -853,7 +853,8 @@ function devicesByKind(api, kinds) {
 export default {
 	id: 'music-fx',
 	name: 'Music FX',
-	version: '0.2.0',
+	version: '0.3.0',
+	sdk: 2,
 	description: 'A four-channel mixer and five pedals (delay, reverb, filter, distortion, bitcrush) as audio devices. Cable them in any order.',
 	/** @param {any} api */
 	register(api) {
