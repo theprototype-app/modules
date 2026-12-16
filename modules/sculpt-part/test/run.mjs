@@ -9,6 +9,10 @@
 import { readFileSync } from 'node:fs';
 import { toScript, shortError, MAX_RECIPE } from '../src/recipe.js';
 import { makeWorkerClient } from '../src/workerClient.js';
+import { parseSteps, serialiseSteps, stepControls, setStepArg, MAX_SLIDERS } from '../src/steps.js';
+import { makeLatestWins } from '../src/latest.js';
+import { glbTriangles } from '../src/glb.js';
+import { controlsFor, nodeRow } from '../src/index.js';
 
 let failures = 0;
 let passes = 0;
@@ -116,6 +120,68 @@ for (let t = 0; t < g.idx.length; t += 3) {
 }
 const open = [...edges.values()].filter((c) => c !== 2).length;
 check(edges.size > 0 && open === 0, 'glb: the mesh is closed (' + edges.size + ' edges, ' + open + ' not shared by two triangles)');
+
+
+// ---- live editing: steps, sliders, latest wins, live mesh arrays -----------------------------
+{
+	const r = 'box 1 2 3 | bevel 0.05 | cut sphere 0.35 | move 0 0 1';
+	const st = parseSteps(r);
+	check(JSON.stringify(st) === JSON.stringify([{ op: 'box', args: [1, 2, 3] }, { op: 'bevel', args: [0.05] }, { op: 'cut', args: [], shape: { op: 'sphere', args: [0.35] } }, { op: 'move', args: [0, 0, 1] }]), 'steps: a recipe reads as typed steps');
+	check(serialiseSteps(/** @type {any} */ (st)) === r, 'steps: round trip gives the same recipe text');
+	check(serialiseSteps(/** @type {any} */ (parseSteps('box | bevel'))) === 'box 1 1 1 | bevel 0.05', 'steps: bare words get the numbers the builder uses');
+	check(toScript(serialiseSteps(/** @type {any} */ (parseSteps('torus | round'))))=== toScript('torus | round'), 'steps: a filled-in recipe builds the same script');
+	check(parseSteps('box(1,1,1)') === null && parseSteps('cube 1') === null && parseSteps('box | bevel big') === null, 'steps: sculta code and bad recipes have no steps');
+	check(setStepArg(r, 0, 'a', 2, 4.5) === 'box 1 2 4.5 | bevel 0.05 | cut sphere 0.35 | move 0 0 1', 'steps: one number changes, the rest stays');
+	check(setStepArg(r, 2, 's', 0, 0.1 + 0.2) === 'box 1 2 3 | bevel 0.05 | cut sphere 0.3 | move 0 0 1', 'steps: a shape inside a cut changes, without float noise');
+	check(setStepArg(r, 9, 'a', 0, 1) === r && setStepArg(r, 0, 'a', 0, NaN) === r, 'steps: no such number / not a number = unchanged');
+	const rows = stepControls(r);
+	check(rows.length === 8 && rows.every((x) => x.kind === 'range' && x.live && x.min <= x.value && x.value <= x.max), 'sliders: one per number (8), each value inside its range');
+	check(rows[2].label === '1 box height' && rows[4].label === '3 sphere radius' && rows[5].min === -5, 'sliders: labels name step and argument; move goes negative');
+	check(rows[2].write(2.5).recipe === 'box 1 2 2.5 | bevel 0.05 | cut sphere 0.35 | move 0 0 1', 'sliders: write() gives the whole recipe as the node-data patch');
+	check(stepControls('box 9 1 1')[0].max === 9, 'sliders: a typed number past the usual max widens the range');
+	check(stepControls('box' + ' | move 1 1 1'.repeat(30)).length === MAX_SLIDERS, 'sliders: capped at ' + MAX_SLIDERS);
+	const cf = controlsFor({ recipe: 'sphere 0.5' });
+	check(cf.length === 2 && cf[1].key === 'bake' && cf[1].write(true).bake === true && cf[1].write(false) === null, 'node: controlsFor = sliders + the Bake toggle');
+	check(controlsFor({ recipe: 'p = box(1,1,1)' }).length === 1, 'node: a sculta-code recipe gets the Bake toggle only');
+	check(nodeRow.def.doc.length <= 300 && /bake: true/.test(nodeRow.def.doc), 'node: doc fits the assistant line and says how to bake (' + nodeRow.def.doc.length + ')');
+}
+{
+	// fake timers: nothing runs until the test says
+	/** @type {(() => void)[]} */
+	let timers = [];
+	const fake = { setTimer: (/** @type {() => void} */ fn) => (timers.push(fn), fn), clearTimer: (/** @type {any} */ t) => (timers = timers.filter((x) => x !== t)) };
+	const flush = () => { const t = timers; timers = []; t.forEach((f) => f()); };
+	/** @type {{recipe: string, resolve: (v: any) => void}[]} */
+	const runs = [];
+	/** @type {string[]} */
+	const shownList = [];
+	const lw = makeLatestWins((_k, recipe) => new Promise((resolve) => runs.push({ recipe, resolve })), (_k, recipe) => shownList.push(recipe), fake);
+	lw.want('n', 'box 1 1 1');
+	lw.want('n', 'box 1 1 2');
+	flush();
+	check(runs.length === 1 && runs[0].recipe === 'box 1 1 2', 'latest wins: asks inside the debounce collapse to the newest');
+	lw.want('n', 'box 1 1 3');
+	lw.want('n', 'box 1 1 4');
+	flush();
+	check(runs.length === 1 && lw.busy('n'), 'latest wins: one build at a time per node');
+	runs[0].resolve({});
+	await new Promise((r) => setTimeout(r, 0));
+	check(shownList.length === 0 && lw.stats.stale === 1, 'latest wins: a result older than the newest ask is not shown');
+	check(runs.length === 2 && runs[1].recipe === 'box 1 1 4', 'latest wins: the newest waiting recipe runs next (box 1 1 3 dropped)');
+	runs[1].resolve({});
+	await new Promise((r) => setTimeout(r, 0));
+	check(shownList.join() === 'box 1 1 4' && !lw.busy('n'), 'latest wins: the newest result is shown, nothing left running');
+	lw.want('n', 'box 2 2 2');
+	flush();
+	lw.drop('n');
+	runs[2].resolve({});
+	await new Promise((r) => setTimeout(r, 0));
+	check(shownList.length === 1, 'latest wins: a dropped node shows nothing late');
+}
+
+const live = glbTriangles(box.glb);
+check(live.indices.length === g.idx.length && live.positions.length === g.pos.length && Math.max(...live.indices) < live.positions.length / 3, 'live mesh: glbTriangles reads the same triangles as the glb');
+check(box.positions instanceof Float32Array && box.indices instanceof Uint32Array && box.indices.length === live.indices.length, 'live mesh: the worker answers with the triangle arrays too');
 
 const shelled = await send({ id: 3, op: 'build', code: toScript('box | bevel 0.05 | shell 0.02') });
 check(shelled?.ok === true && shelled.watertight === true, 'worker: the brief recipe box | bevel 0.05 | shell 0.02 is closed');

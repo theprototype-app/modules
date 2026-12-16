@@ -2,6 +2,7 @@
 // Holds one sculta engine (WASM). Every build runs in a FRESH session (a session keeps earlier parts)
 // and is freed after. Messages {id, op, ...}; replies {id, ok, ...}.
 import { loadSculta } from 'sculta-3d/edge';
+import { glbTriangles } from './glb.js';
 
 /** @type {any} */
 let engine = null;
@@ -36,7 +37,9 @@ async function handle(msg) {
 			}
 			const glb = session.exportBytes('glb');
 			const copy = glb.slice();
-			return { glb: copy, tris, watertight, parts: parts.length, bboxMin: min, bboxMax: max, transfer: [copy.buffer] };
+			// the triangles too, for the live preview mesh (the glb itself is only placed on Bake)
+			const { positions, indices } = glbTriangles(copy);
+			return { glb: copy, positions, indices, tris, watertight, parts: parts.length, bboxMin: min, bboxMax: max, transfer: [copy.buffer, positions.buffer, indices.buffer] };
 		} finally {
 			session.free();
 		}

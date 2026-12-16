@@ -1,10 +1,14 @@
-// sculpt-part test-flight: the REAL zip (sculta wasm inside) on peer A; peer B has NO module.
+// sculpt-part test-flight: the REAL zip (sculta wasm inside) on peers A and B, live editing.
 //
-// THE CLAIMS: (1) the assistant's own flow tool adds a Sculpt part node (module node types are
-// AI-creatable), (2) the recipe runs in the module's worker and a closed part with the recipe's size
-// appears in the scene, resting on the floor, (3) a bad recipe answers with sculta's hint on the node
-// and in a toast and places nothing, (4) a person's recipe edit (the replicated node-data write)
-// builds a new part, (5) a peer WITHOUT the module sees the part (api.placeModel replicates the mesh).
+// THE CLAIMS: (1) the assistant's own flow tool adds a Sculpt part node; (2) every peer with the
+// module builds the LIVE part itself from the recipe (sizes agree), and no mesh enters the shared
+// scene while it is live (the recipe is what syncs); (3) the recipe's numbers are sliders in the
+// node Properties: a drag through the real slider previews on A (the part grows while B still has
+// the old recipe), the drag end replicates the new recipe and B's part follows; the part is
+// REPLACED (still one live part); (4) one undo reverts the whole drag on both peers (the module's
+// status writes are no undo step), redo restores it; (5) a bad recipe keeps the last good part and
+// shows sculta's hint; (6) Bake places ONE normal mesh that B receives, the live parts go; one undo
+// removes the mesh and the live part comes back.
 //
 //   npm run pack -- sculpt-part && APP_URL=https://localhost:<port>/ node tests/sculpt-part.test.cjs
 const h = require('./helpers.cjs');
@@ -16,86 +20,114 @@ const nodesOf = (peer) =>
 			.filter((n) => n.type === 'sculptpart')
 			.map((n) => ({ id: n.id, data: { ...(n.data ?? {}) } }))
 	);
-/** an object's world box (size, min) and whether it holds a mesh with triangles */
-const partOf = (peer, uuid) =>
-	peer.page.evaluate((u) => {
-		const v1 = window.__tp.test.v1;
+const dataOf = (peer) => nodesOf(peer).then((ns) => ns[0]?.data ?? {});
+const liveOf = (peer) => peer.page.evaluate(() => window.__sculptPart?.debug()?.live ?? []);
+/** meshes in the SHARED scene (objectsGroup) with triangles: a live part must never be one */
+const sharedMeshes = (peer) =>
+	peer.page.evaluate(() => {
 		let group;
-		v1.objectsGroup.subscribe((g) => (group = g))();
-		const o = u ? group?.getObjectByProperty('uuid', u) : null;
-		if (!o) return null;
-		o.updateMatrixWorld(true);
-		let tris = 0;
-		o.traverse((m) => {
-			const g = m.isMesh ? m.geometry : null;
-			if (g) tris += (g.index ? g.index.count : g.attributes.position.count) / 3;
-		});
-		const box = new v1.THREE.Box3().setFromObject(o);
-		const size = box.getSize(new v1.THREE.Vector3()).toArray();
-		return { name: o.name, tris, size: size.map((x) => +x.toFixed(3)), minY: +box.min.y.toFixed(3) };
-	}, uuid);
+		window.__tp.test.v1.objectsGroup.subscribe((g) => (group = g))();
+		const out = [];
+		for (const o of group?.children ?? []) {
+			let tris = 0;
+			o.traverse((m) => {
+				if (m.isMesh && m.geometry) tris += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3;
+			});
+			if (tris) {
+				o.updateMatrixWorld(true);
+				const box = new window.__tp.test.v1.THREE.Box3().setFromObject(o);
+				out.push({ uuid: o.uuid, name: o.name, tris, size: box.getSize(new window.__tp.test.v1.THREE.Vector3()).toArray(), minY: box.min.y });
+			}
+		}
+		return out;
+	});
 const near = (a, b) => Math.abs(a - b) < 0.02;
+const sized = (s, x, y, z) => !!s && near(s[0], x) && near(s[1], y) && near(s[2], z);
+const undo = (peer) => peer.page.evaluate(() => window.__tp.test.v1.history.undo());
+const redo = (peer) => peer.page.evaluate(() => window.__tp.test.v1.history.redo());
 
 h.run(async () => {
 	const browser = await h.launch();
 	const A = await h.setupPage(browser, 'A');
 	const B = await h.setupPage(browser, 'B');
 	await h.installModule(A, 'sculpt-part');
+	await h.installModule(B, 'sculpt-part');
+	await h.connect(B, A);
+	const meshesBefore = (await sharedMeshes(A)).length;
 
-	// (0) what the assistant reads about the node before placing it
-	const described = await A.page.evaluate(() => window.__tp.test.v1.aiTools.executeAiTool('describe_node_types', { types: ['sculptpart'] }));
-	const dtext = JSON.stringify(described);
-	console.log('  describe_node_types: ' + dtext.slice(0, 400));
-	h.check(/recipe/.test(dtext) && /Shapes: box/.test(dtext), 'describe_node_types gives sculptpart its recipe param and its doc line (the recipe syntax)');
 	// (1) the assistant's flow tool, as a connected AI calls it
-	const toolName = 'create_flow_nodes';
-	const answer = await A.page.evaluate(
-		(t) => window.__tp.test.v1.aiTools.executeAiTool(t, { graph: 'scene', text: 's = sculptpart "Bracket part" {recipe: "box 1 2 3 | bevel 0.05", name: "Bracket"}' }),
-		toolName
-	);
-	console.log('  ' + toolName + ' answered: ' + JSON.stringify(answer).slice(0, 240));
+	const described = JSON.stringify(await A.page.evaluate(() => window.__tp.test.v1.aiTools.executeAiTool('describe_node_types', { types: ['sculptpart'] })));
+	h.check(/recipe/.test(described) && /bake: true/.test(described), 'describe_node_types gives the recipe param and says how to bake');
+	await A.page.evaluate(() => window.__tp.test.v1.aiTools.executeAiTool('create_flow_nodes', { graph: 'scene', text: 's = sculptpart "Bracket part" {recipe: "box 1 2 3 | bevel 0.05", name: "Bracket"}' }));
 	await h.eventually(() => nodesOf(A), (ns) => ns.length === 1, 'the AI flow tool added a Sculpt part node', 8000);
 	const [node] = await nodesOf(A);
 
-	// (2) built in the worker and placed
-	await h.eventually(() => nodesOf(A).then((ns) => ns[0]?.data ?? {}), (d) => /^ok:/.test(d.status ?? '') && !!d.part, 'the recipe built (status ok, part uuid on the node)', 30000);
-	const first = (await nodesOf(A))[0].data;
-	console.log('  status: ' + first.status);
-	const p1 = await partOf(A, first.part);
-	console.log('  part: ' + JSON.stringify(p1));
-	h.check(!!p1 && p1.name === 'Bracket' && p1.tris > 12, 'a mesh named Bracket is in the scene');
-	h.check(!!p1 && near(p1.size[0], 1) && near(p1.size[1], 3) && near(p1.size[2], 2), 'its size is 1 x 3 x 2 (sculta z-up box 1 2 3 -> y-up)');
-	h.check(!!p1 && near(p1.minY, 0), 'it rests on the floor (min y 0)');
-	h.check(/closed/.test(first.status) && !/NOT closed/.test(first.status), 'the node says the part is closed');
+	// (2) both peers build the live part from the recipe; nothing enters the shared scene
+	await h.eventually(() => liveOf(A), (l) => l.length === 1 && sized(l[0].size, 1, 3, 2), 'A: the live part is 1 x 3 x 2 (sculta z-up box 1 2 3 -> y-up)', 30000);
+	await h.eventually(() => liveOf(B), (l) => l.length === 1 && sized(l[0].size, 1, 3, 2), 'B builds the same live part from the synced recipe', 30000);
+	const [la] = await liveOf(A);
+	h.check(near(la.minY, 0), 'the live part rests on the floor (min y ' + la.minY.toFixed(3) + ')');
+	await h.eventually(() => dataOf(A), (d) => /^live: .*closed/.test(d.status ?? '') && !/NOT/.test(d.status), 'the node says live + closed (builder status)', 10000);
+	h.check((await sharedMeshes(A)).length === meshesBefore && (await sharedMeshes(B)).length === meshesBefore, 'no mesh entered the shared scene on A or B (the recipe syncs, not the mesh)');
 
-	// (3) a bad recipe: sculta's own hint, nothing placed
-	const countParts = () => A.page.evaluate(() => {
-		let group;
-		window.__tp.test.v1.objectsGroup.subscribe((g) => (group = g))();
-		return (group?.children ?? []).filter((c) => /Bracket/.test(c.name)).length;
-	});
-	const before = await countParts();
+	// (3) drag the box height slider in the real Properties panel
+	await A.page.locator('p[title="Node editor (N)"]').click();
+	await A.page.waitForTimeout(1200);
+	await A.page.evaluate(() => window.__tp.test.v1.bottomDock?.dockHeight?.set(620));
+	if (!(await A.page.locator('#flow-props').count())) await A.page.locator('#flow-props-toggle').click();
+	await A.page.locator('#flow-tab-info').click();
+	await A.page.evaluate((id) => window.__tp.test.v1.flowNodes.update((ns) => ns.map((n) => ({ ...n, selected: n.id === id }))), node.id);
+	const slider = A.page.locator('[data-prop-range="step0.a2"]');
+	await h.eventually(() => slider.count(), (n) => n === 1, 'the recipe numbers are sliders (box height = step0.a2)', 6000);
+	h.check((await A.page.locator('[data-prop-range]').count()) === 4, 'one slider per recipe number (box 3 + bevel 1)');
+	const settled = await A.page.evaluate(() => ({ ...window.__sculptPart.debug().latest }));
+	/** one input event per frame of the drag, like a pointer moving the thumb */
+	const dragTo = (values) =>
+		slider.evaluate(async (el, vals) => {
+			for (const v of vals) {
+				el.value = String(v);
+				el.dispatchEvent(new Event('input', { bubbles: true }));
+				await new Promise((r) => requestAnimationFrame(r));
+			}
+		}, values);
+	await dragTo([3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4]);
+	await h.eventually(() => liveOf(A), (l) => l.length === 1 && sized(l[0].size, 1, 4, 2), 'mid-drag: A previews the 4 tall part', 15000);
+	h.check(/^box 1 2 3 /.test((await dataOf(B)).recipe ?? ''), 'mid-drag: B still has the old recipe (the preview stays on A)');
+	const during = await A.page.evaluate(() => ({ ...window.__sculptPart.debug().latest }));
+	console.log('  latest-wins: ' + JSON.stringify({ settled, during }));
+	h.check(during.ran - settled.ran < during.asked - settled.asked, 'latest wins: fewer builds ran than recipes were asked for (' + (during.ran - settled.ran) + ' of ' + (during.asked - settled.asked) + ')');
+	await slider.evaluate((el) => el.dispatchEvent(new Event('change', { bubbles: true })));
+	await h.eventually(() => dataOf(B), (d) => d.recipe === 'box 1 2 4 | bevel 0.05', 'drag end: B has the new recipe', 6000);
+	await h.eventually(() => liveOf(B), (l) => l.length === 1 && sized(l[0].size, 1, 4, 2), "B's live part follows (4 tall)", 20000);
+	h.check((await liveOf(A)).length === 1 && (await A.page.evaluate(() => window.__sculptPart.debug().groupMeshes)) === 1, "still ONE live part on A: the module's group holds one mesh (replaced, not added)");
+	await A.page.waitForTimeout(800); // the builder's status write (no undo step) lands first
+
+	// (4) one undo = the whole drag, on both peers; redo brings it back
+	await undo(A);
+	await h.eventually(() => Promise.all([dataOf(A), dataOf(B)]), ([a, b]) => a.recipe === 'box 1 2 3 | bevel 0.05' && b.recipe === a.recipe, 'one undo reverts the drag on A and B (not a status write)', 6000);
+	await h.eventually(() => liveOf(B), (l) => sized(l[0]?.size, 1, 3, 2), 'and the live parts go back to 3 tall', 20000);
+	await redo(A);
+	await h.eventually(() => dataOf(B), (d) => d.recipe === 'box 1 2 4 | bevel 0.05', 'redo restores the 4 tall recipe on B', 6000);
+	await h.eventually(() => liveOf(A), (l) => sized(l[0]?.size, 1, 4, 2), 'and A rebuilds it', 20000);
+
+	// (5) a bad recipe: sculta's hint, the last good part stays
 	await A.page.evaluate((id) => window.__tp.test.v1.nodesHandler.setNodeData(id, { recipe: 'p = bxo(1, 1, 1)' }), node.id);
-	await h.eventually(() => nodesOf(A).then((ns) => ns[0]?.data.status ?? ''), (s) => /^error: .*did you mean 'box'/.test(s), "a bad recipe shows sculta's hint on the node", 15000);
-	await h.eventually(() => h.toasts(A.page), (t) => /Sculpt part: .*bxo/.test(t), 'and in a toast', 5000);
-	h.check((await countParts()) === before, 'a bad recipe places nothing');
+	await h.eventually(() => dataOf(A), (d) => /^error: .*did you mean 'box'/.test(d.status ?? ''), "a bad recipe shows sculta's hint on the node", 15000);
+	h.check(sized((await liveOf(A))[0]?.size, 1, 4, 2), 'the last good live part stays');
+	await A.page.evaluate((id) => window.__tp.test.v1.nodesHandler.setNodeData(id, { recipe: 'box 1 2 4 | bevel 0.05' }), node.id);
+	await h.eventually(() => dataOf(A), (d) => /^live:/.test(d.status ?? ''), 'the fixed recipe is live again', 15000);
 
-	// (4) a person fixes the recipe: a new part where the last one stood
-	await A.page.evaluate((id) => window.__tp.test.v1.nodesHandler.setNodeData(id, { recipe: 'cyl 0.3 1 | cut sphere 0.35' }), node.id);
-	await h.eventually(() => nodesOf(A).then((ns) => ns[0]?.data ?? {}), (d) => /^ok:/.test(d.status ?? '') && d.part && d.part !== first.part, 'the fixed recipe builds a new part', 30000);
-	const second = (await nodesOf(A))[0].data;
-	const p2 = await partOf(A, second.part);
-	console.log('  part 2: ' + JSON.stringify(p2) + ' status: ' + second.status);
-	h.check(!!p2 && near(p2.size[0], 0.6) && near(p2.size[1], 1), 'the new part is the cylinder (0.6 wide, 1 tall)');
-	h.check(!!p2 && near(p2.minY, 0), 'the new part also rests on the floor (min y ' + p2?.minY + ')');
+	// (6) Bake through the Properties toggle
+	await A.page.locator('#flow-prop-bake').click(); // click, not check(): the module turns bake back off once the mesh is placed, which can beat check()'s own verify
+	await h.eventually(() => dataOf(A), (d) => !!d.baked && d.bake === false && /^baked:/.test(d.status ?? ''), 'Bake: the node names the placed mesh', 30000);
+	const baked = (await dataOf(A)).baked;
+	await h.eventually(() => sharedMeshes(B), (ms) => ms.some((m) => m.uuid === baked && sized(m.size, 1, 4, 2) && near(m.minY, 0)), 'B receives ONE ordinary mesh, 1 x 4 x 2, on the floor', 30000);
+	h.check((await sharedMeshes(A)).filter((m) => m.name === 'Bracket').length === 1, 'A has exactly one baked Bracket mesh');
+	await h.eventually(() => Promise.all([liveOf(A), liveOf(B)]), ([a, b]) => a.length === 0 && b.length === 0, 'the live parts are gone on A and B (no double)', 8000);
+	await undo(A);
+	await h.eventually(() => sharedMeshes(B), (ms) => !ms.some((m) => m.uuid === baked), 'one undo removes the baked mesh', 8000);
+	await h.eventually(() => liveOf(A), (l) => l.length === 1 && sized(l[0].size, 1, 4, 2), 'and the live part comes back', 20000);
 
-	// (5) a peer without the module sees the part
-	await h.connect(B, A);
-	await h.eventually(() => partOf(B, second.part), (p) => !!p && p.tris > 0 && near(p.size[1], 1), 'peer B (no module) has the part mesh', 30000);
-	const bMods = await B.page.evaluate(() => window.__tp.test.v1.moduleSDK.loadedModules.map((m) => m.id));
-	h.check(!bMods.includes('sculpt-part'), 'peer B never loaded sculpt-part');
-	await h.eventually(() => nodesOf(B), (ns) => ns[0]?.data?.part === second.part, 'peer B has the node with the part uuid', 15000);
-
-	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__sculptPart?.debug())).slice(0, 300));
+	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__sculptPart?.debug())).slice(0, 400));
 	await h.finish(browser);
 });
