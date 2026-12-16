@@ -1,8 +1,8 @@
 # Parametric modelling
 
-A **Parametric part** node turns a short recipe into a real scene object: select it, move it with
-the gizmo, find it in the Objects tree and `list_scene`. Change the recipe and the mesh rebuilds in
-place (same object, same position). Built on [Sculta](https://github.com/wrong-nebula/sculta), an
+**Add ▸ Parametric part** places a real scene object made from a short recipe: select it, move it
+with the gizmo, find it in the Objects tree and `list_scene`. The recipe lives on the object (it saves
+with the scene); change it and the mesh rebuilds in place (same object, same position). Built on [Sculta](https://github.com/wrong-nebula/sculta), an
 independent pure-Rust alternative to headless Blender, compiled to WebAssembly and run in a Web Worker.
 
 ## Recipes (Y-up, like the app)
@@ -39,7 +39,7 @@ also inside a `cut` or `union`: `box | cut cyl 0.2 2 rot 90 0 0 at 0 0.25 0`.
 
 Anything with `(` is passed to Sculta as its own script, which is **Z-up** (Sculta's axes).
 
-**Status** on the node: triangles, `closed` or `NOT closed` (our own edge check on the mesh: every
+**Status** (the assistant's answer): triangles, `closed` or `NOT closed` (our own edge check on the mesh: every
 edge shared by exactly two faces, no flat faces), size and world bounds. A bevel after a boolean
 can leave flat (zero-area) faces, shown in the status: bevel the shape before the `union`.
 
@@ -51,25 +51,36 @@ bolt       cyl 0.18 0.12 6 | bevel 0.01 | move 0 0.56 0 | union cyl 0.08 1 24
 pipe       pipe 0.3 0.25 2 | rotate 0 0 90
 frame      box 1 1.4 0.06 | cut box 0.8 1.2 0.2 | bevel 0.01 2
 table leg  cone 0.05 0.035 0.72 24 | union box 0.14 0.06 0.14 at 0 0.33 0
+blank box  box 1 1 1 | bevel 0.02 2
 ```
 
 ## The part
 
-- **Placed once** by one peer (the builder), its bottom on the floor at the node's `at` (default
-  0 0 0). After that you move it; a recipe change never moves it.
-- **Sliders:** each number of a shorthand recipe is a slider in the node's Properties. Dragging
-  previews on your screen only; letting go rebuilds the part for everyone as one undo step.
+- **Add ▸ Parametric part ▸** Mug, Bolt, Pipe, Frame, Table leg or Blank box (also in the Add
+  search box). Its bottom rests on the point you clicked; after that you move it, and a recipe
+  change never moves it.
 - **Inspector buttons** on the object: **Edit recipe** opens the recipe in the Code tab (Save
   applies it, one undo step, errors shown in place); **Unwrap UVs** adds `| unwrap`; **Simplify**
   adds `| decimate 0.5` (press again to halve it); **Export STEP / 3MF / STL** downloads the part;
   **Convert to mesh** makes it a normal editable mesh and keeps the recipe with the object;
   **Restore parametric** rebuilds a converted mesh from the kept recipe (mesh edits since the
   convert are replaced; Ctrl+Z brings them back).
-- **Peers without this module** see the part as a normal mesh, always the latest one.
+- **Peers without this module** see the part as a normal mesh, always the latest one. The peer
+  that edits the recipe builds the mesh; everyone receives it.
 
-The assistant uses the ordinary flow tools: `create_flow_nodes` with a `parametricpart` node,
-`update_flow_nodes` to change `recipe`, or set `convert: true` / `restore: true`; it reads the
-status (triangles, closed, bounds) from the node. Exports stay a person's click.
+## Set part value (logic)
+
+The one node. At play time it sets number N of a part's recipe (1 = the first number, in reading
+order) to its `value` or the wired value: a lid that opens, a bar that grows. Every playing peer
+rebuilds its own copy; Stop puts the saved mesh back. The saved recipe never changes.
+
+## The assistant
+
+`create_part {recipe | template, name, position}` makes a part and answers its uuid and status
+(triangles, closed, size, world bounds). `set_geometry {uuid, recipe}` rebuilds it in place;
+`{uuid, parametric: "convert" | "restore"}` converts it or brings the recipe back. `list_scene`
+shows each part's recipe. `what_can_you_do {recipe: "parametric-part"}` has the whole syntax.
+Exports stay a person's click.
 
 ## Licence
 

@@ -1,25 +1,17 @@
 // parametric-modelling test-flight: the REAL zip (sculta wasm inside) on peer A; peer B has NO module.
 //
-// THE CLAIMS: (1) the assistant's own flow tool adds a Parametric part node and the part is a REAL
-// scene object: placed once (bottom on the floor), in list_scene, Y-up sizes (box 1 2 3 = 2 tall);
-// (2) B, without the module, sees the same object and mesh; (3) select + the real gizmo arrow moves
-// it; (4) the Inspector's "Edit recipe" button opens the recipe in the Code tab; an edit + Save
-// rebuilds it IN PLACE (same uuid, the moved position kept) and B gets the new mesh; one undo puts
-// the recipe and mesh back on A and B; (5) a slider preview stays in A's tab (B's mesh does not
-// change until the commit); (6) convert: true (the assistant's update_flow_nodes) keeps the recipe,
-// the Inspector then offers Restore parametric.
+// THE CLAIMS (object first): (1) Add search "Bolt" places a parametric part: a REAL object stamped with
+// its recipe, list_scene shows the recipe; B (no module) sees the mesh; (2) the assistant's create_part
+// makes one from a Y-up recipe at an exact position (no floor drop) and answers closed + bounds;
+// (3) select + the real gizmo arrow moves it; (4) the Inspector's "Edit recipe" opens the recipe in the
+// Code tab; an edit + Save rebuilds it IN PLACE (same uuid, moved position kept), B gets the new mesh,
+// one undo puts recipe and mesh back on A and B; (5) set_geometry {recipe} rebuilds, {parametric:
+// "convert"} keeps the recipe (Inspector: Restore parametric), "restore" brings it back; (6) a Set part
+// value node changes a recipe number at play time on A only (local), Stop restores; B unchanged.
 //
 //   npm run pack -- parametric-modelling && APP_URL=https://localhost:<port>/ node tests/parametric-modelling.test.cjs
 const h = require('./helpers.cjs');
 
-const nodesOf = (peer) =>
-	peer.page.evaluate(() =>
-		window.__tp.test.v1
-			.allNodes()
-			.filter((n) => n.type === 'parametricpart')
-			.map((n) => ({ id: n.id, data: { ...(n.data ?? {}) } }))
-	);
-const dataOf = (peer) => nodesOf(peer).then((ns) => ns[0]?.data ?? {});
 /** meshes in the SHARED scene (objectsGroup) with triangles: a live part must never be one */
 const sharedMeshes = (peer) =>
 	peer.page.evaluate(() => {
@@ -73,45 +65,66 @@ const arrowPoint = (page) =>
 		return [((v.x + 1) / 2) * window.innerWidth, ((1 - v.y) / 2) * window.innerHeight];
 	});
 
+const stampOf = (peer, uuid) =>
+	peer.page.evaluate((u) => {
+		let g;
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
+		const mm = g?.getObjectByProperty('uuid', u)?.userData?.moduleModel;
+		return mm ? JSON.parse(JSON.stringify({ module: mm.module, recipe: mm.data?.recipe, converted: !!mm.data?.converted })) : null;
+	}, uuid);
+const select = async (peer, uuid) => {
+	await peer.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), uuid);
+	await peer.page.evaluate(() => window.__tp.test.v1.inspectorClose.set(false));
+};
+
 h.run(async () => {
 	const browser = await h.launch();
 	const A = await h.setupPage(browser, 'A', { context: { viewport: { width: 1600, height: 900 } } });
 	const B = await h.setupPage(browser, 'B');
 	await h.installModule(A, 'parametric-modelling');
 	await h.connect(B, A);
-
-	// (1) the assistant's flow tool, as a connected AI calls it
-	const described = JSON.stringify(await tool(A, 'describe_node_types', { types: ['parametricpart'] }));
-	console.log('  diag describe: ' + described.slice(0, 600));
-	h.check(/Y-up/.test(described) && /at x y z/.test(described) && /convert: true/.test(described) && /pipe ro ri h/.test(described), 'describe_node_types: Y-up recipe, every shape, at, convert');
-	await tool(A, 'create_flow_nodes', { graph: 'scene', text: 's = parametricpart "Bracket part" {recipe: "box 1 2 3 | bevel 0.05", name: "Bracket"}' });
-	await h.eventually(() => nodesOf(A), (ns) => ns.length === 1, 'the AI flow tool added a Parametric part node', 8000);
-	const [node] = await nodesOf(A);
-	await h.eventually(() => dataOf(A), (d) => !!d.part && /closed/.test(d.status ?? '') && !/NOT/.test(d.status) && /bounds/.test(d.status), 'the node names its part; status: triangles, closed, bounds', 30000);
-	const uuid = (await dataOf(A)).part;
-	const placed = await partOf(A, uuid);
-	h.check(sized(placed?.size, 1, 2, 3) && near(placed.minY, 0), 'A: a real object, 1 wide, 2 TALL, 3 deep (Y-up), bottom on the floor: ' + JSON.stringify(placed?.size));
-	h.check(JSON.stringify(await tool(A, 'list_scene', {})).includes(uuid), 'list_scene shows the part');
-	// (2) B has no module
 	h.check(!(await B.page.evaluate(() => typeof window.__parametricPart)).includes('object'), 'B has no Parametric modelling module');
+
+	// (1) Add search: "Bolt" under Parametric part
+	await A.page.evaluate(() => window.__tp.test.v1.enableShiftAdd.set(true));
+	const before = new Set((await sharedMeshes(A)).map((m) => m.uuid));
+	await A.page.mouse.move(800, 450);
+	await A.page.keyboard.press('Shift+KeyA');
+	const addBox = A.page.locator('#add-search-input');
+	await addBox.waitFor({ state: 'visible', timeout: 15000 }).catch(() => {});
+	await A.page.keyboard.type('bolt');
+	await A.page.keyboard.press('Enter');
+	const bolt = await h.eventually(() => sharedMeshes(A), (ms) => ms.some((m) => !before.has(m.uuid) && m.name === 'Bolt'), 'Add search "Bolt" places a parametric part', 30000).then(() => sharedMeshes(A)).then((ms) => ms.find((m) => !before.has(m.uuid) && m.name === 'Bolt'));
+	const boltStamp = bolt ? await stampOf(A, bolt.uuid) : null;
+	h.check(boltStamp?.module === 'parametric-modelling' && /^cyl 0.18 0.12 6/.test(boltStamp.recipe ?? ''), 'the bolt carries its recipe on the object: ' + JSON.stringify(boltStamp));
+	const listed = JSON.stringify(await tool(A, 'list_scene', {}));
+	h.check(!!bolt && listed.includes(bolt.uuid) && listed.includes('cyl 0.18 0.12 6'), 'list_scene shows the part with its recipe');
+	if (bolt) await h.eventually(() => partOf(B, bolt.uuid), (m) => !!m && m.tris === bolt.tris, 'B (no module) sees the bolt mesh', 20000);
+
+	// (2) create_part from a recipe, an exact position (no floor drop)
+	const made = await tool(A, 'create_part', { name: 'Bracket', recipe: 'box 1 2 3 | bevel 0.05', position: [3, 1, 0] });
+	console.log('  diag create_part: ' + JSON.stringify(made).slice(0, 300));
+	const uuid = made?.uuid;
+	h.check(!!uuid && /closed/.test(made.status ?? '') && !/NOT/.test(made.status) && /bounds 2\.5 0 -1\.5 to 3\.5 2 1\.5/.test(made.status), 'create_part answers the uuid, closed and world bounds (Y-up: 2 tall, centred at y 1)');
+	const placed = await partOf(A, uuid);
+	h.check(sized(placed?.size, 1, 2, 3) && near(placed.minY, 0), 'A: a real object, 1 wide, 2 TALL, 3 deep at the asked position: ' + JSON.stringify(placed?.size));
+	const noModule = await tool(B, 'create_part', { recipe: 'box' });
+	h.check(/Parametric modelling module/.test(String(noModule?.error)), 'create_part on B (no module) says it needs the module: ' + String(noModule?.error).slice(0, 80));
 	await h.eventually(() => partOf(B, uuid), (m) => !!m && sized(m.size, 1, 2, 3), 'B (no module) sees the same object, same mesh', 20000);
 
 	// (3) select + drag the real gizmo arrow
-	await A.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), uuid);
-	await A.page.evaluate(() => window.__tp.test.v1.inspectorClose.set(false));
+	await select(A, uuid);
 	await A.page.waitForTimeout(800);
-	const before = await posOf(A, uuid);
+	const start = await posOf(A, uuid);
 	const point = await arrowPoint(A.page);
 	h.check(!!point, 'the gizmo arrow is on screen for the selected part');
-	console.log('  diag arrow: ' + JSON.stringify(point) + ' under: ' + (await A.page.evaluate((pt) => { const e = pt && document.elementFromPoint(pt[0], pt[1]); return e ? e.tagName + '#' + e.id + '.' + String(e.className).slice(0, 60) : 'none'; }, point)));
-	console.log('  diag sel: ' + (await A.page.evaluate(() => { let o; window.__tp.test.v1.selectedObject?.subscribe((v) => (o = v))(); return JSON.stringify({ sel: o?.uuid, name: o?.name, inspector: !!document.querySelector('#model-source-section'), ids: [...document.querySelectorAll('[id^="model-"]')].map((e) => e.id) }); })));
 	if (point) {
 		await A.page.mouse.move(point[0], point[1]);
 		await A.page.mouse.down();
 		await A.page.mouse.move(point[0] + 90, point[1] + 6, { steps: 10 });
 		await A.page.mouse.up();
 	}
-	await h.eventually(() => posOf(A, uuid), (p) => Math.abs(p[0] - before[0]) > 0.1, 'the gizmo drag moves the part', 4000);
+	await h.eventually(() => posOf(A, uuid), (p) => Math.abs(p[0] - start[0]) > 0.1, 'the gizmo drag moves the part', 4000);
 	const moved = await posOf(A, uuid);
 	await h.eventually(() => posOf(B, uuid), (p) => !!p && near(p[0], moved[0]), 'B sees it moved', 8000);
 
@@ -130,27 +143,30 @@ h.run(async () => {
 	await h.eventually(() => partOf(A, uuid), (m) => !!m && sized(m.size, 1, 1, 1), 'Save rebuilds the part in place (same uuid, now 1 x 1 x 1)', 30000);
 	const kept = await posOf(A, uuid);
 	h.check(near(kept[0], moved[0]) && near(kept[1], moved[1]) && near(kept[2], moved[2]), 'the moved position is kept');
-	h.check((await dataOf(A)).recipe === 'box 1 1 1 | bevel 0.05', 'the node follows the edited recipe');
+	h.check((await stampOf(A, uuid))?.recipe === 'box 1 1 1 | bevel 0.05', 'the object carries the edited recipe');
 	await h.eventually(() => partOf(B, uuid), (m) => !!m && sized(m.size, 1, 1, 1), 'B (no module) gets the rebuilt mesh', 20000);
 	await undo(A);
-	await h.eventually(() => Promise.all([partOf(A, uuid), partOf(B, uuid), dataOf(A)]), ([a, b, d]) => sized(a?.size, 1, 2, 3) && sized(b?.size, 1, 2, 3) && d.recipe === 'box 1 2 3 | bevel 0.05', 'one undo puts the recipe and the mesh back on A and B', 30000);
+	await h.eventually(() => Promise.all([partOf(A, uuid), partOf(B, uuid), stampOf(A, uuid)]), ([a, b, d]) => sized(a?.size, 1, 2, 3) && sized(b?.size, 1, 2, 3) && d?.recipe === 'box 1 2 3 | bevel 0.05', 'one undo puts the recipe and the mesh back on A and B', 30000);
 
-	// (5) a slider preview stays in A's tab
-	await A.page.evaluate((id) => window.__tp.test.v1.nodesHandler.previewNodeData(id, { recipe: 'box 1 3 3 | bevel 0.05' }, 'scene'), node.id);
-	await h.eventually(() => A.page.evaluate(() => window.__parametricPart.debug().overlays.length), (n) => n === 1, 'preview: an overlay shows on A', 20000);
-	await A.page.waitForTimeout(1500);
-	h.check(sized((await partOf(B, uuid))?.size, 1, 2, 3) && sized((await partOf(A, uuid))?.size, 1, 2, 3), 'preview: the shared part is unchanged on A and B (nothing sent)');
-	await A.page.evaluate((id) => window.__tp.test.v1.nodesHandler.setNodeData(id, { recipe: 'box 1 3 3 | bevel 0.05' }), node.id);
-	await h.eventually(() => partOf(B, uuid), (m) => sized(m?.size, 1, 3, 3), 'the commit rebuilds it for B', 30000);
-	h.check((await A.page.evaluate(() => window.__parametricPart.debug().overlays.length)) === 0, 'the overlay is gone after the commit');
-
-	// (6) convert through the assistant's update_flow_nodes; the recipe is kept
-	await tool(A, 'update_flow_nodes', { graph: 'scene', updates: [{ id: node.id, data: { convert: true } }] });
-	await h.eventually(() => A.page.evaluate((u) => window.__parametricPart.debug().parts.find((p) => p.part === u)?.data, uuid), (d) => d?.converted === true && d.recipe === 'box 1 3 3 | bevel 0.05', 'convert: the object keeps its recipe, marked converted', 30000);
-	await A.page.evaluate((u) => window.__tp.test.v1.objectActions.selectObject(u), uuid);
-	await A.page.evaluate(() => window.__tp.test.v1.inspectorClose.set(false));
+	// (5) the assistant edits: set_geometry {recipe}, then convert and restore
+	const edited = await tool(A, 'set_geometry', { updates: [{ uuid, recipe: 'box 1 3 3 | bevel 0.05' }] });
+	console.log('  diag set_geometry: ' + JSON.stringify(edited).slice(0, 300));
+	await h.eventually(() => partOf(B, uuid), (m) => sized(m?.size, 1, 3, 3), 'set_geometry {recipe} rebuilds it in place (B sees 3 tall)', 30000);
+	await tool(A, 'set_geometry', { updates: [{ uuid, parametric: 'convert' }] });
+	await h.eventually(() => stampOf(A, uuid), (d) => d?.converted === true && d.recipe === 'box 1 3 3 | bevel 0.05', 'convert: the object keeps its recipe, marked converted', 30000);
+	await select(A, uuid);
 	await h.eventually(() => A.page.locator('#model-module-parametric-modelling-restore').count(), (n) => n === 1, 'Inspector: Restore parametric on the converted mesh', 8000);
 	h.check((await A.page.locator('#model-module-parametric-modelling-convert').count()) === 0, 'Inspector: no Convert on a converted mesh');
+	await tool(A, 'set_geometry', { updates: [{ uuid, parametric: 'restore' }] });
+	await h.eventually(() => stampOf(A, uuid), (d) => d?.converted === false, 'restore: parametric again', 30000);
+
+	// (6) Set part value at play time: number 2 (the box height) to 0.5 on A's own copy
+	await tool(A, 'create_flow_nodes', { graph: uuid, text: 's = setpartvalue {number: 2, value: 0.5}' });
+	await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
+	await h.eventually(() => partOf(A, uuid), (m) => sized(m?.size, 1, 0.5, 3), 'Play: Set part value rebuilds A\'s copy (0.5 tall)', 30000);
+	h.check(sized((await partOf(B, uuid))?.size, 1, 3, 3) && (await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'the play-time change is local: B and the saved recipe unchanged');
+	await A.page.evaluate(() => window.__tp.test.v1.playMode.exitPlay());
+	await h.eventually(() => partOf(A, uuid), (m) => sized(m?.size, 1, 3, 3), 'Stop puts the saved mesh back', 10000);
 
 	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__parametricPart?.debug())).slice(0, 400));
 	await h.finish(browser);
