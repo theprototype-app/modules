@@ -118,7 +118,7 @@ h.run(async () => {
 	await h.eventually(() => dataOf(A), (d) => /^live:/.test(d.status ?? ''), 'the fixed recipe is live again', 15000);
 
 	// (6) Bake through the Properties toggle
-	await A.page.locator('#flow-prop-bake').check();
+	await A.page.locator('#flow-prop-bake').click(); // click, not check(): the module turns bake back off once the mesh is placed, which can beat check()'s own verify
 	await h.eventually(() => dataOf(A), (d) => !!d.baked && d.bake === false && /^baked:/.test(d.status ?? ''), 'Bake: the node names the placed mesh', 30000);
 	const baked = (await dataOf(A)).baked;
 	await h.eventually(() => sharedMeshes(B), (ms) => ms.some((m) => m.uuid === baked && sized(m.size, 1, 4, 2) && near(m.minY, 0)), 'B receives ONE ordinary mesh, 1 x 4 x 2, on the floor', 30000);
