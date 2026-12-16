@@ -1,4 +1,4 @@
-// sculpt-part: the module entry, bundled to module.js (npm run build:sculpt-part).
+// parametric-modelling: the module entry, bundled to module.js (npm run build:parametric-modelling).
 // A "Sculpt part" node holds a recipe ("box | bevel 0.05 | shell 0.02"). The RECIPE is the part:
 // it is what the node stores, saves and sends to peers. While the node is LIVE, every peer that has
 // this module builds the mesh itself from the recipe (sculta, GPL, WASM, in this module's own Web
@@ -15,8 +15,8 @@ import { stepControls } from './steps.js';
 import { makeWorkerClient } from './workerClient.js';
 import { makeLatestWins } from './latest.js';
 
-const TYPE = 'sculptpart';
-const GROUP = 'sculpt-part-live';
+const TYPE = 'parametricpart';
+const GROUP = 'parametric-live';
 const HELLO_MS = 1500;
 const STATUS_QUIET_MS = 400;
 
@@ -46,7 +46,7 @@ export const nodeRow = {
 		doc: 'A live solid part from a recipe: a shape, then steps after |, e.g. "box 1 1 2 | bevel 0.05 | cut sphere 0.6". Shapes: box, sphere, cyl, cone, torus. Steps: bevel, shell, cut, union, move, rotate, scale, subsurf. Each number is a slider. Set bake: true to turn it into a normal mesh.',
 		// written by the module, never by a person: status (the builder's last result, no undo step),
 		// baked (the placed mesh's uuid). Left out of params so Properties shows no edit row for baked
-		params: { recipe: 'box | bevel 0.05', name: 'Sculpted part', status: '' },
+		params: { recipe: 'box | bevel 0.05', name: 'Parametric part', status: '' },
 		controlsFor,
 		outputs: { part: { id: 'part', type: 'object' } },
 		/** @param {any} _inputs @param {Record<string, any>} params */
@@ -55,7 +55,7 @@ export const nodeRow = {
 };
 
 export default {
-	id: 'sculpt-part',
+	id: 'parametric-modelling',
 	name: 'Sculpt part',
 	version: '1.1.0',
 	sdk: 2,
@@ -225,7 +225,7 @@ export default {
 				const out = s && s.recipe === recipe ? s : await client.build(toScript(recipe));
 				const lift = s && s.recipe === recipe ? s.lift : -(out.bboxMin?.[2] ?? 0);
 				const at = baseOf(node);
-				const uuid = await api.placeModel(out.glb, { name: String(node.data?.name || 'Sculpted part'), at: [at[0], at[1] + (Number.isFinite(lift) ? lift : 0), at[2]] });
+				const uuid = await api.placeModel(out.glb, { name: String(node.data?.name || 'Parametric part'), at: [at[0], at[1] + (Number.isFinite(lift) ? lift : 0), at[2]] });
 				const status = `baked: ${out.tris} triangles${out.watertight ? ', closed' : ', NOT closed'}`;
 				api.flow.setNodeData(id, { bake: false, baked: String(uuid ?? ''), status }, { history: false });
 				log.push({ node: id, recipe, ok: true, text: status });
@@ -292,6 +292,6 @@ export default {
 			log: log.slice(-10)
 		});
 		// test/debug hook (never serialized)
-		if (typeof window !== 'undefined') /** @type {any} */ (window).__sculptPart = { debug: () => live.debug?.() };
+		if (typeof window !== 'undefined') /** @type {any} */ (window).__parametricPart = { debug: () => live.debug?.() };
 	}
 };

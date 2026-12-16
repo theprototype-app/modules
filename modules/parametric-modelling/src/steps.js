@@ -1,4 +1,4 @@
-// sculpt-part: a shorthand recipe as STEPS with typed numbers, and back to the recipe text.
+// parametric-modelling: a shorthand recipe as STEPS with typed numbers, and back to the recipe text.
 // sculta-3d 0.4.7 has no parse API (eval/export/spec only), so the module owns this: it reads its
 // own shorthand ("box 1 2 3 | bevel 0.05 | cut sphere 0.35"), never sculta code. A recipe written
 // as sculta code (anything with '(') has no steps here: it stays a text-only recipe.

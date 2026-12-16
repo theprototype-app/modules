@@ -39,4 +39,4 @@ This module is licensed **GPL-3.0-or-later** (see `LICENSE` in this folder), bec
 of this repository stays MIT. The app's core does not include sculta: it only loads this module's
 files when a person installs it.
 
-Build: `npm run build:sculpt-part`. Tests: `npm run test:sculpt-part`.
+Build: `npm run build:parametric-modelling`. Tests: `npm run test:parametric-modelling`.

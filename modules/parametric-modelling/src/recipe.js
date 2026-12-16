@@ -1,4 +1,4 @@
-// sculpt-part: the recipe text a person (or the assistant) types, turned into a sculta script.
+// parametric-modelling: the recipe text a person (or the assistant) types, turned into a sculta script.
 // Pure: no DOM, no worker, so test/run.mjs checks it in Node.
 //
 // Two forms:

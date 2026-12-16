@@ -1,4 +1,4 @@
-// sculpt-part: THE WORKER (bundled to assets/sculpt-worker.js, a classic worker started from a blob).
+// parametric-modelling: THE WORKER (bundled to assets/parametric-worker.js, a classic worker started from a blob).
 // Holds one sculta engine (WASM). Every build runs in a FRESH session (a session keeps earlier parts)
 // and is freed after. Messages {id, op, ...}; replies {id, ok, ...}.
 import { loadSculta } from 'sculta-3d/edge';

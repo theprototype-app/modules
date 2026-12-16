@@ -1,4 +1,4 @@
-// sculpt-part: LATEST WINS. While a slider is dragged the recipe changes many times a second; a
+// parametric-modelling: LATEST WINS. While a slider is dragged the recipe changes many times a second; a
 // build takes tens of ms to a second. Per node: at most one build runs, at most one waits (the
 // newest recipe; older waiting ones are dropped), and a result that is no longer the newest
 // recipe is not shown. Pure (timers injectable) so test/run.mjs checks it in Node.

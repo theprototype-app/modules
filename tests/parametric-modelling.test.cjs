@@ -1,4 +1,4 @@
-// sculpt-part test-flight: the REAL zip (sculta wasm inside) on peers A and B, live editing.
+// parametric-modelling test-flight: the REAL zip (sculta wasm inside) on peers A and B, live editing.
 //
 // THE CLAIMS: (1) the assistant's own flow tool adds a Sculpt part node; (2) every peer with the
 // module builds the LIVE part itself from the recipe (sizes agree), and no mesh enters the shared
@@ -10,18 +10,18 @@
 // shows sculta's hint; (6) Bake places ONE normal mesh that B receives, the live parts go; one undo
 // removes the mesh and the live part comes back.
 //
-//   npm run pack -- sculpt-part && APP_URL=https://localhost:<port>/ node tests/sculpt-part.test.cjs
+//   npm run pack -- parametric-modelling && APP_URL=https://localhost:<port>/ node tests/parametric-modelling.test.cjs
 const h = require('./helpers.cjs');
 
 const nodesOf = (peer) =>
 	peer.page.evaluate(() =>
 		window.__tp.test.v1
 			.allNodes()
-			.filter((n) => n.type === 'sculptpart')
+			.filter((n) => n.type === 'parametricpart')
 			.map((n) => ({ id: n.id, data: { ...(n.data ?? {}) } }))
 	);
 const dataOf = (peer) => nodesOf(peer).then((ns) => ns[0]?.data ?? {});
-const liveOf = (peer) => peer.page.evaluate(() => window.__sculptPart?.debug()?.live ?? []);
+const liveOf = (peer) => peer.page.evaluate(() => window.__parametricPart?.debug()?.live ?? []);
 /** meshes in the SHARED scene (objectsGroup) with triangles: a live part must never be one */
 const sharedMeshes = (peer) =>
 	peer.page.evaluate(() => {
@@ -50,15 +50,15 @@ h.run(async () => {
 	const browser = await h.launch();
 	const A = await h.setupPage(browser, 'A');
 	const B = await h.setupPage(browser, 'B');
-	await h.installModule(A, 'sculpt-part');
-	await h.installModule(B, 'sculpt-part');
+	await h.installModule(A, 'parametric-modelling');
+	await h.installModule(B, 'parametric-modelling');
 	await h.connect(B, A);
 	const meshesBefore = (await sharedMeshes(A)).length;
 
 	// (1) the assistant's flow tool, as a connected AI calls it
-	const described = JSON.stringify(await A.page.evaluate(() => window.__tp.test.v1.aiTools.executeAiTool('describe_node_types', { types: ['sculptpart'] })));
+	const described = JSON.stringify(await A.page.evaluate(() => window.__tp.test.v1.aiTools.executeAiTool('describe_node_types', { types: ['parametricpart'] })));
 	h.check(/recipe/.test(described) && /bake: true/.test(described), 'describe_node_types gives the recipe param and says how to bake');
-	await A.page.evaluate(() => window.__tp.test.v1.aiTools.executeAiTool('create_flow_nodes', { graph: 'scene', text: 's = sculptpart "Bracket part" {recipe: "box 1 2 3 | bevel 0.05", name: "Bracket"}' }));
+	await A.page.evaluate(() => window.__tp.test.v1.aiTools.executeAiTool('create_flow_nodes', { graph: 'scene', text: 's = parametricpart "Bracket part" {recipe: "box 1 2 3 | bevel 0.05", name: "Bracket"}' }));
 	await h.eventually(() => nodesOf(A), (ns) => ns.length === 1, 'the AI flow tool added a Sculpt part node', 8000);
 	const [node] = await nodesOf(A);
 
@@ -80,7 +80,7 @@ h.run(async () => {
 	const slider = A.page.locator('[data-prop-range="step0.a2"]');
 	await h.eventually(() => slider.count(), (n) => n === 1, 'the recipe numbers are sliders (box height = step0.a2)', 6000);
 	h.check((await A.page.locator('[data-prop-range]').count()) === 4, 'one slider per recipe number (box 3 + bevel 1)');
-	const settled = await A.page.evaluate(() => ({ ...window.__sculptPart.debug().latest }));
+	const settled = await A.page.evaluate(() => ({ ...window.__parametricPart.debug().latest }));
 	/** one input event per frame of the drag, like a pointer moving the thumb */
 	const dragTo = (values) =>
 		slider.evaluate(async (el, vals) => {
@@ -93,13 +93,13 @@ h.run(async () => {
 	await dragTo([3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 3.8, 3.9, 4]);
 	await h.eventually(() => liveOf(A), (l) => l.length === 1 && sized(l[0].size, 1, 4, 2), 'mid-drag: A previews the 4 tall part', 15000);
 	h.check(/^box 1 2 3 /.test((await dataOf(B)).recipe ?? ''), 'mid-drag: B still has the old recipe (the preview stays on A)');
-	const during = await A.page.evaluate(() => ({ ...window.__sculptPart.debug().latest }));
+	const during = await A.page.evaluate(() => ({ ...window.__parametricPart.debug().latest }));
 	console.log('  latest-wins: ' + JSON.stringify({ settled, during }));
 	h.check(during.ran - settled.ran < during.asked - settled.asked, 'latest wins: fewer builds ran than recipes were asked for (' + (during.ran - settled.ran) + ' of ' + (during.asked - settled.asked) + ')');
 	await slider.evaluate((el) => el.dispatchEvent(new Event('change', { bubbles: true })));
 	await h.eventually(() => dataOf(B), (d) => d.recipe === 'box 1 2 4 | bevel 0.05', 'drag end: B has the new recipe', 6000);
 	await h.eventually(() => liveOf(B), (l) => l.length === 1 && sized(l[0].size, 1, 4, 2), "B's live part follows (4 tall)", 20000);
-	h.check((await liveOf(A)).length === 1 && (await A.page.evaluate(() => window.__sculptPart.debug().groupMeshes)) === 1, "still ONE live part on A: the module's group holds one mesh (replaced, not added)");
+	h.check((await liveOf(A)).length === 1 && (await A.page.evaluate(() => window.__parametricPart.debug().groupMeshes)) === 1, "still ONE live part on A: the module's group holds one mesh (replaced, not added)");
 	await A.page.waitForTimeout(800); // the builder's status write (no undo step) lands first
 
 	// (4) one undo = the whole drag, on both peers; redo brings it back
@@ -128,6 +128,6 @@ h.run(async () => {
 	await h.eventually(() => sharedMeshes(B), (ms) => !ms.some((m) => m.uuid === baked), 'one undo removes the baked mesh', 8000);
 	await h.eventually(() => liveOf(A), (l) => l.length === 1 && sized(l[0].size, 1, 4, 2), 'and the live part comes back', 20000);
 
-	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__sculptPart?.debug())).slice(0, 400));
+	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__parametricPart?.debug())).slice(0, 400));
 	await h.finish(browser);
 });

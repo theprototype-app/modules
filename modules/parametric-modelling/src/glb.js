@@ -1,4 +1,4 @@
-// sculpt-part: the triangles of a sculta .glb as flat arrays, for the LIVE preview mesh (built on
+// parametric-modelling: the triangles of a sculta .glb as flat arrays, for the LIVE preview mesh (built on
 // every peer from the recipe, never sent). sculta's glb is Y-up already, one node per part, with no
 // node transforms; every mesh primitive is merged. Pure (test/run.mjs reads a real build with it).
 

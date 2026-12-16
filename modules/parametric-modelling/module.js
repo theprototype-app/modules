@@ -1,4 +1,4 @@
-// modules/sculpt-part/src/recipe.js
+// modules/parametric-modelling/src/recipe.js
 var MAX_RECIPE = 2e3;
 var PRIMITIVES = {
   box: [1, 1, 1],
@@ -63,7 +63,7 @@ function shortError(message) {
   return s;
 }
 
-// modules/sculpt-part/src/steps.js
+// modules/parametric-modelling/src/steps.js
 var NUM2 = /^[-+]?(\d+(\.\d*)?|\.\d+)([eE][-+]?\d+)?$/;
 var SAME = { move: "translate", round: "bevel", subtract: "cut", minus: "cut", plus: "union", cylinder: "cyl" };
 var STEP_DEFAULTS = { bevel: [0.05], inset: [0.05] };
@@ -179,7 +179,7 @@ function setStepArg(recipe, i, where, j, value) {
   return serialiseSteps(steps);
 }
 
-// modules/sculpt-part/src/workerClient.js
+// modules/parametric-modelling/src/workerClient.js
 var BUILD_TIMEOUT_MS = 15e3;
 function makeWorkerClient(api, opts = {}) {
   const timeoutMs = opts.timeoutMs ?? BUILD_TIMEOUT_MS;
@@ -212,12 +212,12 @@ function makeWorkerClient(api, opts = {}) {
     });
   }
   async function start() {
-    const scriptUrl = api.assetUrl("assets/sculpt-worker.js");
+    const scriptUrl = api.assetUrl("assets/parametric-worker.js");
     const wasmUrl = api.assetUrl("assets/sculta.wasm");
     if (!scriptUrl || !wasmUrl) throw new Error("the worker or wasm file is missing from the module");
     const text = await (await fetch(scriptUrl)).text();
     const url = URL.createObjectURL(new Blob([text], { type: "text/javascript" }));
-    worker = new Worker(url, { name: "sculpt-part" });
+    worker = new Worker(url, { name: "parametric-modelling" });
     URL.revokeObjectURL(url);
     worker.onmessage = (event) => {
       const msg = event.data ?? {};
@@ -235,7 +235,7 @@ function makeWorkerClient(api, opts = {}) {
     await call("init", { wasmUrl }, 3e4);
   }
   function ensure() {
-    if (dead) return Promise.reject(new Error("sculpt-part unloaded"));
+    if (dead) return Promise.reject(new Error("parametric-modelling unloaded"));
     if (worker && !starting) return Promise.resolve();
     starting ??= start().then(
       () => void (starting = null),
@@ -248,7 +248,7 @@ function makeWorkerClient(api, opts = {}) {
   }
   api.onUnload(() => {
     dead = true;
-    kill("sculpt-part unloaded");
+    kill("parametric-modelling unloaded");
   });
   return {
     stats,
@@ -270,7 +270,7 @@ function makeWorkerClient(api, opts = {}) {
   };
 }
 
-// modules/sculpt-part/src/latest.js
+// modules/parametric-modelling/src/latest.js
 function makeLatestWins(run, done, opts = {}) {
   const delayMs = opts.delayMs ?? 30;
   const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
@@ -339,9 +339,9 @@ function makeLatestWins(run, done, opts = {}) {
   };
 }
 
-// modules/sculpt-part/src/index.js
-var TYPE = "sculptpart";
-var GROUP = "sculpt-part-live";
+// modules/parametric-modelling/src/index.js
+var TYPE = "parametricpart";
+var GROUP = "parametric-live";
 var HELLO_MS = 1500;
 var STATUS_QUIET_MS = 400;
 var live = {
@@ -372,7 +372,7 @@ var nodeRow = {
     doc: 'A live solid part from a recipe: a shape, then steps after |, e.g. "box 1 1 2 | bevel 0.05 | cut sphere 0.6". Shapes: box, sphere, cyl, cone, torus. Steps: bevel, shell, cut, union, move, rotate, scale, subsurf. Each number is a slider. Set bake: true to turn it into a normal mesh.',
     // written by the module, never by a person: status (the builder's last result, no undo step),
     // baked (the placed mesh's uuid). Left out of params so Properties shows no edit row for baked
-    params: { recipe: "box | bevel 0.05", name: "Sculpted part", status: "" },
+    params: { recipe: "box | bevel 0.05", name: "Parametric part", status: "" },
     controlsFor,
     outputs: { part: { id: "part", type: "object" } },
     /** @param {any} _inputs @param {Record<string, any>} params */
@@ -380,7 +380,7 @@ var nodeRow = {
   }
 };
 var index_default = {
-  id: "sculpt-part",
+  id: "parametric-modelling",
   name: "Sculpt part",
   version: "1.1.0",
   sdk: 2,
@@ -534,7 +534,7 @@ var index_default = {
         const out = s && s.recipe === recipe ? s : await client.build(toScript(recipe));
         const lift = s && s.recipe === recipe ? s.lift : -(out.bboxMin?.[2] ?? 0);
         const at = baseOf(node);
-        const uuid = await api.placeModel(out.glb, { name: String(node.data?.name || "Sculpted part"), at: [at[0], at[1] + (Number.isFinite(lift) ? lift : 0), at[2]] });
+        const uuid = await api.placeModel(out.glb, { name: String(node.data?.name || "Parametric part"), at: [at[0], at[1] + (Number.isFinite(lift) ? lift : 0), at[2]] });
         const status = `baked: ${out.tris} triangles${out.watertight ? ", closed" : ", NOT closed"}`;
         api.flow.setNodeData(id, { bake: false, baked: String(uuid ?? ""), status }, { history: false });
         log.push({ node: id, recipe, ok: true, text: status });
@@ -597,7 +597,7 @@ var index_default = {
       worker: client.stats,
       log: log.slice(-10)
     });
-    if (typeof window !== "undefined") window.__sculptPart = { debug: () => live.debug?.() };
+    if (typeof window !== "undefined") window.__parametricPart = { debug: () => live.debug?.() };
   }
 };
 export {

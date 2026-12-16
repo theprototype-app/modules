@@ -1,5 +1,5 @@
-// Pure-node tests for sculpt-part, run WITHOUT the app:
-//   node modules/sculpt-part/test/run.mjs      (npm run test:sculpt-part)
+// Pure-node tests for parametric-modelling, run WITHOUT the app:
+//   node modules/parametric-modelling/test/run.mjs      (npm run test:parametric-modelling)
 //
 // The recipe parser (shorthand -> sculta script, refusals), then the REAL worker code (src/worker.js
 // with a stand-in `self`) on the REAL wasm: a box recipe gives a glb whose mesh is closed (every

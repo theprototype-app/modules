@@ -1,9 +1,0 @@
-{
-	"id": "sculpt-part",
-	"name": "Sculpt part",
-	"version": "1.1.0",
-	"format": 1,
-	"description": "A Sculpt part node: type a recipe like \"box | bevel 0.05 | shell 0.02\", drag its numbers, and a solid part follows live; Bake makes it a normal mesh. Built with sculta (GPL) in a Web Worker.",
-	"entry": "module.js",
-	"files": ["module.js", "assets/sculpt-worker.js", "assets/sculta.wasm", "LICENSE"]
-}

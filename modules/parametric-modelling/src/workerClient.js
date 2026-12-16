@@ -1,4 +1,4 @@
-// sculpt-part: the worker's main-thread half. Started on the FIRST build (a scene without a Sculpt
+// parametric-modelling: the worker's main-thread half. Started on the FIRST build (a scene without a Sculpt
 // part node never downloads the wasm). A build that takes longer than BUILD_TIMEOUT_MS kills the
 // worker; the next build starts a fresh one.
 
@@ -44,13 +44,13 @@ export function makeWorkerClient(api, opts = {}) {
 	}
 
 	async function start() {
-		const scriptUrl = api.assetUrl('assets/sculpt-worker.js');
+		const scriptUrl = api.assetUrl('assets/parametric-worker.js');
 		const wasmUrl = api.assetUrl('assets/sculta.wasm');
 		if (!scriptUrl || !wasmUrl) throw new Error('the worker or wasm file is missing from the module');
 		// re-wrap as JavaScript: a zip asset's blob may carry no type, and a worker script must be JS
 		const text = await (await fetch(scriptUrl)).text();
 		const url = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
-		worker = new Worker(url, { name: 'sculpt-part' });
+		worker = new Worker(url, { name: 'parametric-modelling' });
 		URL.revokeObjectURL(url);
 		worker.onmessage = (event) => {
 			const msg = event.data ?? {};
@@ -69,7 +69,7 @@ export function makeWorkerClient(api, opts = {}) {
 	}
 
 	function ensure() {
-		if (dead) return Promise.reject(new Error('sculpt-part unloaded'));
+		if (dead) return Promise.reject(new Error('parametric-modelling unloaded'));
 		if (worker && !starting) return Promise.resolve();
 		starting ??= start().then(
 			() => void (starting = null),
@@ -83,7 +83,7 @@ export function makeWorkerClient(api, opts = {}) {
 
 	api.onUnload(() => {
 		dead = true;
-		kill('sculpt-part unloaded');
+		kill('parametric-modelling unloaded');
 	});
 
 	return {
