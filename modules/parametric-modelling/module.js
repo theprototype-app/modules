@@ -1,5 +1,7 @@
 // modules/parametric-modelling/src/recipe.js
 var MAX_RECIPE = 2e3;
+var LIMITS = { steps: 32, segments: 256, bevelSegments: 16, subsurf: 4, arrayCopies: 400 };
+var SEGMENT_ARG = { sphere: 1, cyl: 2, cylinder: 2, cone: 3 };
 var PRIMITIVES = {
   box: [1, 1, 1],
   sphere: [0.5],
@@ -89,7 +91,34 @@ function parseRecipe(text) {
   const parts = src.split("|");
   const head = parts[0].split(/\s+/).filter(Boolean);
   if (!head.length) throw fail("the recipe starts with | (start with a shape, like box)");
-  return [parseShape(head), ...parts.slice(1).map(parseStep)];
+  if (parts.length > LIMITS.steps) throw fail(`the recipe has more than ${LIMITS.steps} steps`);
+  const steps = [parseShape(head), ...parts.slice(1).map(parseStep)];
+  checkLimits(steps);
+  return steps;
+}
+function checkShape(shape) {
+  const i = (
+    /** @type {any} */
+    SEGMENT_ARG[shape.op]
+  );
+  if (i !== void 0 && shape.args[i] > LIMITS.segments) throw fail(`${shape.op} takes at most ${LIMITS.segments} segments`);
+}
+function checkLimits(steps) {
+  let levels = 0;
+  let copies = 1;
+  checkShape(
+    /** @type {Shape} */
+    steps[0]
+  );
+  for (const s of steps.slice(1)) {
+    if (s.shape) checkShape(s.shape);
+    const op = canon(s.op);
+    if (op === "bevel" && (s.args[1] ?? 0) > LIMITS.bevelSegments) throw fail(`bevel takes at most ${LIMITS.bevelSegments} segments`);
+    if (op === "subsurf") levels += s.args[0] ?? 1;
+    if (op === "array") copies *= Math.max(1, s.args[0] ?? 1);
+  }
+  if (levels > LIMITS.subsurf) throw fail(`subsurf adds at most ${LIMITS.subsurf} levels in one recipe`);
+  if (copies > LIMITS.arrayCopies) throw fail(`array makes at most ${LIMITS.arrayCopies} copies in one recipe`);
 }
 function fmt(n) {
   const v = Math.round(n * 1e4) / 1e4;

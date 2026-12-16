@@ -39,6 +39,10 @@ also inside a `cut` or `union`: `box | cut cyl 0.2 2 rot 90 0 0 at 0 0.25 0`.
 
 Anything with `(` is passed to Sculta as its own script, which is **Z-up** (Sculta's axes).
 
+**Limits** (every build, typed or loaded with a scene): at most 2000 characters and 32 steps, 256 segments
+per shape, 16 bevel segments, 4 subsurf levels and 400 array copies in one recipe. A build that runs longer
+than 15 seconds is stopped.
+
 **Status** (the assistant's answer): triangles, `closed` or `NOT closed` (our own edge check on the mesh: every
 edge shared by exactly two faces, no flat faces), size and world bounds. A bevel after a boolean
 can leave flat (zero-area) faces, shown in the status: bevel the shape before the `union`.

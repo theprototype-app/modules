@@ -8,7 +8,7 @@
 // client stops a build that runs past its time limit.
 
 import { readFileSync } from 'node:fs';
-import { toScript, shortError, MAX_RECIPE, withStep, serialise } from '../src/recipe.js';
+import { toScript, shortError, MAX_RECIPE, LIMITS, withStep, serialise } from '../src/recipe.js';
 import { makeWorkerClient } from '../src/workerClient.js';
 import { parseSteps, stepControls, setStepArg, MAX_SLIDERS } from '../src/steps.js';
 import { makeLatestWins } from '../src/latest.js';
@@ -93,6 +93,12 @@ check(/not a number/.test(throws(() => toScript('box | bevel big'))), 'refuses a
 check(/three numbers/.test(throws(() => toScript('box at 1 2'))) && /needs a shape/.test(throws(() => toScript('box | cut 0.5'))) && /does not take a shape/.test(throws(() => toScript('box | shell sphere'))), 'refuses half an at, a cut without a shape, a shape on a non-boolean');
 check(/empty/.test(throws(() => toScript('   '))), 'refuses an empty recipe');
 check(/longer than/.test(throws(() => toScript('box ' + '1 '.repeat(MAX_RECIPE)))), 'refuses an over-long recipe');
+// a stored recipe (a saved scene, a peer, a file) can be anything: the complexity caps hold on every build
+check(/more than 32 steps/.test(throws(() => toScript('box' + ' | bevel 0.01'.repeat(LIMITS.steps)))) && !throws(() => toScript('box' + ' | translate 0 0 0'.repeat(LIMITS.steps - 1))), 'caps the step count');
+check(/at most 256 segments/.test(throws(() => toScript('sphere 1 100000'))) && /at most 256/.test(throws(() => toScript('box | cut cyl 0.2 2 99999'))) && !throws(() => toScript('cone 1 0 1 256')), 'caps shape segments, inside a cut too');
+check(/bevel takes at most/.test(throws(() => toScript('box | bevel 0.05 500'))), 'caps bevel segments');
+check(/subsurf adds at most 4/.test(throws(() => toScript('box | subsurf 3 | subsurf 2'))) && !throws(() => toScript('box | subsurf 2 | subsurf 2')), 'caps subsurf levels across steps');
+check(/at most 400 copies/.test(throws(() => toScript('box | array 30 1 0 0 | array 30 0 1 0'))) && !throws(() => toScript('box | array 20 1 0 0 | array 20 0 1 0')), 'caps array copies across steps');
 check(/not allowed/.test(throws(() => toScript('p = load("x.glb")'))) && /not allowed/.test(throws(() => toScript('box | import 1'))), 'refuses file loaders (code and shorthand)');
 check(shortError("line 1: bxo(): unknown function 'bxo' (did you mean 'box'?); accepted: box, cyl, sphere") === "line 1: bxo(): unknown function 'bxo' (did you mean 'box'?)", 'error text drops the accepted-names list');
 check(withStep('box | bevel 0.05', 'unwrap') === 'box 1 1 1 | bevel 0.05 | unwrap' && withStep('box | decimate 0.5', 'decimate 0.25') === 'box 1 1 1 | decimate 0.25', 'withStep: appends, or replaces the same last step');
