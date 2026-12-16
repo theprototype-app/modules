@@ -167,7 +167,9 @@ var nodeRow = {
   label: "Sculpt part",
   def: {
     doc: 'Builds a solid part from a recipe and places it in the scene. Recipe: a shape, then steps after |, e.g. "box | bevel 0.05 | shell 0.02" or "cyl 0.3 1 | cut sphere 0.35". Shapes: box, sphere, cyl, cone, torus. Steps: bevel, shell, cut, union, intersect, move, rotate, scale, subsurf. Sculta code with ( ) also works.',
-    params: { recipe: "box | bevel 0.05", name: "Sculpted part", status: "", part: "", built: "" },
+    // part (placed object uuid), built (the recipe it came from) and lift (how far its origin sits above
+    // its base) are written by the module; left out of params so the Properties panel shows no row for them
+    params: { recipe: "box | bevel 0.05", name: "Sculpted part", status: "" },
     outputs: { part: { id: "part", type: "object" } },
     /** @param {any} _inputs @param {Record<string, any>} params */
     eval: (_inputs, params) => ({ part: params.part || void 0 })
@@ -221,11 +223,13 @@ var index_default = {
       try {
         const code = toScript(recipe);
         const out = await client.build(code);
-        const lift = -(out.bboxMin[2] ?? 0);
-        const at = positionOf(node.data?.part) ?? [0, Number.isFinite(lift) ? lift : 0, 0];
+        const raw = -(out.bboxMin[2] ?? 0);
+        const lift = Number.isFinite(raw) ? raw : 0;
+        const old = positionOf(node.data?.part);
+        const at = old ? [old[0], old[1] - (Number(node.data?.lift) || 0) + lift, old[2]] : [0, lift, 0];
         const uuid = await api.placeModel(out.glb, { name: String(node.data?.name || "Sculpted part"), at });
         const status = `ok: ${out.tris} triangles${out.watertight ? ", closed" : ", NOT closed"}`;
-        api.flow.setNodeData(node.id, { part: String(uuid ?? ""), built: recipe, status });
+        api.flow.setNodeData(node.id, { part: String(uuid ?? ""), built: recipe, lift, status });
         log.push({ node: node.id, recipe, ok: true, text: status });
       } catch (error) {
         const text = shortError(
