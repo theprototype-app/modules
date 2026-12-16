@@ -1,10 +1,9 @@
-// parametric-modelling: the triangles of a sculta .glb as flat arrays, for the LIVE preview mesh (built on
-// every peer from the recipe, never sent). sculta's glb is Y-up already, one node per part, with no
+// parametric-modelling: the triangles of a sculta .glb as flat arrays, read back to check and re-write it (mesh.js). sculta's glb is Y-up already, one node per part, with no
 // node transforms; every mesh primitive is merged. Pure (test/run.mjs reads a real build with it).
 
 /**
  * @param {Uint8Array} glb
- * @returns {{positions: Float32Array, indices: Uint32Array}}
+ * @returns {{positions: Float32Array, indices: Uint32Array, uvs: Float32Array | null}}
  */
 export function glbTriangles(glb) {
 	const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
@@ -34,14 +33,19 @@ export function glbTriangles(glb) {
 	const positions = [];
 	/** @type {number[]} */
 	const indices = [];
+	/** @type {number[]} */
+	const uvs = [];
+	let allUv = true;
 	for (const mesh of json.meshes ?? [])
 		for (const prim of mesh.primitives ?? []) {
 			if (prim.mode !== undefined && prim.mode !== 4) continue; // triangles only
 			const pos = read(prim.attributes.POSITION);
 			const first = positions.length / 3;
 			for (const v of pos) positions.push(v);
+			if (prim.attributes.TEXCOORD_0 !== undefined) for (const v of read(prim.attributes.TEXCOORD_0)) uvs.push(v);
+			else allUv = false;
 			const idx = prim.indices !== undefined ? read(prim.indices) : [...Array(pos.length / 3).keys()];
 			for (const k of idx) indices.push(first + k);
 		}
-	return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices) };
+	return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices), uvs: allUv && uvs.length ? Float32Array.from(uvs) : null };
 }

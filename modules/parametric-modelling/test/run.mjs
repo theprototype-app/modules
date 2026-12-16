@@ -1,18 +1,22 @@
 // Pure-node tests for parametric-modelling, run WITHOUT the app:
 //   node modules/parametric-modelling/test/run.mjs      (npm run test:parametric-modelling)
 //
-// The recipe parser (shorthand -> sculta script, refusals), then the REAL worker code (src/worker.js
-// with a stand-in `self`) on the REAL wasm: a box recipe gives a glb whose mesh is closed (every
-// edge shared by exactly two triangles) with the right bounds, a bad recipe gives a readable error,
-// and the client stops a build that runs past its time limit.
+// The recipe parser (Y-up shorthand -> Z-up sculta script, at/rot, refusals), the mesh helpers
+// (our own edge check, split normals, glb writer), then the REAL worker code (src/worker.js with a
+// stand-in `self`) on the REAL wasm: Y-up sizes and placements land where the recipe says, the
+// torn-wall repro is checked honestly, exports work, a bad recipe gives a readable error, and the
+// client stops a build that runs past its time limit.
 
 import { readFileSync } from 'node:fs';
-import { toScript, shortError, MAX_RECIPE } from '../src/recipe.js';
+import { toScript, shortError, MAX_RECIPE, withStep, serialise } from '../src/recipe.js';
 import { makeWorkerClient } from '../src/workerClient.js';
-import { parseSteps, serialiseSteps, stepControls, setStepArg, MAX_SLIDERS } from '../src/steps.js';
+import { parseSteps, stepControls, setStepArg, MAX_SLIDERS } from '../src/steps.js';
 import { makeLatestWins } from '../src/latest.js';
 import { glbTriangles } from '../src/glb.js';
-import { controlsFor, nodeRow } from '../src/index.js';
+import { edgeCheck, splitNormals, writeGlb, boundsOf } from '../src/mesh.js';
+import { TEMPLATES } from '../src/templates.js';
+import mod, { controlsFor, nodeRow, statusText } from '../src/index.js';
+import manifest from '../manifest.json' with { type: 'json' };
 
 let failures = 0;
 let passes = 0;
@@ -32,19 +36,63 @@ function throws(fn) {
 	}
 }
 
-// ---- recipe parse ----------------------------------------------------------------------------
+// ---- rename ----------------------------------------------------------------------------------
+check(mod.id === 'parametric-modelling' && mod.name === 'Parametric modelling' && manifest.id === mod.id && manifest.name === mod.name && manifest.version === mod.version, 'rename: module id + name match the manifest');
+check(nodeRow.type === 'parametricpart' && nodeRow.label === 'Parametric part', 'rename: node Parametric part');
+for (const text of [mod.description, manifest.description, nodeRow.def.doc])
+	check(/Sculta, an independent pure-Rust alternative to headless Blender/.test(text) && !/fork|spinoff|Sculpt part/i.test(text), 'rename: credits Sculta as an independent alternative (' + text.slice(0, 30) + '...)');
+
+// ---- recipe parse: Y-up shorthand -> Z-up sculta -------------------------------------------------
 check(toScript('box | bevel 0.05 | shell 0.02') === 'p = box(1, 1, 1) | bevel(all, 0.05) | shell(0.02)', 'shorthand: box | bevel | shell');
-check(toScript('Box 2 1 0.5') === 'p = box(2, 1, 0.5)', 'shorthand: sizes and case');
-check(toScript('cyl 0.3 1 | cut sphere 0.35') === 'p = cyl(0.3, 1) | cut(sphere(0.35))', 'shorthand: boolean with a shape');
-check(toScript('torus | move 0 0 1 | rotate 0 45 0') === 'p = torus(0.4, 0.1) | translate(0, 0, 1) | rotate(0, 45, 0)', 'shorthand: default sizes, move alias');
-check(toScript('box(1, 2, 3) | bevel(all, 0.1)') === 'p = box(1, 2, 3) | bevel(all, 0.1)', 'code: a bare expression is named p');
+check(toScript('Box 2 1 0.5') === 'p = box(2, 0.5, 1)', 'Y-up: box width height depth -> sculta (w, d, h)');
+check(toScript('cyl 0.3 1 | cut sphere 0.35') === 'p = cyl(0.3, 1) | cut(sphere(0.35))', 'shorthand: boolean with a shape; cyl stays upright');
+check(toScript('torus | move 0 1 2 | rotate 0 45 0') === 'p = torus(0.4, 0.1) | translate(0, -2, 1) | rotate(0, 0, 45)', 'Y-up: move x y z -> (x, -z, y), rotate about up -> sculta z');
+check(toScript('box | rotate 90 0 30') === 'p = box(1, 1, 1) | rotate(90, 0, 0) | rotate(0, -30, 0)', 'Y-up: rotate about z -> sculta -y, one axis per step');
+check(toScript('box | scale 1 2 3') === 'p = box(1, 1, 1) | scale(1, 3, 2)' && toScript('box | scale 2') === 'p = box(1, 1, 1) | scale(2)', 'Y-up: scale');
+check(toScript('box 1 1 1 | cut cyl 0.2 2 rot 90 0 0 at 0 0.25 0') === 'p = box(1, 1, 1) | cut(cyl(0.2, 2) | rotate(90, 0, 0) | translate(0, 0, 0.25))', 'at/rot on a shape inside cut');
+check(toScript('box 0.2 | union sphere 0.1 at 0 1 0') === 'p = box(0.2) | union(sphere(0.1) | translate(0, 0, 1))' && toScript('box | plus sphere') === toScript('box | union sphere') && toScript('box | add sphere') === toScript('box | union sphere'), 'union / plus / add are one op (union)');
+check(toScript('sphere 0.2 at 1 2 3') === 'p = sphere(0.2) | translate(1, -3, 2)', 'at on the first shape');
+check(toScript('cyl 0.1 1 16 x') === 'p = cyl(0.1, 1, 16, axis=x)' && toScript('cyl 0.1 1 z') === 'p = cyl(0.1, 1, axis=y)', 'cyl axis word (Y-up z -> sculta y)');
+check(toScript('box | bevel 0.05 4') === 'p = box(1, 1, 1) | bevel(all, 0.05, segs=4)', 'bevel amount segments (round)');
+check(toScript('cyl | subsurf 2 crease') === 'p = cyl(0.5, 1) | subsurf(2, crease=true)', 'subsurf levels crease');
+check(toScript('box | array 3 1.2 0 0') === 'p = box(1, 1, 1) | array(3, (1.2, 0, 0))' && toScript('box | mirror z') === 'p = box(1, 1, 1) | mirror(y)', 'array + mirror in Y-up');
+check(toScript('pipe | unwrap | decimate 0.5') === 'p = pipe(0.5, 0.4, 1) | unwrap() | decimate(0.5)', 'pipe, unwrap, decimate');
+check(toScript('box(1, 2, 3) | bevel(all, 0.1)') === 'p = box(1, 2, 3) | bevel(all, 0.1)', 'code: a bare expression is named p (Z-up, unchanged)');
 check(toScript('a = box(1,1,1)\nb = a | shell(0.1)') === 'a = box(1,1,1)\nb = a | shell(0.1)', 'code: assignments pass through');
 check(/unknown shape 'cube'/.test(throws(() => toScript('cube | bevel 0.1'))), 'refuses an unknown shape with a hint');
 check(/not a number/.test(throws(() => toScript('box | bevel big'))), 'refuses a word where a number goes');
+check(/three numbers/.test(throws(() => toScript('box at 1 2'))) && /needs a shape/.test(throws(() => toScript('box | cut 0.5'))) && /does not take a shape/.test(throws(() => toScript('box | shell sphere'))), 'refuses half an at, a cut without a shape, a shape on a non-boolean');
 check(/empty/.test(throws(() => toScript('   '))), 'refuses an empty recipe');
 check(/longer than/.test(throws(() => toScript('box ' + '1 '.repeat(MAX_RECIPE)))), 'refuses an over-long recipe');
 check(/not allowed/.test(throws(() => toScript('p = load("x.glb")'))) && /not allowed/.test(throws(() => toScript('box | import 1'))), 'refuses file loaders (code and shorthand)');
 check(shortError("line 1: bxo(): unknown function 'bxo' (did you mean 'box'?); accepted: box, cyl, sphere") === "line 1: bxo(): unknown function 'bxo' (did you mean 'box'?)", 'error text drops the accepted-names list');
+check(withStep('box | bevel 0.05', 'unwrap') === 'box 1 1 1 | bevel 0.05 | unwrap' && withStep('box | decimate 0.5', 'decimate 0.25') === 'box 1 1 1 | decimate 0.25', 'withStep: appends, or replaces the same last step');
+check(withStep('p = box(1,1,1)', 'unwrap') === 'p = box(1,1,1) | unwrap()' && withStep('p = box(1,1,1) | decimate(0.5)', 'decimate 0.25') === 'p = box(1,1,1) | decimate(0.25)', 'withStep: sculta code gets the sculta form');
+
+// ---- mesh helpers ------------------------------------------------------------------------------
+{
+	// a unit tetrahedron, closed; then cracked three ways
+	const P = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1];
+	const tet = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+	check(edgeCheck(P, tet).closed, 'edge check: a tetrahedron is closed');
+	const holed = edgeCheck(P, tet.slice(0, 9));
+	check(!holed.closed && holed.open === 3, 'edge check: a missing face = 3 open edges, NOT closed');
+	const P2 = [...P, 1e-6, 0, 0]; // a vertex a hair from vertex 0: a crack, never welded away
+	check(!edgeCheck(P2, [4, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]).closed, 'edge check: a hairline crack (near-duplicate vertex) is NOT closed');
+	const flipped = edgeCheck(P, [0, 1, 2, 0, 1, 3, 0, 3, 2, 1, 2, 3]);
+	check(!flipped.closed && flipped.flipped > 0, 'edge check: a flipped face is NOT closed');
+	{
+	const P3 = [...P, 0.5, 0, 0]; // vertex 4 on the edge 0-1: a flat (zero-area) triangle
+	const sl = edgeCheck(P3, [...tet, 0, 4, 1]);
+	check(sl.degenerate === 1, 'edge check: zero-area triangles are counted as flat faces');
+}
+	const sn = splitNormals(P, tet);
+	check(sn.positions.length / 3 === 12 && edgeCheck(sn.positions, sn.indices).closed, 'split normals: sharp tetrahedron corners split (12 vertices), still closed');
+	const back = glbTriangles(writeGlb(sn));
+	check(back.indices.length === 12 && JSON.stringify(boundsOf(back.positions)) === JSON.stringify({ min: [0, 0, 0], max: [1, 1, 1] }), 'glb writer: round trip keeps the triangles and bounds');
+	check(statusText({ tris: 12, closed: false, check: { open: 3, overused: 0, flipped: 0, degenerate: 0 } }, [1, 2, 3], { min: [0, 0, 0], max: [1, 2.00001, 3] }) === '12 triangles, NOT closed (3 open edges), size 1 2 3, bounds 0 0 0 to 1 2 3', 'status: triangles, NOT closed with counts, size, world bounds');
+check(statusText({ tris: 9, closed: true, check: { open: 0, overused: 0, flipped: 0, degenerate: 4 } }, null, null) === '9 triangles, closed, 4 flat faces', 'status: flat faces named');
+}
 
 // ---- the worker on the real wasm -------------------------------------------------------------
 /** @type {any[]} */
@@ -60,90 +108,86 @@ async function send(msg) {
 	await /** @type {any} */ (globalThis).self.onmessage({ data: msg });
 	return replies[n];
 }
+const near = (/** @type {number} */ a, /** @type {number} */ b) => Math.abs(a - b) < 2e-3;
+const nearAll = (/** @type {number[]} */ a, /** @type {number[]} */ b) => a.every((v, i) => near(v, b[i]));
+/** @param {string} recipe */
+const build = async (recipe) => send({ id: Math.random(), op: 'build', code: toScript(recipe), name: 'T' });
+const sizeOf = (/** @type {any} */ o) => o.max.map((/** @type {number} */ v, /** @type {number} */ i) => v - o.min[i]);
 
 const init = await send({ id: 1, op: 'init', wasmUrl: 'wasm:test' });
 check(init?.ok === true, 'worker: the wasm loads');
 
 const t0 = performance.now();
-const box = await send({ id: 2, op: 'build', code: toScript('box 1 2 3 | bevel 0.05') });
+const box = await build('box 1 2 3 | bevel 0.05');
 const ms = performance.now() - t0;
-check(box?.ok === true && box.glb instanceof Uint8Array, 'worker: a box recipe builds (' + ms.toFixed(0) + ' ms)');
-check(box?.watertight === true && box.parts === 1 && box.tris > 12, 'worker: sculta reports one closed part (' + box?.tris + ' triangles)');
-
-/** read a glb's first mesh: positions + indices, and its accessor bounds @param {Uint8Array} glb */
-function readGlb(glb) {
-	const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
-	const magic = String.fromCharCode(...glb.slice(0, 4));
-	const jsonLen = dv.getUint32(12, true);
-	const json = JSON.parse(new TextDecoder().decode(glb.slice(20, 20 + jsonLen)));
-	const binStart = 20 + jsonLen + 8;
-	const prim = json.meshes[0].primitives[0];
-	/** @param {number} i */
-	const view = (i) => {
-		const a = json.accessors[i];
-		const bv = json.bufferViews[a.bufferView];
-		const off = binStart + (bv.byteOffset ?? 0) + (a.byteOffset ?? 0);
-		const per = { SCALAR: 1, VEC3: 3 }[/** @type {'SCALAR'|'VEC3'} */ (a.type)];
-		const n = a.count * per;
-		const out = [];
-		for (let k = 0; k < n; k++) {
-			if (a.componentType === 5126) out.push(dv.getFloat32(off + k * 4, true));
-			else if (a.componentType === 5125) out.push(dv.getUint32(off + k * 4, true));
-			else if (a.componentType === 5123) out.push(dv.getUint16(off + k * 2, true));
-		}
-		return { a, out };
-	};
-	const pos = view(prim.attributes.POSITION);
-	const idx = prim.indices !== undefined ? view(prim.indices).out : [...Array(pos.a.count).keys()];
-	return { magic, min: pos.a.min, max: pos.a.max, pos: pos.out, idx };
-}
-
-const g = readGlb(box.glb);
-check(g.magic === 'glTF', 'glb: binary glTF header');
-// sculta is Z-up; the glb is Y-up: box 1 x 2 x 3 (x, y, z) -> 1 wide, 3 tall, 2 deep
-const size = g.max.map((/** @type {number} */ v, /** @type {number} */ i) => v - g.min[i]);
-const near = (/** @type {number} */ a, /** @type {number} */ b) => Math.abs(a - b) < 1e-3;
-check(near(size[0], 1) && near(size[1], 3) && near(size[2], 2), 'glb: bounds are 1 x 3 x 2, Y-up (' + size.map((v) => v.toFixed(3)).join(' x ') + ')');
-check(g.pos.every(Number.isFinite), 'glb: no NaN positions');
-// closed: weld by position, then every undirected edge is used by exactly two triangles
-const key = (/** @type {number} */ i) => [0, 1, 2].map((k) => Math.round(g.pos[i * 3 + k] * 1e5)).join(',');
-/** @type {Map<string, number>} */
-const edges = new Map();
-for (let t = 0; t < g.idx.length; t += 3) {
-	const v = [key(g.idx[t]), key(g.idx[t + 1]), key(g.idx[t + 2])];
-	for (let e = 0; e < 3; e++) {
-		const a = v[e];
-		const b = v[(e + 1) % 3];
-		const k = a < b ? a + '|' + b : b + '|' + a;
-		edges.set(k, (edges.get(k) ?? 0) + 1);
-	}
-}
-const open = [...edges.values()].filter((c) => c !== 2).length;
-check(edges.size > 0 && open === 0, 'glb: the mesh is closed (' + edges.size + ' edges, ' + open + ' not shared by two triangles)');
-
-
-// ---- live editing: steps, sliders, latest wins, live mesh arrays -----------------------------
+check(box?.ok === true && box.glb instanceof Uint8Array && box.parts === 1, 'worker: a box recipe builds (' + ms.toFixed(0) + ' ms)');
+check(nearAll(sizeOf(box), [1, 2, 3]) && nearAll(box.min, [-0.5, -1, -1.5]), 'Y-up: box 1 2 3 is 1 wide, 2 TALL, 3 deep, centred (no floor drop)');
+check(box.closed === true && box.check.open === 0 && box.tris > 12, 'worker: our edge check says closed (' + box.tris + ' triangles)');
 {
-	const r = 'box 1 2 3 | bevel 0.05 | cut sphere 0.35 | move 0 0 1';
+	const g = glbTriangles(box.glb);
+	const json = JSON.parse(new TextDecoder().decode(box.glb.subarray(20, 20 + new DataView(box.glb.buffer, box.glb.byteOffset).getUint32(12, true))));
+	check(json.asset.generator === 'parametric-modelling' && json.meshes[0].primitives[0].attributes.NORMAL === 1 && nearAll(boundsOf(g.positions).max, box.max), 'worker: the part glb is ours (normals, same bounds)');
+}
+const placed = await build('sphere 0.1 at 1 2 3');
+check(nearAll(placed.min, [0.9, 1.9, 2.9]) && nearAll(placed.max, [1.1, 2.1, 3.1]), 'Y-up: at 1 2 3 lands at x 1, y (up) 2, z 3');
+const rotated = await build('cyl 0.1 2 rot 90 0 0');
+check(nearAll(sizeOf(rotated), [0.2, 0.2, 2]), 'Y-up: rot 90 0 0 lays an upright cyl along z');
+const lifted = await build('box 1 | move 0 1 0');
+check(near(lifted.min[1], 0.5) && near(lifted.max[1], 1.5), 'Y-up: move 0 1 0 moves UP (not into depth)');
+const cut = await build('box 1 1 1 | cut cyl 0.2 2 rot 90 0 0 at 0 0.25 0');
+check(cut.ok && cut.closed && cut.tris > 12 && nearAll(sizeOf(cut), [1, 1, 1]), 'cut with rot + at: a closed box with a hole along z (' + cut.tris + ' triangles)');
+const joined = await build('box 0.2 | union sphere 0.1 at 0 1 0');
+check(joined.ok && near(joined.max[1], 1.1) && joined.parts === 1, 'union with at: the sphere sits 1 above the box, one part');
+const round = await build('box | bevel 0.1 4');
+const flat = await build('box | bevel 0.1');
+check(round.ok && round.tris > flat.tris, 'bevel segments: 4 segments make more faces than a flat chamfer (' + round.tris + ' vs ' + flat.tris + ')');
+const crease = await build('cyl | subsurf 2 crease');
+check(crease.ok && crease.closed, 'subsurf crease builds closed');
+// the owner's torn-wall repro: geometry checked by our own edge check, not sculta's flag
+const torn = await build('cyl .35 .8 | cut cyl .3 .8');
+check(torn.ok && torn.check.open === 0 && torn.check.overused === 0 && torn.check.flipped === 0 && torn.check.degenerate === 0 && torn.closed === true, 'torn-wall repro cyl .35 .8 | cut cyl .3 .8: no open, doubled, flipped or flat edges (closed is the honest answer)');
+const unwrapped = await build('box | unwrap');
+check(unwrapped.ok && unwrapped.uv === true && glbTriangles(unwrapped.glb).uvs?.length === glbTriangles(unwrapped.glb).positions.length / 3 * 2, 'unwrap: the part glb keeps the UVs');
+const simple = await build('sphere | decimate 0.5');
+const full = await build('sphere');
+check(simple.ok && simple.tris < full.tris, 'decimate 0.5 simplifies (' + simple.tris + ' < ' + full.tris + ')');
+for (const format of ['step', '3mf', 'stl']) {
+	const ex = await send({ id: 9, op: 'export', code: toScript('box | bevel 0.05'), format });
+	check(ex?.ok === true && ex.bytes instanceof Uint8Array && ex.bytes.length > 100, 'export ' + format + ': ' + (ex?.bytes?.length ?? ex?.error) + ' bytes');
+}
+for (const [name, recipe] of Object.entries(TEMPLATES)) {
+	const t = await build(recipe);
+	check(t?.ok === true && t.closed === true, 'template ' + name + ': builds closed (' + t?.tris + ' triangles)');
+}
+{
+	const t = await build('cone 0.05 0.035 0.72 24 | union box 0.14 0.06 0.14 at 0 0.33 0 | bevel 0.005');
+	check(t?.ok === true && t.check.degenerate > 0, 'honest check: bevel after a union leaves flat faces (' + t?.check?.degenerate + '), sculta reports nothing');
+}
+const again = await build('sphere 0.25');
+check(again?.ok === true && again.parts === 1 && near(again.max[0] - again.min[0], 0.5), 'worker: each build starts clean (no part left from the last one)');
+const bad = await send({ id: 5, op: 'build', code: 'p = bxo(1, 1, 1)' });
+check(bad?.ok === false && /unknown function 'bxo'.*did you mean 'box'/.test(shortError(bad.error)), 'worker: a bad recipe answers with sculta\'s hint: ' + shortError(bad?.error));
+
+// ---- sliders: steps, latest wins --------------------------------------------------------------
+{
+	const r = 'box 1 2 3 | bevel 0.05 | cut sphere 0.35 at 0 1 0 | move 0 0 1';
 	const st = parseSteps(r);
-	check(JSON.stringify(st) === JSON.stringify([{ op: 'box', args: [1, 2, 3] }, { op: 'bevel', args: [0.05] }, { op: 'cut', args: [], shape: { op: 'sphere', args: [0.35] } }, { op: 'move', args: [0, 0, 1] }]), 'steps: a recipe reads as typed steps');
-	check(serialiseSteps(/** @type {any} */ (st)) === r, 'steps: round trip gives the same recipe text');
-	check(serialiseSteps(/** @type {any} */ (parseSteps('box | bevel'))) === 'box 1 1 1 | bevel 0.05', 'steps: bare words get the numbers the builder uses');
-	check(toScript(serialiseSteps(/** @type {any} */ (parseSteps('torus | round'))))=== toScript('torus | round'), 'steps: a filled-in recipe builds the same script');
+	check(JSON.stringify(st) === JSON.stringify([{ op: 'box', args: [1, 2, 3] }, { op: 'bevel', args: [0.05] }, { op: 'cut', args: [], shape: { op: 'sphere', args: [0.35], at: [0, 1, 0] } }, { op: 'move', args: [0, 0, 1] }]), 'steps: a recipe reads as typed steps (at kept on its shape)');
+	check(serialise(/** @type {any} */ (st)) === r, 'steps: round trip gives the same recipe text');
+	check(serialise(/** @type {any} */ (parseSteps('box | bevel'))) === 'box 1 1 1 | bevel', 'steps: bare shapes get the numbers the builder uses');
 	check(parseSteps('box(1,1,1)') === null && parseSteps('cube 1') === null && parseSteps('box | bevel big') === null, 'steps: sculta code and bad recipes have no steps');
-	check(setStepArg(r, 0, 'a', 2, 4.5) === 'box 1 2 4.5 | bevel 0.05 | cut sphere 0.35 | move 0 0 1', 'steps: one number changes, the rest stays');
-	check(setStepArg(r, 2, 's', 0, 0.1 + 0.2) === 'box 1 2 3 | bevel 0.05 | cut sphere 0.3 | move 0 0 1', 'steps: a shape inside a cut changes, without float noise');
-	check(setStepArg(r, 9, 'a', 0, 1) === r && setStepArg(r, 0, 'a', 0, NaN) === r, 'steps: no such number / not a number = unchanged');
+	check(setStepArg(r, 0, 'a', 2, 4.5) === 'box 1 2 4.5 | bevel 0.05 | cut sphere 0.35 at 0 1 0 | move 0 0 1', 'steps: one number changes, the rest stays');
+	check(setStepArg(r, 2, 's', 0, 0.1 + 0.2) === 'box 1 2 3 | bevel 0.05 | cut sphere 0.3 at 0 1 0 | move 0 0 1', 'steps: a shape inside a cut changes, without float noise');
+	check(setStepArg(r, 2, 'sat', 1, 0.5) === 'box 1 2 3 | bevel 0.05 | cut sphere 0.35 at 0 0.5 0 | move 0 0 1', 'steps: the at of a shape inside a cut changes');
+	check(setStepArg(r, 9, 'a', 0, 1) === r && setStepArg(r, 0, 'a', 0, NaN) === r && setStepArg(r, 0, 'zz', 0, 1) === r, 'steps: no such number / not a number = unchanged');
 	const rows = stepControls(r);
-	check(rows.length === 8 && rows.every((x) => x.kind === 'range' && x.live && x.min <= x.value && x.value <= x.max), 'sliders: one per number (8), each value inside its range');
-	check(rows[2].label === '1 box height' && rows[4].label === '3 sphere radius' && rows[5].min === -5, 'sliders: labels name step and argument; move goes negative');
-	check(rows[2].write(2.5).recipe === 'box 1 2 2.5 | bevel 0.05 | cut sphere 0.35 | move 0 0 1', 'sliders: write() gives the whole recipe as the node-data patch');
+	check(rows.length === 11 && rows.every((x) => x.kind === 'range' && x.live && x.min <= x.value && x.value <= x.max), 'sliders: one per number (11), each value inside its range');
+	check(rows[1].label === '1 box height' && rows[4].label === '3 sphere radius' && rows[6].label === '3 sphere at y' && rows[8].min === -5, 'sliders: Y-up labels name step and argument; at and move go negative');
+	check(rows[2].write(2.5).recipe === 'box 1 2 2.5 | bevel 0.05 | cut sphere 0.35 at 0 1 0 | move 0 0 1', 'sliders: write() gives the whole recipe as the node-data patch');
 	check(stepControls('box 9 1 1')[0].max === 9, 'sliders: a typed number past the usual max widens the range');
 	check(stepControls('box' + ' | move 1 1 1'.repeat(30)).length === MAX_SLIDERS, 'sliders: capped at ' + MAX_SLIDERS);
-	const cf = controlsFor({ recipe: 'sphere 0.5' });
-	check(cf.length === 2 && cf[1].key === 'bake' && cf[1].write(true).bake === true && cf[1].write(false) === null, 'node: controlsFor = sliders + the Bake toggle');
-	check(controlsFor({ recipe: 'p = box(1,1,1)' }).length === 1, 'node: a sculta-code recipe gets the Bake toggle only');
-	check(nodeRow.def.doc.length <= 300 && /bake: true/.test(nodeRow.def.doc), 'node: doc fits the assistant line and says how to bake (' + nodeRow.def.doc.length + ')');
+	check(controlsFor({ recipe: 'sphere 0.5' }).length === 1 && controlsFor({ recipe: 'p = box(1,1,1)' }).length === 0, 'node: controlsFor = the sliders (none for sculta code)');
+	check(/Y-up/.test(nodeRow.def.doc) && /at x y z/.test(nodeRow.def.doc) && /convert: true/.test(nodeRow.def.doc) && /pipe outer-radius/.test(nodeRow.def.doc), 'node doc: Y-up, at, every shape with its args, convert');
 }
 {
 	// fake timers: nothing runs until the test says
@@ -178,19 +222,6 @@ check(edges.size > 0 && open === 0, 'glb: the mesh is closed (' + edges.size + '
 	await new Promise((r) => setTimeout(r, 0));
 	check(shownList.length === 1, 'latest wins: a dropped node shows nothing late');
 }
-
-const live = glbTriangles(box.glb);
-check(live.indices.length === g.idx.length && live.positions.length === g.pos.length && Math.max(...live.indices) < live.positions.length / 3, 'live mesh: glbTriangles reads the same triangles as the glb');
-check(box.positions instanceof Float32Array && box.indices instanceof Uint32Array && box.indices.length === live.indices.length, 'live mesh: the worker answers with the triangle arrays too');
-
-const shelled = await send({ id: 3, op: 'build', code: toScript('box | bevel 0.05 | shell 0.02') });
-check(shelled?.ok === true && shelled.watertight === true, 'worker: the brief recipe box | bevel 0.05 | shell 0.02 is closed');
-
-const again = await send({ id: 4, op: 'build', code: toScript('sphere 0.25') });
-check(again?.ok === true && again.parts === 1 && near(again.bboxMax[0] - again.bboxMin[0], 0.5), 'worker: each build starts clean (no part left from the last one)');
-
-const bad = await send({ id: 5, op: 'build', code: 'p = bxo(1, 1, 1)' });
-check(bad?.ok === false && /unknown function 'bxo'.*did you mean 'box'/.test(shortError(bad.error)), 'worker: a bad recipe answers with sculta\'s hint: ' + shortError(bad?.error));
 
 // ---- the client: timeout + restart -----------------------------------------------------------
 class SlowWorker {

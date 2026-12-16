@@ -3,6 +3,7 @@
 // and is freed after. Messages {id, op, ...}; replies {id, ok, ...}.
 import { loadSculta } from 'sculta-3d/edge';
 import { glbTriangles } from './glb.js';
+import { edgeCheck, boundsOf, splitNormals, writeGlb } from './mesh.js';
 
 /** @type {any} */
 let engine = null;
@@ -14,32 +15,25 @@ async function handle(msg) {
 		engine = await loadSculta(new Uint8Array(await res.arrayBuffer()));
 		return {};
 	}
-	if (msg.op === 'build') {
-		if (!engine) throw new Error('the sculpt engine is not loaded');
+	if (msg.op === 'build' || msg.op === 'export') {
+		if (!engine) throw new Error('the parametric engine is not loaded');
 		const session = engine.createSession();
 		try {
 			const obs = session.eval(String(msg.code ?? ''), { strict: true });
-			const parts = Object.entries(obs?.parts ?? {});
+			const parts = Object.keys(obs?.parts ?? {});
 			if (!obs?.ok || !parts.length) throw new Error('the recipe made no shape');
-			/** @type {[number, number, number]} */
-			const min = [Infinity, Infinity, Infinity];
-			/** @type {[number, number, number]} */
-			const max = [-Infinity, -Infinity, -Infinity];
-			let tris = 0;
-			let watertight = true;
-			for (const [, p] of parts) {
-				tris += Number(p.tris) || 0;
-				watertight &&= !!p.watertight;
-				for (let i = 0; i < 3; i++) {
-					min[i] = Math.min(min[i], p.bbox_min?.[i] ?? 0);
-					max[i] = Math.max(max[i], p.bbox_max?.[i] ?? 0);
-				}
+			if (msg.op === 'export') {
+				const format = String(msg.format ?? '');
+				if (!['step', '3mf', 'stl'].includes(format)) throw new Error('unknown export format ' + format);
+				const bytes = session.exportBytes(format).slice();
+				return { bytes, transfer: [bytes.buffer] };
 			}
-			const glb = session.exportBytes('glb');
-			const copy = glb.slice();
-			// the triangles too, for the live preview mesh (the glb itself is only placed on Bake)
-			const { positions, indices } = glbTriangles(copy);
-			return { glb: copy, positions, indices, tris, watertight, parts: parts.length, bboxMin: min, bboxMax: max, transfer: [copy.buffer, positions.buffer, indices.buffer] };
+			// sculta's glb read back (Y-up), checked by us, and re-written with hard edges kept sharp
+			const tri = glbTriangles(session.exportBytes('glb').slice());
+			const check = edgeCheck(tri.positions, tri.indices);
+			const { min, max } = boundsOf(tri.positions);
+			const glb = writeGlb(splitNormals(tri.positions, tri.indices, tri.uvs), { name: String(msg.name ?? 'Parametric part') });
+			return { glb, tris: check.tris, closed: check.closed, check, uv: !!tri.uvs, parts: parts.length, min, max, transfer: [glb.buffer] };
 		} finally {
 			session.free();
 		}

@@ -1,4 +1,4 @@
-// parametric-modelling: the worker's main-thread half. Started on the FIRST build (a scene without a Sculpt
+// parametric-modelling: the worker's main-thread half. Started on the FIRST build (a scene without a Parametric
 // part node never downloads the wasm). A build that takes longer than BUILD_TIMEOUT_MS kills the
 // worker; the next build starts a fresh one.
 
@@ -28,7 +28,7 @@ export function makeWorkerClient(api, opts = {}) {
 
 	/** @param {string} op @param {any} body @param {number} limit */
 	function call(op, body, limit) {
-		if (!worker) return Promise.reject(new Error('the sculpt worker is not running'));
+		if (!worker) return Promise.reject(new Error('the parametric worker is not running'));
 		const id = ++seq;
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
@@ -62,7 +62,7 @@ export function makeWorkerClient(api, opts = {}) {
 		};
 		worker.onerror = (event) => {
 			event.preventDefault?.();
-			kill(String(event.message ?? 'the sculpt worker stopped'));
+			kill(String(event.message ?? 'the parametric worker stopped'));
 		};
 		stats.started++;
 		await call('init', { wasmUrl }, 30000);
@@ -88,12 +88,24 @@ export function makeWorkerClient(api, opts = {}) {
 
 	return {
 		stats,
-		/** @param {string} code a sculta script @returns {Promise<{glb: Uint8Array, tris: number, watertight: boolean, parts: number, bboxMin: number[], bboxMax: number[]}>} */
-		async build(code) {
+		/** @param {string} code a sculta script @param {string} [name]
+		 * @returns {Promise<{glb: Uint8Array, tris: number, closed: boolean, check: any, uv: boolean, parts: number, min: number[], max: number[]}>} */
+		async build(code, name) {
 			await ensure();
 			stats.builds++;
 			try {
-				return await call('build', { code }, timeoutMs);
+				return await call('build', { code, name }, timeoutMs);
+			} catch (error) {
+				stats.errors++;
+				stats.lastError = String(/** @type {any} */ (error)?.message ?? error);
+				throw error;
+			}
+		},
+		/** @param {string} code @param {'step' | '3mf' | 'stl'} format @returns {Promise<{bytes: Uint8Array}>} */
+		async exportAs(code, format) {
+			await ensure();
+			try {
+				return await call('export', { code, format }, timeoutMs);
 			} catch (error) {
 				stats.errors++;
 				stats.lastError = String(/** @type {any} */ (error)?.message ?? error);
