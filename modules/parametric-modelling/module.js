@@ -487,36 +487,47 @@ function glbTriangles(glb) {
   return { positions: Float32Array.from(positions), indices: Uint32Array.from(indices), uvs: allUv && uvs.length ? Float32Array.from(uvs) : null };
 }
 
-// modules/parametric-modelling/src/index.js
-var TYPE = "parametricpart";
-var GROUP = "parametric-preview";
-var HELLO_MS = 1500;
-var MODULE_NAME = "Parametric modelling";
-var live = {
-  /** @type {null | (() => any)} */
-  debug: null
+// modules/parametric-modelling/src/templates.js
+var TEMPLATES = {
+  mug: "cyl 0.4 0.9 48 | union torus 0.22 0.05 rot 90 0 0 at 0.45 0 0 | cut cyl 0.35 0.9 48 at 0 0.08 0",
+  bolt: "cyl 0.18 0.12 6 | bevel 0.01 | move 0 0.56 0 | union cyl 0.08 1 24",
+  pipe: "pipe 0.3 0.25 2 | rotate 0 0 90",
+  frame: "box 1 1.4 0.06 | cut box 0.8 1.2 0.2 | bevel 0.01 2",
+  "table leg": "cone 0.05 0.035 0.72 24 | union box 0.14 0.06 0.14 at 0 0.33 0",
+  "blank box": "box 1 1 1 | bevel 0.02 2"
 };
-function controlsFor(data) {
-  return (
-    /** @type {any[]} */
-    stepControls(data?.recipe)
-  );
+
+// modules/parametric-modelling/src/index.js
+var MODULE_NAME = "Parametric modelling";
+var SET_TYPE = "setpartvalue";
+var live = {
+  /** @type {null | ((data: any, ctx: any) => void)} */
+  setValue: null
+};
+var SET_DOC = "Play time: sets number N (1 = the first number in the recipe) of a parametric part to value (or the wired value); every peer rebuilds its own copy, Stop restores. part = the object (empty = this graph's object).";
+function numbersOf(recipe) {
+  return stepControls(recipe).map((row, i) => ({ n: i + 1, label: row.label, value: row.value }));
 }
-var NODE_DOC = "Y-up recipe for a real object: box w h d|sphere r|cyl r h|cone r1 r2 h|torus R r|pipe ro ri h, at x y z, rot x y z; | bevel w segs|shell t|cut|union <shape>|move|rotate|scale|subsurf n crease|unwrap|decimate k; convert: true. Built on Sculta, an independent pure-Rust alternative to headless Blender.";
-var nodeRow = {
-  type: TYPE,
+function withNumber(recipe, n, value) {
+  const row = stepControls(recipe)[Math.round(n) - 1];
+  if (!row || !Number.isFinite(value)) return String(recipe ?? "");
+  return row.write(value).recipe;
+}
+var setRow = {
+  type: SET_TYPE,
   group: "Modules",
-  label: "Parametric part",
+  label: "Set part value",
   def: {
-    doc: NODE_DOC,
-    // at: where the part is first placed ("x y z"); convert / restore: one-shot commands (the module
-    // turns them back off). Written by the module, never by a person: status (the builder's last
-    // result, no undo step), part (the placed object's uuid)
-    params: { recipe: "box | bevel 0.05", name: "Parametric part", at: "0 0 0", convert: false, restore: false, status: "" },
-    controlsFor,
-    outputs: { part: { id: "part", type: "object" } },
-    /** @param {any} _inputs @param {Record<string, any>} params */
-    eval: (_inputs, params) => ({ part: params.part || void 0 })
+    doc: SET_DOC,
+    params: { part: "", number: 1, value: 0 },
+    controls: [
+      { key: "part", kind: "object" },
+      { key: "number", kind: "range", min: 1, max: 48, step: 1 },
+      { key: "value", kind: "number" }
+    ],
+    inputs: { value: { id: "value", type: "number" } },
+    /** @param {any} _inputs @param {any} data @param {any} ctx */
+    run: (_inputs, data, ctx) => live.setValue?.(data, ctx)
   }
 };
 function statusText(out, size, world) {
@@ -532,107 +543,36 @@ function statusText(out, size, world) {
     world ? `bounds ${v(world.min)} to ${v(world.max)}` : ""
   ].filter(Boolean).join(", ");
 }
+function pointOf(v) {
+  return Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(Number(n))) ? v.map(Number) : null;
+}
+function restingAt(point, min) {
+  return [point[0], point[1] - Math.min(0, min[1]), point[2]];
+}
 var index_default = {
   id: "parametric-modelling",
   name: MODULE_NAME,
   version: "1.2.0",
   sdk: 2,
-  description: 'Parametric modelling: a Parametric part node turns a recipe like "box 1 0.5 1 | bevel 0.05 3" into a real scene object you can select, move and rebuild in place; Edit recipe in the Inspector opens it in Code. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.',
-  provides: { nodes: [nodeRow] },
+  description: 'Add \u25B8 Parametric part (mug, bolt, pipe, frame, table leg, box): a real object from a recipe like "box 1 0.5 1 | bevel 0.05 3"; Edit recipe in the Inspector opens it in Code and rebuilds it in place. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.',
+  provides: { nodes: [setRow] },
   /** @param {any} api */
   register(api) {
-    if (typeof api.replaceModel !== "function" || typeof api.modelData !== "function" || !api.flow?.onChange || !api.THREE) {
+    if (typeof api.replaceModel !== "function" || typeof api.modelData !== "function" || !api.THREE) {
       api.toast(`${MODULE_NAME} needs a newer app build (api.replaceModel is missing).`);
       return;
     }
     const THREE = api.THREE;
     const client = makeWorkerClient(api);
-    const me = () => String(api.peerId?.() ?? "local");
-    const heard = /* @__PURE__ */ new Map();
     const log = (
-      /** @type {{node: string, recipe: string, ok: boolean, text: string}[]} */
+      /** @type {{what: string, recipe: string, ok: boolean, text: string}[]} */
       []
     );
-    const previewing = (id) => !!api.flow.previewing?.(id);
     const objectOf = (uuid) => uuid ? api.objectsGroup?.()?.getObjectByProperty?.("uuid", String(uuid)) ?? null : null;
-    const nodeById = (id) => api.flow.nodes(TYPE).find((n) => n.id === id) ?? null;
-    const nodeOfPart = (uuid) => api.flow.nodes(TYPE).find((n) => n.data?.part === uuid) ?? null;
-    const group = new THREE.Group();
-    group.name = GROUP;
-    api.scene?.()?.add(group);
-    api.registerSystemGroup?.(GROUP);
-    const material = new THREE.MeshStandardMaterial({ color: 12106948, roughness: 0.55, metalness: 0.05 });
-    const overlays = /* @__PURE__ */ new Map();
-    function dropOverlay(id) {
-      const o = overlays.get(id);
-      if (!o) return;
-      group.remove(o.mesh);
-      o.mesh.geometry.dispose();
-      for (const [m, mask] of o.masks) m.layers.mask = mask;
-      overlays.delete(id);
-      api.requestRender?.();
-    }
-    function showOverlay(id, out, obj) {
-      const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute("position", new THREE.BufferAttribute(out.positions, 3));
-      geometry.setAttribute("normal", new THREE.BufferAttribute(out.normals, 3));
-      geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
-      let o = overlays.get(id);
-      if (o) {
-        o.mesh.geometry.dispose();
-        o.mesh.geometry = geometry;
-      } else {
-        const mesh = new THREE.Mesh(geometry, material);
-        mesh.name = "Parametric part (preview)";
-        mesh.matrixAutoUpdate = false;
-        group.add(mesh);
-        o = { mesh, uuid: obj.uuid, masks: /* @__PURE__ */ new Map() };
-        overlays.set(id, o);
-        obj.traverse((m) => {
-          if (m.isMesh) {
-            o?.masks.set(m, m.layers.mask);
-            m.layers.mask = 0;
-          }
-        });
-      }
-      obj.updateWorldMatrix?.(true, false);
-      o.mesh.matrix.copy(obj.matrixWorld);
-      o.mesh.matrixWorldNeedsUpdate = true;
-      api.requestRender?.();
-    }
-    api.onSceneClear?.(() => {
-      for (const id of [...overlays.keys()]) dropOverlay(id);
-    });
-    api.onUnload(() => {
-      for (const id of [...overlays.keys()]) dropOverlay(id);
-      material.dispose();
-    });
-    function builder() {
-      const roster = new Set((api.peerIds?.() ?? []).map(String));
-      let best = me();
-      for (const id of heard.keys()) {
-        if (roster.size && !roster.has(id)) continue;
-        if (id < best) best = id;
-      }
-      return best;
-    }
-    const amBuilder = () => builder() === me();
-    api.onMessage?.((msg) => {
-      if (msg?.op !== "here" || !msg.from || msg.from === me()) return;
-      const isNew = !heard.has(msg.from);
-      heard.set(String(msg.from), Date.now());
-      if (isNew && !msg.reply) api.send({ op: "here", from: me(), reply: true });
-      scan();
-    });
-    api.send?.({ op: "here", from: me() });
     function worldBounds(obj) {
       if (!obj) return null;
       const box = new THREE.Box3().setFromObject(obj);
       return box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() };
-    }
-    function noteStatus(id, text) {
-      const node = nodeById(id);
-      if (node && node.data?.status !== text && amBuilder()) api.flow.setNodeData(id, { status: text }, { history: false });
     }
     const dataOf = (recipe, name, out, extra) => ({
       recipe,
@@ -644,156 +584,75 @@ var index_default = {
       ...extra
     });
     const build = (recipe, name) => client.build(toScript(recipe), name);
-    function failed(id, recipe, error) {
-      const text = shortError(error?.message ?? error);
-      log.push({ node: id, recipe, ok: false, text });
-      const node = nodeById(id);
-      if (amBuilder() && node && node.data?.status !== "error: " + text) api.toast(`Parametric part: ${text}`);
-      noteStatus(id, "error: " + text);
+    function errorOf(e) {
+      const message = shortError(e?.message ?? e);
+      const m = /line (\d+)/.exec(message);
+      return { message, ...m ? { line: Number(m[1]) } : {} };
     }
-    const shared = makeLatestWins(
-      (id, recipe) => build(recipe, String(nodeById(id)?.data?.name || "Parametric part")),
-      async (id, recipe, out, error) => {
-        const node = nodeById(id);
-        if (!node || String(node.data?.recipe ?? "") !== recipe || !amBuilder()) return;
-        if (error) return failed(id, recipe, error);
-        const name = String(node.data?.name || "Parametric part");
-        try {
-          let uuid = String(node.data?.part ?? "");
-          let obj = objectOf(uuid);
-          if (!obj) {
-            if (uuid) return;
-            const at = atOf(node.data?.at);
-            const lift = out.min[1] < 0 ? -out.min[1] : 0;
-            uuid = await api.placeModel(out.glb, { name, at: [at[0], at[1] + lift, at[2]], data: dataOf(recipe, name, out) });
-            obj = objectOf(uuid);
-            api.flow.setNodeData(id, { part: uuid }, { history: false });
-          } else {
-            const now = api.modelData(uuid);
-            if (!now || now.converted || now.recipe === recipe) return;
-            await api.replaceModel(uuid, out.glb, { data: dataOf(recipe, name, out), history: false });
-          }
-          const text = statusText(out, dataOf(recipe, name, out).size, worldBounds(objectOf(uuid)));
-          log.push({ node: id, recipe, ok: true, text });
-          noteStatus(id, text);
-        } catch (e) {
-          failed(id, recipe, e);
-        }
+    async function createPart(spec) {
+      const template = spec.template ? String(spec.template) : "";
+      if (template && !(template in TEMPLATES)) return { error: { message: `template: ${Object.keys(TEMPLATES).join(", ")}` } };
+      const recipe = String(spec.recipe || (template ? (
+        /** @type {any} */
+        TEMPLATES[template]
+      ) : "")).trim();
+      if (!recipe) return { error: { message: "an empty recipe" } };
+      const name = String(spec.name || (template ? template[0].toUpperCase() + template.slice(1) : "Parametric part")).slice(0, 80);
+      let out;
+      try {
+        out = await build(recipe, name);
+      } catch (e) {
+        const error = errorOf(e);
+        log.push({ what: "create", recipe, ok: false, text: error.message });
+        return { error };
       }
-    );
-    const local = makeLatestWins(
-      (id, recipe) => build(recipe, "preview").then((out) => {
-        const tri = glbTriangles(out.glb);
-        return { ...out, positions: tri.positions, indices: tri.indices, normals: normalsOf(out.glb) };
-      }),
-      (id, recipe, out, error) => {
-        const node = nodeById(id);
-        if (!node || !previewing(id) || String(node.data?.recipe ?? "") !== recipe) return;
-        if (error) return;
-        const obj = objectOf(String(node.data?.part ?? ""));
-        if (obj) showOverlay(id, out, obj);
-      }
-    );
-    const tried = /* @__PURE__ */ new Map();
-    let roomKey = "";
-    function scan() {
-      const room = (api.peerIds?.() ?? []).map(String).sort().join(",");
-      if (room !== roomKey) {
-        roomKey = room;
-        if (room) api.send?.({ op: "here", from: me() });
-      }
-      const nodes = api.flow.nodes(TYPE);
-      const ids = new Set(nodes.map((n) => n.id));
-      for (const id of [...overlays.keys()]) if (!ids.has(id)) dropOverlay(id);
-      for (const id of [...tried.keys()]) if (!ids.has(id)) tried.delete(id), shared.drop(id), local.drop(id);
-      const building = amBuilder();
-      for (const n of nodes) {
-        const recipe = String(n.data?.recipe ?? "");
-        if (previewing(n.id)) {
-          if (objectOf(String(n.data?.part ?? ""))) local.want(n.id, recipe);
-          continue;
-        }
-        if (overlays.has(n.id)) dropOverlay(n.id);
-        if (!building) continue;
-        if (n.data?.convert === true || n.data?.restore === true) {
-          commandFromNode(n);
-          continue;
-        }
-        const uuid = String(n.data?.part ?? "");
-        const obj = objectOf(uuid);
-        const data = obj ? api.modelData(uuid) : null;
-        if (obj && (!data || data.converted || data.recipe === recipe)) {
-          tried.set(n.id, recipe);
-          if (data && !data.converted) refreshBounds(n, obj, data);
-          continue;
-        }
-        if (!obj && uuid) continue;
-        if (tried.get(n.id) === recipe) continue;
-        tried.set(n.id, recipe);
-        shared.want(n.id, recipe);
-      }
-    }
-    function refreshBounds(n, obj, data) {
-      const st = String(n.data?.status ?? "");
-      if (!st || st.startsWith("error") || st.startsWith("converted")) return;
-      const text = statusText({ tris: data.tris, closed: data.closed, check: data.check }, data.size, worldBounds(obj));
-      if (text !== st) noteStatus(n.id, text);
+      const pos = pointOf(spec.position);
+      const click = pointOf(spec.point);
+      const at = pos ?? (click ? restingAt(click, out.min) : [0, 0, 0]);
+      const uuid = await api.placeModel(out.glb, { name, at, data: dataOf(recipe, name, out) });
+      const status = statusText(out, dataOf(recipe, name, out).size, worldBounds(objectOf(uuid)));
+      log.push({ what: "create", recipe, ok: true, text: status });
+      return { uuid, status };
     }
     const docs = /* @__PURE__ */ new Set();
     async function applyRecipe(uuid, recipe, opts = {}) {
       const data = api.modelData(uuid);
       if (!data) return { error: { message: "this object is not a parametric part" } };
+      if (playing.size || api.isPlaying?.()) return { error: { message: "stop Play first: the recipe changes while the game is stopped" } };
       let out;
       try {
         out = await build(recipe, data.name || "Parametric part");
       } catch (e) {
-        const message = shortError(
-          /** @type {any} */
-          e?.message ?? e
-        );
-        const m = /line (\d+)/.exec(message);
-        return { error: { message, ...m ? { line: Number(m[1]) } : {} } };
+        const error = errorOf(e);
+        log.push({ what: "apply", recipe, ok: false, text: error.message });
+        return { error };
       }
-      const node = opts.objectStep ? null : nodeOfPart(uuid);
       const converted = opts.converted ?? false;
-      if (node) tried.set(node.id, recipe);
       await api.replaceModel(uuid, out.glb, {
         data: dataOf(recipe, data.name || "Parametric part", out, converted ? { converted: true } : {}),
-        label: opts.label ?? "Edit recipe",
-        ...node ? { history: false } : {}
+        label: opts.label ?? "Edit recipe"
       });
-      if (node && node.data?.recipe !== recipe) api.flow.setNodeData(node.id, { recipe });
       const status = statusText(out, dataOf(recipe, "", out).size, worldBounds(objectOf(uuid)));
-      if (node) noteStatus(node.id, status);
-      if (docs.has(uuid)) void api.openDocument({ key: uuid, text: recipe, apply: (t) => applyRecipe(uuid, t), raise: false });
-      return { ok: true, status };
-    }
-    async function commandFromNode(n) {
-      const uuid = String(n.data?.part ?? "");
-      const restore = n.data?.restore === true;
-      api.flow.setNodeData(n.id, { convert: false, restore: false }, { history: false });
-      if (!objectOf(uuid)) return noteStatus(n.id, "error: the part is gone");
-      const res = restore ? await restoreParametric(uuid) : await convertToMesh(uuid);
-      if ("error" in res) noteStatus(n.id, "error: " + res.error.message);
+      log.push({ what: opts.label ?? "apply", recipe, ok: true, text: status });
+      if (docs.has(uuid)) void api.openDocument?.({ key: uuid, text: recipe, apply: (t) => applyRecipe(uuid, t), raise: false });
+      return { ok: true, uuid, status };
     }
     async function convertToMesh(uuid) {
       const data = api.modelData(uuid);
       if (!data) return { error: { message: "this object is not a parametric part" } };
-      if (data.converted) return { ok: true, status: "already a mesh" };
-      const res = await applyRecipe(uuid, data.recipe, { converted: true, label: "Convert to mesh", objectStep: true });
-      const node = nodeOfPart(uuid);
-      if (node && !("error" in res)) noteStatus(node.id, "converted to a mesh (recipe kept; restore: true rebuilds it)");
-      return res;
+      if (data.converted) return { ok: true, uuid, status: "already a mesh (recipe kept)" };
+      const res = await applyRecipe(uuid, data.recipe, { converted: true, label: "Convert to mesh" });
+      return "error" in res ? res : { ...res, status: 'converted to a mesh (recipe kept; parametric: "restore" rebuilds it). ' + res.status };
     }
     async function restoreParametric(uuid) {
       const data = api.modelData(uuid);
       if (!data) return { error: { message: "this object is not a parametric part" } };
       if (data.converted) api.toast("Restore parametric: mesh edits since the convert are replaced by the recipe (Ctrl+Z brings them back).");
-      return applyRecipe(uuid, data.recipe, { converted: false, label: "Restore parametric", objectStep: true });
+      return applyRecipe(uuid, data.recipe, { converted: false, label: "Restore parametric" });
     }
     function openRecipe(uuid) {
       const data = api.modelData(uuid);
-      if (!data) return;
+      if (!data || typeof api.openDocument !== "function") return;
       docs.add(uuid);
       void api.openDocument({
         key: uuid,
@@ -858,25 +717,115 @@ var index_default = {
       { id: "convert", label: "Convert to mesh", icon: "box", tooltip: "A normal editable mesh; the recipe is kept (Restore parametric)", when: isParametric, open: (u) => void convertToMesh(u) }
     ];
     for (const a of actions) api.registerObjectAction?.({ ...a, where: "inspector" });
-    api.flow.onChange(scan);
-    const timer = setInterval(scan, HELLO_MS);
-    api.onUnload(() => clearInterval(timer));
-    scan();
-    live.debug = () => ({
-      me: me(),
-      builder: builder(),
-      heard: [...heard.keys()],
-      parts: api.flow.nodes(TYPE).map((n) => ({ node: n.id, part: n.data?.part ?? "", data: n.data?.part ? api.modelData(n.data.part) : null, status: n.data?.status })),
-      overlays: [...overlays.keys()],
-      docs: [...docs],
-      shared: { ...shared.stats },
-      local: { ...local.stats },
-      worker: client.stats,
-      log: log.slice(-10)
+    for (const template of Object.keys(TEMPLATES)) {
+      api.registerAddItem?.({
+        id: "add-" + template.replace(/\s+/g, "-"),
+        group: "Parametric part",
+        label: template[0].toUpperCase() + template.slice(1),
+        tooltip: `A parametric ${template}: Edit recipe in the Inspector changes it`,
+        place: async (point) => {
+          const res = await createPart({ template, point });
+          if ("error" in res) api.toast(`Parametric part: ${res.error.message}`);
+          else api.selectObject?.(res.uuid);
+          return res;
+        }
+      });
+    }
+    api.registerRecipeMaker?.({
+      /** @param {any} spec */
+      create: async (spec) => {
+        const res = await createPart({ recipe: spec?.recipe, template: spec?.template, name: spec?.name, position: spec?.position });
+        return "error" in res ? { error: res.error.message } : res;
+      },
+      /** @param {string} uuid @param {any} spec */
+      edit: async (uuid, spec) => {
+        const data = api.modelData(uuid);
+        if (!data) return { error: "not a parametric part" };
+        let res;
+        if (spec?.parametric === "convert") res = await convertToMesh(uuid);
+        else if (spec?.parametric === "restore") res = await restoreParametric(uuid);
+        if (res && "error" in res) return { error: res.error.message };
+        if (typeof spec?.recipe === "string") {
+          res = await applyRecipe(uuid, spec.recipe, { converted: false });
+          if ("error" in res) return { error: res.error.message + (res.error.line ? ` (line ${res.error.line})` : "") };
+        }
+        if (!res) {
+          const obj = objectOf(uuid);
+          return { uuid, recipe: data.recipe, status: statusText({ tris: data.tris, closed: data.closed, check: data.check }, data.size, worldBounds(obj)) + (data.converted ? " (converted)" : "") };
+        }
+        return { uuid, status: res.status, recipe: api.modelData(uuid)?.recipe };
+      }
+    });
+    const playing = /* @__PURE__ */ new Map();
+    const local = makeLatestWins(
+      (uuid, recipe) => build(recipe, "play").then((out) => {
+        const tri = glbTriangles(out.glb);
+        return { positions: tri.positions, indices: tri.indices, normals: normalsOf(out.glb) };
+      }),
+      (uuid, recipe, out, error) => {
+        const p = playing.get(uuid);
+        if (!p || error || !out || !api.isPlaying?.()) return;
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.BufferAttribute(out.positions, 3));
+        geometry.setAttribute("normal", new THREE.BufferAttribute(out.normals, 3));
+        geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        if (p.mesh.geometry !== p.geometry) p.mesh.geometry.dispose();
+        p.mesh.geometry = geometry;
+        p.shown = recipe;
+        api.requestRender?.();
+      }
+    );
+    function meshOf(obj) {
+      let found = null;
+      obj?.traverse?.((m) => {
+        if (!found && m.isMesh) found = m;
+      });
+      return found;
+    }
+    function stopPlaying() {
+      for (const [uuid, p] of playing) {
+        if (p.mesh.geometry !== p.geometry) {
+          p.mesh.geometry.dispose();
+          p.mesh.geometry = p.geometry;
+        }
+        local.drop(uuid);
+      }
+      playing.clear();
+      api.requestRender?.();
+    }
+    live.setValue = (data, ctx) => {
+      if (!api.isPlaying?.()) return;
+      const uuid = String(data?.part || ctx?.object?.uuid || "");
+      const model = api.modelData(uuid);
+      if (!model || model.converted) return;
+      let p = playing.get(uuid);
+      if (!p) {
+        const mesh = meshOf(objectOf(uuid));
+        if (!mesh) return;
+        p = { mesh, geometry: mesh.geometry, recipe: String(model.recipe), values: /* @__PURE__ */ new Map(), shown: String(model.recipe) };
+        playing.set(uuid, p);
+      }
+      const n = Math.round(Number(data?.number) || 1);
+      const value = Number(data?.value);
+      if (!Number.isFinite(value)) return;
+      p.values.set(n, value);
+      let recipe = p.recipe;
+      for (const [k, v] of p.values) recipe = withNumber(recipe, k, v);
+      if (recipe !== p.shown && recipe !== local.wanted?.(uuid)) local.want(uuid, recipe);
+    };
+    const timer = setInterval(() => {
+      if (playing.size && !api.isPlaying?.()) stopPlaying();
+    }, 250);
+    api.onUnload(() => {
+      clearInterval(timer);
+      stopPlaying();
     });
     if (typeof window !== "undefined") {
       window.__parametricPart = {
-        debug: () => live.debug?.(),
+        debug: () => ({ docs: [...docs], playing: [...playing.keys()], local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
+        createPart,
         applyRecipe,
         convertToMesh,
         restoreParametric,
@@ -885,10 +834,6 @@ var index_default = {
     }
   }
 };
-function atOf(v) {
-  const xs = Array.isArray(v) ? v.map(Number) : String(v ?? "").trim().split(/[\s,]+/).map(Number);
-  return xs.length === 3 && xs.every(Number.isFinite) ? xs : [0, 0, 0];
-}
 function normalsOf(glb) {
   const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
   const jsonLen = dv.getUint32(12, true);
@@ -899,10 +844,12 @@ function normalsOf(glb) {
   return new Float32Array(glb.buffer.slice(start, start + acc.count * 12));
 }
 export {
-  NODE_DOC,
-  atOf,
-  controlsFor,
+  SET_DOC,
   index_default as default,
-  nodeRow,
-  statusText
+  numbersOf,
+  pointOf,
+  restingAt,
+  setRow,
+  statusText,
+  withNumber
 };

@@ -1,53 +1,65 @@
 // parametric-modelling: the module entry, bundled to module.js (npm run build:parametric-modelling).
-// A "Parametric part" node holds a recipe ("box 1 0.5 1 | bevel 0.05 3"). The PART is a real scene
-// object: placed once by the builder (the lowest peer id that has this module) with api.placeModel,
-// stamped as this module's with its recipe (userData.moduleModel.data, saved and synced with it).
-// Select it, move it with the gizmo, list it, paint it: it is an object like any other. Editing the
-// recipe (a node slider, the node data, or "Edit recipe" in the Inspector, which opens the recipe in
-// the Code tab) rebuilds its mesh IN PLACE with api.replaceModel: same uuid, same transform.
-// A slider drag previews in THIS tab only (an overlay; the part hides here) and the drag end
-// commits; peers without the module see the latest mesh as a normal object.
-// "Convert to mesh" keeps the recipe on the object and stops rebuilds; "Restore parametric" brings
-// the recipe's mesh back. Core never imports sculta: this module carries it (GPL).
+// OBJECT FIRST (owner 16 Dec): a Parametric part is a real scene object made from a recipe
+// ("box 1 0.5 1 | bevel 0.05 3"). Add ▸ Parametric part places one from a template; the assistant's
+// create_part makes one from any recipe. The recipe lives ON the object (api.placeModel {data}:
+// userData.moduleModel.data, saved and synced with it). Select it, move it with the gizmo, list it,
+// paint it: it is an object like any other. "Edit recipe" in the Inspector opens the recipe in the Code
+// tab; Save rebuilds the mesh IN PLACE with api.replaceModel (same uuid, same transform, one undo step).
+// The peer that edits builds; the new mesh reaches every peer, those without the module included.
+// "Convert to mesh" keeps the recipe and stops rebuilds; "Restore parametric" brings the recipe's mesh back.
+// The one node, "Set part value", is for LOGIC: at play time it changes one number of a part's recipe
+// (a lid opening, a bar growing); every playing peer rebuilds its own copy locally, and Stop puts the
+// saved mesh back. Core never imports sculta: this module carries it (GPL).
 
 import { toScript, shortError, withStep, fmt } from './recipe.js';
 import { stepControls } from './steps.js';
 import { makeWorkerClient } from './workerClient.js';
 import { makeLatestWins } from './latest.js';
 import { glbTriangles } from './glb.js';
+import { TEMPLATES } from './templates.js';
 
-const TYPE = 'parametricpart';
-const GROUP = 'parametric-preview';
-const HELLO_MS = 1500;
 const MODULE_NAME = 'Parametric modelling';
+const SET_TYPE = 'setpartvalue';
 
 /** filled by register(); the node row is made before it runs */
-const live = { /** @type {null | (() => any)} */ debug: null };
+const live = {
+	/** @type {null | ((data: any, ctx: any) => void)} */ setValue: null
+};
 
-/** @param {any} data the node's data @returns {any[]} its Properties rows beyond `params` */
-export function controlsFor(data) {
-	return /** @type {any[]} */ (stepControls(data?.recipe));
+// one line of at most 300 characters (core caps a module's doc)
+export const SET_DOC =
+	'Play time: sets number N (1 = the first number in the recipe) of a parametric part to value (or the wired value); every peer rebuilds its own copy, Stop restores. part = the object (empty = this graph\'s object).';
+
+/** the numbers of a recipe as the node's picker shows them @param {unknown} recipe */
+export function numbersOf(recipe) {
+	return stepControls(recipe).map((row, i) => ({ n: i + 1, label: row.label, value: row.value }));
 }
 
-// one line of at most 300 characters (core caps a module's doc: module text is data, not instructions);
-// the whole syntax is core's recipe what_can_you_do {recipe: "parametric-part"} and the README
-export const NODE_DOC =
-	'Y-up recipe for a real object: box w h d|sphere r|cyl r h|cone r1 r2 h|torus R r|pipe ro ri h, at x y z, rot x y z; | bevel w segs|shell t|cut|union <shape>|move|rotate|scale|subsurf n crease|unwrap|decimate k; convert: true. Built on Sculta, an independent pure-Rust alternative to headless Blender.';
+/**
+ * The recipe with its Nth number (1-based, the slider order of steps.js) set to value; unchanged when
+ * there is no such number. @param {unknown} recipe @param {number} n @param {number} value
+ */
+export function withNumber(recipe, n, value) {
+	const row = stepControls(recipe)[Math.round(n) - 1];
+	if (!row || !Number.isFinite(value)) return String(recipe ?? '');
+	return row.write(value).recipe;
+}
 
-export const nodeRow = {
-	type: TYPE,
+export const setRow = {
+	type: SET_TYPE,
 	group: 'Modules',
-	label: 'Parametric part',
+	label: 'Set part value',
 	def: {
-		doc: NODE_DOC,
-		// at: where the part is first placed ("x y z"); convert / restore: one-shot commands (the module
-		// turns them back off). Written by the module, never by a person: status (the builder's last
-		// result, no undo step), part (the placed object's uuid)
-		params: { recipe: 'box | bevel 0.05', name: 'Parametric part', at: '0 0 0', convert: false, restore: false, status: '' },
-		controlsFor,
-		outputs: { part: { id: 'part', type: 'object' } },
-		/** @param {any} _inputs @param {Record<string, any>} params */
-		eval: (_inputs, params) => ({ part: params.part || undefined })
+		doc: SET_DOC,
+		params: { part: '', number: 1, value: 0 },
+		controls: [
+			{ key: 'part', kind: 'object' },
+			{ key: 'number', kind: 'range', min: 1, max: 48, step: 1 },
+			{ key: 'value', kind: 'number' }
+		],
+		inputs: { value: { id: 'value', type: 'number' } },
+		/** @param {any} _inputs @param {any} data @param {any} ctx */
+		run: (_inputs, data, ctx) => live.setValue?.(data, ctx)
 	}
 };
 
@@ -68,126 +80,42 @@ export function statusText(out, size, world) {
 		.join(', ');
 }
 
+/** a position [x, y, z] or null @param {any} v */
+export function pointOf(v) {
+	return Array.isArray(v) && v.length === 3 && v.every((n) => Number.isFinite(Number(n))) ? v.map(Number) : null;
+}
+
+/** the Add menu's lift: a part placed at a clicked point rests its bottom on that point @param {number[]} point @param {number[]} min */
+export function restingAt(point, min) {
+	return [point[0], point[1] - Math.min(0, min[1]), point[2]];
+}
+
 export default {
 	id: 'parametric-modelling',
 	name: MODULE_NAME,
 	version: '1.2.0',
 	sdk: 2,
 	description:
-		'Parametric modelling: a Parametric part node turns a recipe like "box 1 0.5 1 | bevel 0.05 3" into a real scene object you can select, move and rebuild in place; Edit recipe in the Inspector opens it in Code. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.',
-	provides: { nodes: [nodeRow] },
+		'Add ▸ Parametric part (mug, bolt, pipe, frame, table leg, box): a real object from a recipe like "box 1 0.5 1 | bevel 0.05 3"; Edit recipe in the Inspector opens it in Code and rebuilds it in place. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.',
+	provides: { nodes: [setRow] },
 
 	/** @param {any} api */
 	register(api) {
-		if (typeof api.replaceModel !== 'function' || typeof api.modelData !== 'function' || !api.flow?.onChange || !api.THREE) {
+		if (typeof api.replaceModel !== 'function' || typeof api.modelData !== 'function' || !api.THREE) {
 			api.toast(`${MODULE_NAME} needs a newer app build (api.replaceModel is missing).`);
 			return;
 		}
 		const THREE = api.THREE;
 		const client = makeWorkerClient(api);
-		const me = () => String(api.peerId?.() ?? 'local');
-		/** peers that have this module, by id -> last heard */
-		const heard = new Map();
-		const log = /** @type {{node: string, recipe: string, ok: boolean, text: string}[]} */ ([]);
-		const previewing = (/** @type {string} */ id) => !!api.flow.previewing?.(id);
+		const log = /** @type {{what: string, recipe: string, ok: boolean, text: string}[]} */ ([]);
 		/** @param {string} uuid */
 		const objectOf = (uuid) => (uuid ? api.objectsGroup?.()?.getObjectByProperty?.('uuid', String(uuid)) ?? null : null);
-		/** @param {string} id */
-		const nodeById = (id) => api.flow.nodes(TYPE).find((/** @type {any} */ n) => n.id === id) ?? null;
-		/** @param {string} uuid the node that owns a part, if any */
-		const nodeOfPart = (uuid) => api.flow.nodes(TYPE).find((/** @type {any} */ n) => n.data?.part === uuid) ?? null;
-
-		// ---- the local slider preview: an overlay at the part, the part hidden in this tab only ----
-		const group = new THREE.Group();
-		group.name = GROUP;
-		api.scene?.()?.add(group);
-		api.registerSystemGroup?.(GROUP);
-		const material = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, roughness: 0.55, metalness: 0.05 });
-		/** node id -> {mesh, part uuid, hidden layer masks} @type {Map<string, {mesh: any, uuid: string, masks: Map<any, number>}>} */
-		const overlays = new Map();
-
-		/** @param {string} id */
-		function dropOverlay(id) {
-			const o = overlays.get(id);
-			if (!o) return;
-			group.remove(o.mesh);
-			o.mesh.geometry.dispose();
-			for (const [m, mask] of o.masks) m.layers.mask = mask;
-			overlays.delete(id);
-			api.requestRender?.();
-		}
-
-		/** @param {string} id @param {any} out a build @param {any} obj the part */
-		function showOverlay(id, out, obj) {
-			const geometry = new THREE.BufferGeometry();
-			geometry.setAttribute('position', new THREE.BufferAttribute(out.positions, 3));
-			geometry.setAttribute('normal', new THREE.BufferAttribute(out.normals, 3));
-			geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
-			let o = overlays.get(id);
-			if (o) {
-				o.mesh.geometry.dispose();
-				o.mesh.geometry = geometry;
-			} else {
-				const mesh = new THREE.Mesh(geometry, material);
-				mesh.name = 'Parametric part (preview)';
-				mesh.matrixAutoUpdate = false;
-				group.add(mesh);
-				o = { mesh, uuid: obj.uuid, masks: new Map() };
-				overlays.set(id, o);
-				// layers never sync: the part hides in this tab only while the drag previews
-				obj.traverse((/** @type {any} */ m) => {
-					if (m.isMesh) {
-						o?.masks.set(m, m.layers.mask);
-						m.layers.mask = 0;
-					}
-				});
-			}
-			obj.updateWorldMatrix?.(true, false);
-			o.mesh.matrix.copy(obj.matrixWorld);
-			o.mesh.matrixWorldNeedsUpdate = true;
-			api.requestRender?.();
-		}
-
-		api.onSceneClear?.(() => {
-			for (const id of [...overlays.keys()]) dropOverlay(id);
-		});
-		api.onUnload(() => {
-			for (const id of [...overlays.keys()]) dropOverlay(id);
-			material.dispose();
-		});
-
-		/** the builder (places, rebuilds, writes status): the lowest id among me and the room's peers that have this module */
-		function builder() {
-			const roster = new Set((api.peerIds?.() ?? []).map(String));
-			let best = me();
-			for (const id of heard.keys()) {
-				if (roster.size && !roster.has(id)) continue;
-				if (id < best) best = id;
-			}
-			return best;
-		}
-		const amBuilder = () => builder() === me();
-
-		api.onMessage?.((/** @type {any} */ msg) => {
-			if (msg?.op !== 'here' || !msg.from || msg.from === me()) return;
-			const isNew = !heard.has(msg.from);
-			heard.set(String(msg.from), Date.now());
-			if (isNew && !msg.reply) api.send({ op: 'here', from: me(), reply: true });
-			scan();
-		});
-		api.send?.({ op: 'here', from: me() });
 
 		/** @param {any} obj @returns {{min: number[], max: number[]} | null} */
 		function worldBounds(obj) {
 			if (!obj) return null;
 			const box = new THREE.Box3().setFromObject(obj);
 			return box.isEmpty() ? null : { min: box.min.toArray(), max: box.max.toArray() };
-		}
-
-		/** @param {string} id @param {string} text status from the builder, never an undo step */
-		function noteStatus(id, text) {
-			const node = nodeById(id);
-			if (node && node.data?.status !== text && amBuilder()) api.flow.setNodeData(id, { status: text }, { history: false });
 		}
 
 		/** the object data rows for a build @param {string} recipe @param {string} name @param {any} out @param {any} [extra] */
@@ -204,171 +132,80 @@ export default {
 		/** @param {string} recipe @param {string} name */
 		const build = (recipe, name) => client.build(toScript(recipe), name);
 
-		/** a recipe that failed to build: the node says why, the part keeps its last good mesh */
-		function failed(/** @type {string} */ id, /** @type {string} */ recipe, /** @type {any} */ error) {
-			const text = shortError(error?.message ?? error);
-			log.push({ node: id, recipe, ok: false, text });
-			const node = nodeById(id);
-			if (amBuilder() && node && node.data?.status !== 'error: ' + text) api.toast(`Parametric part: ${text}`);
-			noteStatus(id, 'error: ' + text);
+		/** @param {any} e */
+		function errorOf(e) {
+			const message = shortError(e?.message ?? e);
+			const m = /line (\d+)/.exec(message);
+			return { message, ...(m ? { line: Number(m[1]) } : {}) };
 		}
 
-		// committed recipes (builder only): place the part once, then rebuild it in place
-		const shared = makeLatestWins(
-			(id, recipe) => build(recipe, String(nodeById(id)?.data?.name || 'Parametric part')),
-			async (id, recipe, out, error) => {
-				const node = nodeById(id);
-				if (!node || String(node.data?.recipe ?? '') !== recipe || !amBuilder()) return;
-				if (error) return failed(id, recipe, error);
-				const name = String(node.data?.name || 'Parametric part');
-				try {
-					let uuid = String(node.data?.part ?? '');
-					let obj = objectOf(uuid);
-					if (!obj) {
-						if (uuid) return; // the person deleted the part: the node does not bring it back (clear part to place anew)
-						const at = atOf(node.data?.at);
-						// placed once: the bottom rests on the floor (only ever lifted, never pushed down); after this the person moves it
-						const lift = out.min[1] < 0 ? -out.min[1] : 0;
-						uuid = await api.placeModel(out.glb, { name, at: [at[0], at[1] + lift, at[2]], data: dataOf(recipe, name, out) });
-						obj = objectOf(uuid);
-						api.flow.setNodeData(id, { part: uuid }, { history: false });
-					} else {
-						const now = api.modelData(uuid);
-						if (!now || now.converted || now.recipe === recipe) return;
-						// the node edit is the undo step: the rebuild rides it (history: false)
-						await api.replaceModel(uuid, out.glb, { data: dataOf(recipe, name, out), history: false });
-					}
-					const text = statusText(out, dataOf(recipe, name, out).size, worldBounds(objectOf(uuid)));
-					log.push({ node: id, recipe, ok: true, text });
-					noteStatus(id, text);
-				} catch (e) {
-					failed(id, recipe, e);
-				}
+		/**
+		 * A new part: one object, one undo step. `point` = the Add menu's click (the bottom rests on it);
+		 * `position` = the assistant's exact origin.
+		 * @param {{recipe?: string, template?: string, name?: string, position?: number[], point?: number[] | null}} spec
+		 * @returns {Promise<{uuid: string, status: string} | {error: {message: string, line?: number}}>}
+		 */
+		async function createPart(spec) {
+			const template = spec.template ? String(spec.template) : '';
+			if (template && !(template in TEMPLATES)) return { error: { message: `template: ${Object.keys(TEMPLATES).join(', ')}` } };
+			const recipe = String(spec.recipe || (template ? /** @type {any} */ (TEMPLATES)[template] : '')).trim();
+			if (!recipe) return { error: { message: 'an empty recipe' } };
+			const name = String(spec.name || (template ? template[0].toUpperCase() + template.slice(1) : 'Parametric part')).slice(0, 80);
+			let out;
+			try {
+				out = await build(recipe, name);
+			} catch (e) {
+				const error = errorOf(e);
+				log.push({ what: 'create', recipe, ok: false, text: error.message });
+				return { error };
 			}
-		);
-
-		// slider previews (this tab only): an overlay, never a scene change
-		const local = makeLatestWins(
-			(id, recipe) => build(recipe, 'preview').then((out) => {
-				// the overlay wants plain triangles: read our own glb back
-				const tri = glbTriangles(out.glb);
-				return { ...out, positions: tri.positions, indices: tri.indices, normals: normalsOf(out.glb) };
-			}),
-			(id, recipe, out, error) => {
-				const node = nodeById(id);
-				if (!node || !previewing(id) || String(node.data?.recipe ?? '') !== recipe) return;
-				if (error) return;
-				const obj = objectOf(String(node.data?.part ?? ''));
-				if (obj) showOverlay(id, out, obj);
-			}
-		);
-
-		/** shared tried-recipe per node (a failing recipe is not asked again until it changes) */
-		const tried = new Map();
-		let roomKey = '';
-		function scan() {
-			const room = (api.peerIds?.() ?? []).map(String).sort().join(',');
-			if (room !== roomKey) {
-				roomKey = room;
-				if (room) api.send?.({ op: 'here', from: me() });
-			}
-			const nodes = api.flow.nodes(TYPE);
-			const ids = new Set(nodes.map((/** @type {any} */ n) => n.id));
-			for (const id of [...overlays.keys()]) if (!ids.has(id)) dropOverlay(id);
-			for (const id of [...tried.keys()]) if (!ids.has(id)) (tried.delete(id), shared.drop(id), local.drop(id));
-			const building = amBuilder();
-			for (const n of nodes) {
-				const recipe = String(n.data?.recipe ?? '');
-				if (previewing(n.id)) {
-					if (objectOf(String(n.data?.part ?? ''))) local.want(n.id, recipe);
-					continue;
-				}
-				if (overlays.has(n.id)) dropOverlay(n.id);
-				if (!building) continue;
-				if (n.data?.convert === true || n.data?.restore === true) {
-					commandFromNode(n);
-					continue;
-				}
-				const uuid = String(n.data?.part ?? '');
-				const obj = objectOf(uuid);
-				const data = obj ? api.modelData(uuid) : null;
-				if (obj && (!data || data.converted || data.recipe === recipe)) {
-					tried.set(n.id, recipe);
-					if (data && !data.converted) refreshBounds(n, obj, data);
-					continue;
-				}
-				if (!obj && uuid) continue;
-				if (tried.get(n.id) === recipe) continue;
-				tried.set(n.id, recipe);
-				shared.want(n.id, recipe);
-			}
+			const pos = pointOf(spec.position);
+			const click = pointOf(spec.point);
+			const at = pos ?? (click ? restingAt(click, out.min) : [0, 0, 0]);
+			const uuid = await api.placeModel(out.glb, { name, at, data: dataOf(recipe, name, out) });
+			const status = statusText(out, dataOf(recipe, name, out).size, worldBounds(objectOf(uuid)));
+			log.push({ what: 'create', recipe, ok: true, text: status });
+			return { uuid, status };
 		}
 
-		/** the status follows the part when a person moves it (bounds are world) @param {any} n @param {any} obj @param {any} data */
-		function refreshBounds(n, obj, data) {
-			const st = String(n.data?.status ?? '');
-			if (!st || st.startsWith('error') || st.startsWith('converted')) return;
-			const text = statusText({ tris: data.tris, closed: data.closed, check: data.check }, data.size, worldBounds(obj));
-			if (text !== st) noteStatus(n.id, text);
-		}
-
-		// ---- the object side: Edit recipe, Unwrap, Simplify, Export, Convert, Restore ----
 		/** uuids whose recipe document is open in Code */
 		const docs = new Set();
 
 		/**
-		 * Rebuild a part from a recipe in ONE undo step. A part a node owns: the node's recipe edit is
-		 * the step (the node is the truth, so Ctrl+Z puts the recipe back and the builder follows);
-		 * a part with no node (a duplicate): the object's rebuild is the step. Convert/restore keep
-		 * the recipe and are always the object's step (`objectStep`).
-		 * @param {string} uuid @param {string} recipe @param {{converted?: boolean, label?: string, objectStep?: boolean}} [opts]
-		 * @returns {Promise<{ok: true, status: string} | {error: {message: string, line?: number}}>}
+		 * Rebuild a part from a recipe in ONE undo step (the object's replaceModel).
+		 * @param {string} uuid @param {string} recipe @param {{converted?: boolean, label?: string}} [opts]
+		 * @returns {Promise<{ok: true, uuid: string, status: string} | {error: {message: string, line?: number}}>}
 		 */
 		async function applyRecipe(uuid, recipe, opts = {}) {
 			const data = api.modelData(uuid);
 			if (!data) return { error: { message: 'this object is not a parametric part' } };
+			if (playing.size || api.isPlaying?.()) return { error: { message: 'stop Play first: the recipe changes while the game is stopped' } };
 			let out;
 			try {
 				out = await build(recipe, data.name || 'Parametric part');
 			} catch (e) {
-				const message = shortError(/** @type {any} */ (e)?.message ?? e);
-				const m = /line (\d+)/.exec(message);
-				return { error: { message, ...(m ? { line: Number(m[1]) } : {}) } };
+				const error = errorOf(e);
+				log.push({ what: 'apply', recipe, ok: false, text: error.message });
+				return { error };
 			}
-			const node = opts.objectStep ? null : nodeOfPart(uuid);
 			const converted = opts.converted ?? false;
-			if (node) tried.set(node.id, recipe);
 			await api.replaceModel(uuid, out.glb, {
 				data: dataOf(recipe, data.name || 'Parametric part', out, converted ? { converted: true } : {}),
-				label: opts.label ?? 'Edit recipe',
-				...(node ? { history: false } : {})
+				label: opts.label ?? 'Edit recipe'
 			});
-			if (node && node.data?.recipe !== recipe) api.flow.setNodeData(node.id, { recipe });
 			const status = statusText(out, dataOf(recipe, '', out).size, worldBounds(objectOf(uuid)));
-			if (node) noteStatus(node.id, status);
-			if (docs.has(uuid)) void api.openDocument({ key: uuid, text: recipe, apply: (/** @type {string} */ t) => applyRecipe(uuid, t), raise: false });
-			return { ok: true, status };
-		}
-
-		/** convert / restore asked through node data (the assistant's update_flow_nodes) @param {any} n */
-		async function commandFromNode(n) {
-			const uuid = String(n.data?.part ?? '');
-			const restore = n.data?.restore === true;
-			api.flow.setNodeData(n.id, { convert: false, restore: false }, { history: false });
-			if (!objectOf(uuid)) return noteStatus(n.id, 'error: the part is gone');
-			const res = restore ? await restoreParametric(uuid) : await convertToMesh(uuid);
-			if ('error' in res) noteStatus(n.id, 'error: ' + res.error.message);
+			log.push({ what: opts.label ?? 'apply', recipe, ok: true, text: status });
+			if (docs.has(uuid)) void api.openDocument?.({ key: uuid, text: recipe, apply: (/** @type {string} */ t) => applyRecipe(uuid, t), raise: false });
+			return { ok: true, uuid, status };
 		}
 
 		/** @param {string} uuid */
 		async function convertToMesh(uuid) {
 			const data = api.modelData(uuid);
 			if (!data) return { error: { message: 'this object is not a parametric part' } };
-			if (data.converted) return { ok: true, status: 'already a mesh' };
-			const res = await applyRecipe(uuid, data.recipe, { converted: true, label: 'Convert to mesh', objectStep: true });
-			const node = nodeOfPart(uuid);
-			if (node && !('error' in res)) noteStatus(node.id, 'converted to a mesh (recipe kept; restore: true rebuilds it)');
-			return res;
+			if (data.converted) return { ok: true, uuid, status: 'already a mesh (recipe kept)' };
+			const res = await applyRecipe(uuid, data.recipe, { converted: true, label: 'Convert to mesh' });
+			return 'error' in res ? res : { ...res, status: 'converted to a mesh (recipe kept; parametric: "restore" rebuilds it). ' + res.status };
 		}
 
 		/** @param {string} uuid */
@@ -376,13 +213,13 @@ export default {
 			const data = api.modelData(uuid);
 			if (!data) return { error: { message: 'this object is not a parametric part' } };
 			if (data.converted) api.toast('Restore parametric: mesh edits since the convert are replaced by the recipe (Ctrl+Z brings them back).');
-			return applyRecipe(uuid, data.recipe, { converted: false, label: 'Restore parametric', objectStep: true });
+			return applyRecipe(uuid, data.recipe, { converted: false, label: 'Restore parametric' });
 		}
 
 		/** @param {string} uuid */
 		function openRecipe(uuid) {
 			const data = api.modelData(uuid);
-			if (!data) return;
+			if (!data || typeof api.openDocument !== 'function') return;
 			docs.add(uuid);
 			void api.openDocument({
 				key: uuid,
@@ -411,6 +248,7 @@ export default {
 			}
 		}
 
+		// ---- Inspector buttons on the object ----
 		/** @param {string} uuid */
 		const mine = (uuid) => !!api.modelData(uuid);
 		/** @param {string} uuid */
@@ -451,28 +289,131 @@ export default {
 		];
 		for (const a of actions) api.registerObjectAction?.({ ...a, where: 'inspector' });
 
-		api.flow.onChange(scan);
-		// a peer that left hands over the builder role; moved parts refresh their bounds
-		const timer = setInterval(scan, HELLO_MS);
-		api.onUnload(() => clearInterval(timer));
-		scan();
+		// ---- Add ▸ Parametric part ----
+		for (const template of Object.keys(TEMPLATES)) {
+			api.registerAddItem?.({
+				id: 'add-' + template.replace(/\s+/g, '-'),
+				group: 'Parametric part',
+				label: template[0].toUpperCase() + template.slice(1),
+				tooltip: `A parametric ${template}: Edit recipe in the Inspector changes it`,
+				place: async (/** @type {number[] | null} */ point) => {
+					const res = await createPart({ template, point });
+					if ('error' in res) api.toast(`Parametric part: ${res.error.message}`);
+					else api.selectObject?.(res.uuid);
+					return res;
+				}
+			});
+		}
 
-		live.debug = () => ({
-			me: me(),
-			builder: builder(),
-			heard: [...heard.keys()],
-			parts: api.flow.nodes(TYPE).map((/** @type {any} */ n) => ({ node: n.id, part: n.data?.part ?? '', data: n.data?.part ? api.modelData(n.data.part) : null, status: n.data?.status })),
-			overlays: [...overlays.keys()],
-			docs: [...docs],
-			shared: { ...shared.stats },
-			local: { ...local.stats },
-			worker: client.stats,
-			log: log.slice(-10)
+		// ---- the assistant: create_part and set_geometry {recipe | parametric} ----
+		api.registerRecipeMaker?.({
+			/** @param {any} spec */
+			create: async (spec) => {
+				const res = await createPart({ recipe: spec?.recipe, template: spec?.template, name: spec?.name, position: spec?.position });
+				return 'error' in res ? { error: res.error.message } : res;
+			},
+			/** @param {string} uuid @param {any} spec */
+			edit: async (uuid, spec) => {
+				const data = api.modelData(uuid);
+				if (!data) return { error: 'not a parametric part' };
+				/** @type {any} */
+				let res;
+				if (spec?.parametric === 'convert') res = await convertToMesh(uuid);
+				else if (spec?.parametric === 'restore') res = await restoreParametric(uuid);
+				if (res && 'error' in res) return { error: res.error.message };
+				if (typeof spec?.recipe === 'string') {
+					// a new recipe on a converted part restores it (the brief: Apply restores)
+					res = await applyRecipe(uuid, spec.recipe, { converted: false });
+					if ('error' in res) return { error: res.error.message + (res.error.line ? ` (line ${res.error.line})` : '') };
+				}
+				if (!res) {
+					// a read: the recipe and the status as they are
+					const obj = objectOf(uuid);
+					return { uuid, recipe: data.recipe, status: statusText({ tris: data.tris, closed: data.closed, check: data.check }, data.size, worldBounds(obj)) + (data.converted ? ' (converted)' : '') };
+				}
+				return { uuid, status: res.status, recipe: api.modelData(uuid)?.recipe };
+			}
 		});
+
+		// ---- Set part value: a LOCAL rebuild on every playing peer; Stop puts the saved mesh back ----
+		/** uuid -> {mesh, geometry (the saved one), recipe (the saved one)} */
+		const playing = new Map();
+		const local = makeLatestWins(
+			(uuid, recipe) => build(recipe, 'play').then((out) => {
+				const tri = glbTriangles(out.glb);
+				return { positions: tri.positions, indices: tri.indices, normals: normalsOf(out.glb) };
+			}),
+			(uuid, recipe, out, error) => {
+				const p = playing.get(uuid);
+				if (!p || error || !out || !api.isPlaying?.()) return;
+				const geometry = new THREE.BufferGeometry();
+				geometry.setAttribute('position', new THREE.BufferAttribute(out.positions, 3));
+				geometry.setAttribute('normal', new THREE.BufferAttribute(out.normals, 3));
+				geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
+				geometry.computeBoundingBox();
+				geometry.computeBoundingSphere();
+				if (p.mesh.geometry !== p.geometry) p.mesh.geometry.dispose();
+				p.mesh.geometry = geometry;
+				p.shown = recipe;
+				api.requestRender?.();
+			}
+		);
+
+		/** the part's first mesh @param {any} obj */
+		function meshOf(obj) {
+			let found = null;
+			obj?.traverse?.((/** @type {any} */ m) => {
+				if (!found && m.isMesh) found = m;
+			});
+			return found;
+		}
+
+		function stopPlaying() {
+			for (const [uuid, p] of playing) {
+				if (p.mesh.geometry !== p.geometry) {
+					p.mesh.geometry.dispose();
+					p.mesh.geometry = p.geometry;
+				}
+				local.drop(uuid);
+			}
+			playing.clear();
+			api.requestRender?.();
+		}
+
+		live.setValue = (data, ctx) => {
+			if (!api.isPlaying?.()) return;
+			const uuid = String(data?.part || ctx?.object?.uuid || '');
+			const model = api.modelData(uuid);
+			if (!model || model.converted) return;
+			let p = playing.get(uuid);
+			if (!p) {
+				const mesh = meshOf(objectOf(uuid));
+				if (!mesh) return;
+				p = { mesh, geometry: mesh.geometry, recipe: String(model.recipe), values: new Map(), shown: String(model.recipe) };
+				playing.set(uuid, p);
+			}
+			const n = Math.round(Number(data?.number) || 1);
+			const value = Number(data?.value);
+			if (!Number.isFinite(value)) return;
+			p.values.set(n, value);
+			// every Set part value node on this part this frame: the saved recipe with all their numbers
+			let recipe = p.recipe;
+			for (const [k, v] of p.values) recipe = withNumber(recipe, k, v);
+			if (recipe !== p.shown && recipe !== local.wanted?.(uuid)) local.want(uuid, recipe);
+		};
+		const timer = setInterval(() => {
+			if (playing.size && !api.isPlaying?.()) stopPlaying();
+		}, 250);
+		api.onUnload(() => {
+			clearInterval(timer);
+			stopPlaying();
+		});
+
 		// test/debug hook (never serialized)
 		if (typeof window !== 'undefined') {
 			/** @type {any} */ (window).__parametricPart = {
-				debug: () => live.debug?.(),
+				debug: () => ({ docs: [...docs], playing: [...playing.keys()], local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
+				createPart,
 				applyRecipe,
 				convertToMesh,
 				restoreParametric,
@@ -481,12 +422,6 @@ export default {
 		}
 	}
 };
-
-/** the node's `at` ("x y z" or [x, y, z]) as three numbers, else the origin @param {any} v @returns {number[]} */
-export function atOf(v) {
-	const xs = Array.isArray(v) ? v.map(Number) : String(v ?? '').trim().split(/[\s,]+/).map(Number);
-	return xs.length === 3 && xs.every(Number.isFinite) ? xs : [0, 0, 0];
-}
 
 /** the NORMAL accessor of our own glb (mesh.js writes it as accessor 1) @param {Uint8Array} glb */
 function normalsOf(glb) {

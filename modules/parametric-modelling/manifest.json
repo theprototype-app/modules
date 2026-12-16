@@ -3,7 +3,7 @@
 	"name": "Parametric modelling",
 	"version": "1.2.0",
 	"format": 1,
-	"description": "Parametric modelling: a Parametric part node turns a recipe like \"box 1 0.5 1 | bevel 0.05 3\" into a real scene object you can select, move and rebuild in place; Edit recipe in the Inspector opens it in Code. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.",
+	"description": "Add ▸ Parametric part (mug, bolt, pipe, frame, table leg, box): a real object from a recipe like \"box 1 0.5 1 | bevel 0.05 3\"; Edit recipe in the Inspector opens it in Code and rebuilds it in place. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.",
 	"entry": "module.js",
 	"files": ["module.js", "assets/parametric-worker.js", "assets/sculta.wasm", "LICENSE"]
 }

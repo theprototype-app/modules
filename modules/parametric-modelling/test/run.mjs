@@ -15,7 +15,7 @@ import { makeLatestWins } from '../src/latest.js';
 import { glbTriangles } from '../src/glb.js';
 import { edgeCheck, splitNormals, writeGlb, boundsOf } from '../src/mesh.js';
 import { TEMPLATES } from '../src/templates.js';
-import mod, { controlsFor, nodeRow, statusText, atOf } from '../src/index.js';
+import mod, { setRow, statusText, withNumber, numbersOf, restingAt, pointOf, SET_DOC } from '../src/index.js';
 import manifest from '../manifest.json' with { type: 'json' };
 
 let failures = 0;
@@ -38,12 +38,38 @@ function throws(fn) {
 
 // ---- rename ----------------------------------------------------------------------------------
 check(mod.id === 'parametric-modelling' && mod.name === 'Parametric modelling' && manifest.id === mod.id && manifest.name === mod.name && manifest.version === mod.version, 'rename: module id + name match the manifest');
-check(nodeRow.type === 'parametricpart' && nodeRow.label === 'Parametric part', 'rename: node Parametric part');
-for (const text of [mod.description, manifest.description, nodeRow.def.doc])
-	check(/Sculta, an independent pure-Rust alternative to headless Blender/.test(text) && !/fork|spinoff|Sculpt part/i.test(text), 'rename: credits Sculta as an independent alternative (' + text.slice(0, 30) + '...)');
-
-check(JSON.stringify([atOf('1 2 3'), atOf([1, 2, 3]), atOf('1,2'), atOf(undefined), atOf('a b c')]) === '[[1,2,3],[1,2,3],[0,0,0],[0,0,0],[0,0,0]]', 'node at: "x y z" or an array, else the origin');
-check(nodeRow.def.params.convert === false && nodeRow.def.params.restore === false && nodeRow.def.params.at === '0 0 0', 'node params convert / restore / at (update_flow_nodes keeps only declared params)');
+check(mod.provides.nodes.length === 1 && setRow.type === 'setpartvalue' && setRow.label === 'Set part value', 'object first: the one node is Set part value (no generator node)');
+for (const text of [mod.description, manifest.description])
+	check(/Sculta, an independent pure-Rust alternative to headless Blender/.test(text) && !/fork|spinoff|Sculpt part/i.test(text) && text.length <= 300 && /Add ▸ Parametric part/.test(text), 'rename: credits Sculta as an independent alternative, <= 300 (' + text.slice(0, 30) + '...)');
+check(SET_DOC.length <= 300 && setRow.def.inputs.value.type === 'number' && JSON.stringify(setRow.def.params) === '{"part":"","number":1,"value":0}', 'Set part value: doc <= 300, a number input, params part / number / value');
+check(withNumber('box 1 2 3 | bevel 0.05', 2, 4) === 'box 1 4 3 | bevel 0.05' && withNumber('box 1 2 3', 9, 4) === 'box 1 2 3' && withNumber('box 1 2 3', 1, NaN) === 'box 1 2 3', 'Set part value: number N (1-based) of the recipe, unchanged when there is none');
+check(numbersOf('cyl 0.4 0.9 | cut cyl 0.35 0.9 at 0 0.08 0').map((x) => x.n + ':' + x.value).join(' ') === '1:0.4 2:0.9 3:0.35 4:0.9 5:0 6:0.08 7:0', 'Set part value: the numbers in slider order');
+check(JSON.stringify(restingAt([1, 2, 3], [-0.5, -0.45, -0.5])) === '[1,2.45,3]' && JSON.stringify(restingAt([1, 2, 3], [0, 0.1, 0])) === '[1,2,3]', 'Add menu: the bottom rests on the clicked point (only lifted)');
+check(JSON.stringify(pointOf([1, '2', 3])) === '[1,2,3]' && pointOf([1, 2]) === null && pointOf('1 2 3') === null, 'position: [x, y, z] only');
+check(['mug', 'bolt', 'pipe', 'frame', 'table leg', 'blank box'].every((k) => typeof TEMPLATES[k] === 'string'), 'templates: mug, bolt, pipe, frame, table leg, blank box');
+{
+	// register() against a fake api: what it hands core
+	const got = { adds: [], actions: [], maker: null, toasts: [] };
+	const fake = {
+		THREE: { Box3: class {} },
+		replaceModel: () => {}, modelData: () => null, placeModel: () => {}, openDocument: () => {},
+		assetUrl: (p) => 'blob:' + p, onUnload: () => {}, toast: (t) => got.toasts.push(t), isPlaying: () => false,
+		registerAddItem: (a) => got.adds.push(a), registerObjectAction: (a) => got.actions.push(a), registerRecipeMaker: (m) => (got.maker = m)
+	};
+	const g = globalThis;
+	const hadWindow = 'window' in g;
+	mod.register(fake);
+	check(got.adds.map((a) => a.label).join(',') === 'Mug,Bolt,Pipe,Frame,Table leg,Blank box' && got.adds.every((a) => a.group === 'Parametric part' && typeof a.place === 'function'), 'register: Add ▸ Parametric part with six templates');
+	check(got.actions.length === 8 && got.actions.every((a) => a.where === 'inspector') && got.actions[0].label === 'Edit recipe', 'register: eight Inspector buttons, Edit recipe first');
+	check(typeof got.maker?.create === 'function' && typeof got.maker?.edit === 'function', 'register: a recipe maker for create_part / set_geometry');
+	check(String(await got.maker.edit('nope', { recipe: 'box' }).then((r) => r.error)) === 'not a parametric part', 'recipe maker: an object it did not stamp is refused');
+	const res = await got.maker.create({ template: 'teapot' });
+	check(/template: mug/.test(res.error), 'recipe maker: an unknown template names the list');
+	const bad = { toasts: [] };
+	mod.register({ toast: (t) => bad.toasts.push(t), modelData: () => null });
+	check(/needs a newer app build/.test(bad.toasts[0] ?? ''), 'register: an old core gets a toast, nothing registered');
+	if (!hadWindow) delete g.window;
+}
 
 // ---- recipe parse: Y-up shorthand -> Z-up sculta -------------------------------------------------
 check(toScript('box | bevel 0.05 | shell 0.02') === 'p = box(1, 1, 1) | bevel(all, 0.05) | shell(0.02)', 'shorthand: box | bevel | shell');
@@ -189,8 +215,7 @@ check(bad?.ok === false && /unknown function 'bxo'.*did you mean 'box'/.test(sho
 	check(rows[2].write(2.5).recipe === 'box 1 2 2.5 | bevel 0.05 | cut sphere 0.35 at 0 1 0 | move 0 0 1', 'sliders: write() gives the whole recipe as the node-data patch');
 	check(stepControls('box 9 1 1')[0].max === 9, 'sliders: a typed number past the usual max widens the range');
 	check(stepControls('box' + ' | move 1 1 1'.repeat(30)).length === MAX_SLIDERS, 'sliders: capped at ' + MAX_SLIDERS);
-	check(controlsFor({ recipe: 'sphere 0.5' }).length === 1 && controlsFor({ recipe: 'p = box(1,1,1)' }).length === 0, 'node: controlsFor = the sliders (none for sculta code)');
-	check(nodeRow.def.doc.length <= 300 && /Y-up/.test(nodeRow.def.doc) && /at x y z/.test(nodeRow.def.doc) && /convert: true/.test(nodeRow.def.doc) && ['box w h d', 'sphere r', 'cyl r h', 'cone r1 r2 h', 'torus R r', 'pipe ro ri h'].every((x) => nodeRow.def.doc.includes(x)), 'node doc: <= 300 chars (core cap), Y-up, every shape with its args, at, convert (' + nodeRow.def.doc.length + ')');
+	check(stepControls('sphere 0.5').length === 1 && stepControls('p = box(1,1,1)').length === 0, 'numbers: none for sculta code');
 }
 {
 	// fake timers: nothing runs until the test says
