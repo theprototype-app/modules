@@ -20,7 +20,7 @@ export const nodeRow = {
 	group: 'Modules',
 	label: 'Sculpt part',
 	def: {
-		doc: 'Builds a solid part from a recipe and places it in the scene. Recipe: a shape, then steps after |, e.g. "box | bevel 0.05 | shell 0.02" or "cyl 0.3 1 | cut sphere 0.35". Shapes: box, sphere, cyl, cone, torus. Steps: bevel, shell, cut, union, intersect, move, rotate, scale, subsurf. Sculta code with ( ) also works.',
+		doc: 'Builds a solid part from a recipe. Recipe: a shape, then steps after |, e.g. "box | bevel 0.05 | shell 0.02" or "cyl 0.3 1 | cut sphere 0.35". Shapes: box, sphere, cyl, cone, torus. Steps: bevel, shell, cut, union, intersect, move, rotate, scale, subsurf. Sculta code with ( ) also works.',
 		// part (placed object uuid), built (the recipe it came from) and lift (how far its origin sits above
 		// its base) are written by the module; left out of params so the Properties panel shows no row for them
 		params: { recipe: 'box | bevel 0.05', name: 'Sculpted part', status: '' },
