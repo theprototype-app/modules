@@ -164,9 +164,11 @@ h.run(async () => {
 	await tool(A, 'create_flow_nodes', { graph: uuid, text: 's = setpartvalue {number: 2, value: 0.5}' });
 	await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
 	await h.eventually(() => partOf(A, uuid), (m) => sized(m?.size, 1, 0.5, 3), 'Play: Set part value rebuilds A\'s copy (0.5 tall)', 30000);
-	h.check(sized((await partOf(B, uuid))?.size, 1, 3, 3) && (await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'the play-time change is local: B and the saved recipe unchanged');
+	h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'the play-time change is local: the saved recipe is unchanged');
 	await A.page.evaluate(() => window.__tp.test.v1.playMode.exitPlay());
 	await h.eventually(() => partOf(A, uuid), (m) => sized(m?.size, 1, 3, 3), 'Stop puts the saved mesh back', 10000);
+	// (B reads no scene mesh while a Play session runs; after Stop it must still have the saved mesh: nothing was sent)
+	await h.eventually(() => partOf(B, uuid), (m) => sized(m?.size, 1, 3, 3), 'B never got the play-time mesh (still 3 tall after Stop)', 15000);
 
 	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__parametricPart?.debug())).slice(0, 400));
 	await h.finish(browser);
