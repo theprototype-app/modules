@@ -27,7 +27,9 @@
 		"test:health": "node modules/health/test/run.mjs",
 		"build:waves": "node modules/waves/build-gltf.mjs && esbuild modules/waves/src/index.js --bundle --format=esm --outfile=modules/waves/module.js && node modules/waves/emit-def.mjs",
 		"test:waves": "node modules/waves/test/run.mjs",
-		"test:smart-unwrap": "node modules/smart-unwrap/test/run.mjs"
+		"test:smart-unwrap": "node modules/smart-unwrap/test/run.mjs",
+		"build:sculpt-part": "esbuild modules/sculpt-part/src/worker.js --bundle --format=iife --minify --outfile=modules/sculpt-part/assets/sculpt-worker.js && node -e \"require('fs').copyFileSync('node_modules/sculta-3d/wasm/sculta.wasm','modules/sculpt-part/assets/sculta.wasm')\" && esbuild modules/sculpt-part/src/index.js --bundle --format=esm --outfile=modules/sculpt-part/module.js",
+		"test:sculpt-part": "node modules/sculpt-part/test/run.mjs"
 	},
 	"devDependencies": {
 		"@recast-navigation/core": "0.43.1",
@@ -35,6 +37,7 @@
 		"esbuild": "0.28.2",
 		"fflate": "^0.8.3",
 		"playwright": "^1.62.0",
+		"sculta-3d": "0.4.7",
 		"three": "0.185.1"
 	},
 	"engines": {
