@@ -292,6 +292,22 @@
 		]
 	},
 	{
+		"id": "sculpt-part",
+		"name": "Sculpt part",
+		"version": "1.0.0",
+		"description": "A Sculpt part node: type a recipe like \"box | bevel 0.05 | shell 0.02\" and a solid part appears in the scene. Built with sculta (GPL) in a Web Worker; the .wasm ships in the zip.",
+		"author": "theprototype-app",
+		"source": "modules/sculpt-part",
+		"zip": "sculpt-part.zip",
+		"category": "tool",
+		"license": "GPL-3.0-or-later",
+		"tags": [
+			"modeling",
+			"nodes",
+			"wasm"
+		]
+	},
+	{
 		"id": "smart-unwrap",
 		"name": "Smart unwrap (xatlas)",
 		"version": "1.1.0",
