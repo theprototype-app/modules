@@ -336,8 +336,26 @@ export default {
 		});
 
 		// ---- Set part value: a LOCAL rebuild on every playing peer; Stop puts the saved mesh back ----
-		/** uuid -> {mesh, geometry (the saved one), recipe (the saved one)} */
+		// The play-time mesh is NEVER put on the shared object: a send, a late joiner's copy or a save
+		// reads the shared tree (and three's glTF export reads it asynchronously, after any park), so a
+		// swapped geometry there reached other peers and stayed after Stop. It is drawn by a LOCAL
+		// display mesh in a scene-root group of this module that follows the part every frame; the
+		// shared mesh keeps its saved geometry and is only hidden by its draw range (neither glTF nor
+		// toJSON writes a draw range), put back at Stop.
+		/** uuid -> {mesh (the shared one), drawRange (its saved one), display (local mesh or null), recipe, values, shown} */
 		const playing = new Map();
+		/** @type {any} */
+		let playGroup = null;
+		function playRoot() {
+			if (playGroup?.parent) return playGroup;
+			const scene = api.scene?.();
+			if (!scene) return null;
+			playGroup = new THREE.Group();
+			playGroup.name = 'parametric-modelling-play';
+			playGroup.userData.__localOnly = true;
+			scene.add(playGroup);
+			return playGroup;
+		}
 		const local = makeLatestWins(
 			(uuid, recipe) => build(recipe, 'play').then((out) => {
 				const tri = glbTriangles(out.glb);
@@ -352,8 +370,22 @@ export default {
 				geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
 				geometry.computeBoundingBox();
 				geometry.computeBoundingSphere();
-				if (p.mesh.geometry !== p.geometry) p.mesh.geometry.dispose();
-				p.mesh.geometry = geometry;
+				if (p.display) {
+					p.display.geometry.dispose();
+					p.display.geometry = geometry;
+				} else {
+					const root = playRoot();
+					if (!root) return geometry.dispose();
+					p.display = new THREE.Mesh(geometry, p.mesh.material);
+					p.display.name = 'parametric-play:' + uuid;
+					p.display.matrixAutoUpdate = false;
+					p.display.castShadow = p.mesh.castShadow;
+					p.display.receiveShadow = p.mesh.receiveShadow;
+					root.add(p.display);
+					follow(p);
+					// hide the shared mesh only once the play-time one stands in for it
+					p.mesh.geometry.setDrawRange(0, 0);
+				}
 				p.shown = recipe;
 				api.requestRender?.();
 			}
@@ -368,15 +400,28 @@ export default {
 			return found;
 		}
 
+		/** the display mesh stands where the shared mesh stands @param {any} p */
+		function follow(p) {
+			if (!p.display) return;
+			p.mesh.updateWorldMatrix(true, false);
+			p.display.parent?.updateWorldMatrix(true, false);
+			p.display.matrix.copy(p.display.parent.matrixWorld).invert().multiply(p.mesh.matrixWorld);
+			p.display.matrixWorldNeedsUpdate = true;
+			p.display.visible = p.mesh.visible;
+		}
+
 		function stopPlaying() {
 			for (const [uuid, p] of playing) {
-				if (p.mesh.geometry !== p.geometry) {
-					p.mesh.geometry.dispose();
-					p.mesh.geometry = p.geometry;
+				p.mesh.geometry.setDrawRange(p.drawRange.start, p.drawRange.count);
+				if (p.display) {
+					p.display.removeFromParent();
+					p.display.geometry.dispose();
 				}
 				local.drop(uuid);
 			}
 			playing.clear();
+			playGroup?.removeFromParent();
+			playGroup = null;
 			api.requestRender?.();
 		}
 
@@ -389,7 +434,7 @@ export default {
 			if (!p) {
 				const mesh = meshOf(objectOf(uuid));
 				if (!mesh) return;
-				p = { mesh, geometry: mesh.geometry, recipe: String(model.recipe), values: new Map(), shown: String(model.recipe) };
+				p = { mesh, drawRange: { ...mesh.geometry.drawRange }, display: null, recipe: String(model.recipe), values: new Map(), shown: String(model.recipe) };
 				playing.set(uuid, p);
 			}
 			const n = Math.round(Number(data?.number) || 1);
@@ -401,6 +446,9 @@ export default {
 			for (const [k, v] of p.values) recipe = withNumber(recipe, k, v);
 			if (recipe !== p.shown && recipe !== local.wanted?.(uuid)) local.want(uuid, recipe);
 		};
+		api.registerFrameTask?.(() => {
+			for (const p of playing.values()) follow(p);
+		});
 		const timer = setInterval(() => {
 			if (playing.size && !api.isPlaying?.()) stopPlaying();
 		}, 250);
@@ -409,10 +457,25 @@ export default {
 			stopPlaying();
 		});
 
+		/** what each playing part shows locally (test/debug): its display mesh's world size @returns {Record<string, number[] | null>} */
+		function playShown() {
+			/** @type {Record<string, number[] | null>} */
+			const out = {};
+			for (const [uuid, p] of playing) {
+				if (!p.display) {
+					out[uuid] = null;
+					continue;
+				}
+				p.display.updateMatrixWorld(true);
+				out[uuid] = new THREE.Box3().setFromObject(p.display).getSize(new THREE.Vector3()).toArray();
+			}
+			return out;
+		}
+
 		// test/debug hook (never serialized)
 		if (typeof window !== 'undefined') {
 			/** @type {any} */ (window).__parametricPart = {
-				debug: () => ({ docs: [...docs], playing: [...playing.keys()], local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
+				debug: () => ({ docs: [...docs], playing: [...playing.keys()], shown: playShown(), local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
 				createPart,
 				applyRecipe,
 				convertToMesh,

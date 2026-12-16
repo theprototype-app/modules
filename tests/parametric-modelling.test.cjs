@@ -163,11 +163,23 @@ h.run(async () => {
 	// (6) Set part value at play time: number 2 (the box height) to 0.5 on A's own copy
 	await tool(A, 'create_flow_nodes', { graph: uuid, text: 's = setpartvalue {number: 2, value: 0.5}' });
 	await A.page.evaluate(() => window.__tp.test.v1.playMode.requestPlay());
-	await h.eventually(() => partOf(A, uuid), (m) => sized(m?.size, 1, 0.5, 3), 'Play: Set part value rebuilds A\'s copy (0.5 tall)', 30000);
+	// A shows the play-time mesh through the module's LOCAL display mesh; the shared object keeps its saved
+	// mesh (only hidden), so no send, late joiner's copy or save can carry the play-time one
+	const shown = () => A.page.evaluate((u) => window.__parametricPart?.debug().shown?.[u] ?? null, uuid);
+	await h.eventually(shown, (s) => sized(s, 1, 0.5, 3), 'Play: Set part value rebuilds A\'s copy (0.5 tall)', 30000);
 	h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'the play-time change is local: the saved recipe is unchanged');
+	const during = await partOf(A, uuid);
+	h.check(sized(during?.size, 1, 3, 3), 'during Play the shared object on A still holds the saved mesh (3 tall), so nothing can send the play-time one');
 	await A.page.evaluate(() => window.__tp.test.v1.playMode.exitPlay());
-	await h.eventually(() => partOf(A, uuid), (m) => sized(m?.size, 1, 3, 3), 'Stop puts the saved mesh back', 10000);
-	// (B reads no scene mesh while a Play session runs; after Stop it must still have the saved mesh: nothing was sent)
+	await h.eventually(() => A.page.evaluate((u) => {
+		let g;
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
+		let mesh = null;
+		g?.getObjectByProperty('uuid', u)?.traverse((m) => { if (!mesh && m.isMesh) mesh = m; });
+		return { shown: window.__parametricPart?.debug().shown ?? {}, count: mesh?.geometry?.drawRange?.count ?? null };
+	}, uuid), (r) => Object.keys(r.shown).length === 0 && r.count === Infinity, 'Stop puts the saved mesh back (local display gone, shared mesh drawn again)', 10000);
+	await h.eventually(() => partOf(A, uuid), (m) => sized(m?.size, 1, 3, 3), 'Stop: A is 3 tall', 10000);
+	// B (no module) never rebuilds and must never be SENT the play-time mesh: still 3 tall after Stop
 	await h.eventually(() => partOf(B, uuid), (m) => sized(m?.size, 1, 3, 3), 'B never got the play-time mesh (still 3 tall after Stop)', 15000);
 
 	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__parametricPart?.debug())).slice(0, 400));

@@ -76,7 +76,9 @@ blank box  box 1 1 1 | bevel 0.02 2
 
 The one node. At play time it sets number N of a part's recipe (1 = the first number, in reading
 order) to its `value` or the wired value: a lid that opens, a bar that grows. Every playing peer
-rebuilds its own copy; Stop puts the saved mesh back. The saved recipe never changes.
+rebuilds its own copy; Stop puts the saved mesh back. The saved recipe never changes. The play-time
+mesh is drawn only on the peer that built it and is never sent or saved: a peer without the module
+sees the saved part.
 
 ## The assistant
 
