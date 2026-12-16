@@ -62,6 +62,9 @@ self.onmessage = async (event) => {
 				env.allowLocalModels = false;
 				env.useBrowserCache = true;
 				env.useWasmCache = false;
+				// pin the model to one commit: in the URL template (not the pipeline's revision option,
+				// which the library's size probes ignore, so they would miss the cache after a reload)
+				env.remotePathTemplate = '{model}/resolve/' + msg.revision + '/';
 				const wasm = env.backends.onnx.wasm;
 				wasm.wasmPaths = { mjs: msg.runtime.ortMjs, wasm: msg.runtime.ortWasm };
 				wasm.wasmBinary = msg.wasmBinary;
@@ -69,7 +72,7 @@ self.onmessage = async (event) => {
 				const progress = (p) => {
 					if (p && p.status === 'progress' && p.total) self.postMessage({ type: 'progress', file: p.file, loaded: p.loaded, total: p.total });
 				};
-				asr = await tjs.pipeline('automatic-speech-recognition', msg.model, { device: 'wasm', dtype: 'q8', revision: msg.revision, progress_callback: progress });
+				asr = await tjs.pipeline('automatic-speech-recognition', msg.model, { device: 'wasm', dtype: 'q8', progress_callback: progress });
 			})();
 			await loading;
 			self.postMessage({ type: 'ready', id: msg.id });
