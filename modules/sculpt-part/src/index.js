@@ -1,58 +1,120 @@
 // sculpt-part: the module entry, bundled to module.js (npm run build:sculpt-part).
-// A "Sculpt part" node holds a recipe ("box | bevel 0.05 | shell 0.02"). When the recipe changes,
-// ONE peer (the builder) runs it through sculta (GPL, WASM, in a Web Worker shipped as this
-// module's own asset) and hands the .glb to core with api.placeModel: the mesh is then an ordinary
-// scene object, replicated, saved, one undo step, seen by peers that do not have this module.
-// The node keeps the placed object's uuid (`part`) and the recipe it was built from (`built`).
+// A "Sculpt part" node holds a recipe ("box | bevel 0.05 | shell 0.02"). The RECIPE is the part:
+// it is what the node stores, saves and sends to peers. While the node is LIVE, every peer that has
+// this module builds the mesh itself from the recipe (sculta, GPL, WASM, in this module's own Web
+// Worker) into a module scene group: the mesh never travels, is never saved and is never an undo
+// step. Each number in the recipe is a slider in the node's Properties (core's per-node controls);
+// a drag previews here, latest build wins, and the drag end is one undo step (core records it).
+// "Bake" (data.bake = true, the Properties toggle or the assistant's update_flow_nodes) has ONE peer
+// (the builder) place the mesh with api.placeModel: from then on it is an ordinary shared mesh and
+// the node stops being live (`baked` names the mesh; undo the bake and the live part comes back).
 // Core never imports sculta: this module carries it.
 
 import { toScript, shortError } from './recipe.js';
+import { stepControls } from './steps.js';
 import { makeWorkerClient } from './workerClient.js';
+import { makeLatestWins } from './latest.js';
 
 const TYPE = 'sculptpart';
+const GROUP = 'sculpt-part-live';
 const HELLO_MS = 1500;
+const STATUS_QUIET_MS = 400;
 
 /** filled by register(); the node row is made before it runs */
-const live = { /** @type {null | ((id: string) => any)} */ debug: null };
+const live = { /** @type {null | (() => any)} */ debug: null };
+
+/** @param {any} data the node's data @returns {any[]} its Properties rows beyond `params` */
+export function controlsFor(data) {
+	const rows = /** @type {any[]} */ (stepControls(data?.recipe));
+	rows.push({
+		key: 'bake',
+		kind: 'toggle',
+		label: 'Bake to a mesh',
+		group: 'Bake',
+		value: false,
+		doc: 'Places the part as a normal mesh; the node stops rebuilding it.',
+		write: (/** @type {any} */ v) => (v ? { bake: true } : null)
+	});
+	return rows;
+}
 
 export const nodeRow = {
 	type: TYPE,
 	group: 'Modules',
 	label: 'Sculpt part',
 	def: {
-		doc: 'Builds a solid part from a recipe. Recipe: a shape, then steps after |, e.g. "box | bevel 0.05 | shell 0.02" or "cyl 0.3 1 | cut sphere 0.35". Shapes: box, sphere, cyl, cone, torus. Steps: bevel, shell, cut, union, intersect, move, rotate, scale, subsurf. Sculta code with ( ) also works.',
-		// part (placed object uuid), built (the recipe it came from) and lift (how far its origin sits above
-		// its base) are written by the module; left out of params so the Properties panel shows no row for them
+		doc: 'A live solid part from a recipe: a shape, then steps after |, e.g. "box 1 1 2 | bevel 0.05 | cut sphere 0.6". Shapes: box, sphere, cyl, cone, torus. Steps: bevel, shell, cut, union, move, rotate, scale, subsurf. Each number is a slider. Set bake: true to turn it into a normal mesh.',
+		// written by the module, never by a person: status (the builder's last result, no undo step),
+		// baked (the placed mesh's uuid). Left out of params so Properties shows no edit row for baked
 		params: { recipe: 'box | bevel 0.05', name: 'Sculpted part', status: '' },
+		controlsFor,
 		outputs: { part: { id: 'part', type: 'object' } },
 		/** @param {any} _inputs @param {Record<string, any>} params */
-		eval: (_inputs, params) => ({ part: params.part || undefined })
+		eval: (_inputs, params) => ({ part: params.baked || undefined })
 	}
 };
 
 export default {
 	id: 'sculpt-part',
 	name: 'Sculpt part',
-	version: '1.0.0',
+	version: '1.1.0',
 	sdk: 2,
-	description: 'A Sculpt part node: type a recipe like "box | bevel 0.05 | shell 0.02" and a solid part appears in the scene. Built with sculta (GPL) in a Web Worker.',
+	description: 'A Sculpt part node: type a recipe like "box | bevel 0.05 | shell 0.02", drag its numbers, and a solid part follows live; Bake makes it a normal mesh. Built with sculta (GPL) in a Web Worker.',
 	provides: { nodes: [nodeRow] },
 
 	/** @param {any} api */
 	register(api) {
-		if (typeof api.placeModel !== 'function' || typeof api.assetUrl !== 'function' || !api.flow?.onChange) {
+		if (typeof api.placeModel !== 'function' || typeof api.assetUrl !== 'function' || !api.flow?.onChange || !api.THREE) {
 			api.toast('Sculpt part needs a newer app build (api.placeModel is missing).');
 			return;
 		}
+		const THREE = api.THREE;
 		const client = makeWorkerClient(api);
 		const me = () => String(api.peerId?.() ?? 'local');
 		/** peers that have this module, by id -> last heard */
 		const heard = new Map();
-		/** node id -> the recipe being built now */
-		const building = new Map();
 		const log = /** @type {{node: string, recipe: string, ok: boolean, text: string}[]} */ ([]);
 
-		/** the builder: the lowest id among me and the peers in the room that have this module */
+		// ---- the live parts: one mesh per live node, in this module's own scene-root group -----
+		const group = new THREE.Group();
+		group.name = GROUP;
+		api.scene?.()?.add(group);
+		api.registerSystemGroup?.(GROUP);
+		api.registerListedGroup?.(GROUP, { label: 'Sculpt parts (live)' });
+		const material = new THREE.MeshStandardMaterial({ color: 0xb8bcc4, roughness: 0.55, metalness: 0.05 });
+		/** node id -> its live mesh and the build it shows
+		 * @type {Map<string, {mesh: any, recipe: string, lift: number, glb: Uint8Array, tris: number, watertight: boolean, size: number[]}>} */
+		const shown = new Map();
+		/** node id -> the last recipe asked for (a failing recipe is not asked again until it changes) */
+		const tried = new Map();
+		/** node id -> the last status this peer computed */
+		const statusOf = new Map();
+		/** nodes being baked here */
+		const baking = new Set();
+		/** status writes waiting for the drag to settle, by node id */
+		const statusTimers = new Map();
+
+		/** @param {string} id */
+		function removeLive(id) {
+			const s = shown.get(id);
+			if (s) {
+				group.remove(s.mesh);
+				s.mesh.geometry.dispose();
+				shown.delete(id);
+			}
+			tried.delete(id);
+			latest.drop(id);
+		}
+		api.onSceneClear?.(() => {
+			for (const id of [...shown.keys()]) removeLive(id);
+		});
+		api.onUnload(() => {
+			for (const id of [...shown.keys()]) removeLive(id);
+			material.dispose();
+			for (const t of statusTimers.values()) clearTimeout(t);
+		});
+
+		/** the builder (bakes, writes status): the lowest id among me and the room's peers that have this module */
 		function builder() {
 			const roster = new Set((api.peerIds?.() ?? []).map(String));
 			let best = me();
@@ -72,58 +134,164 @@ export default {
 		});
 		api.send?.({ op: 'here', from: me() });
 
-		/** @param {string} uuid */
-		function positionOf(uuid) {
-			const o = uuid ? api.objectsGroup?.()?.getObjectByProperty?.('uuid', uuid) : null;
-			return o ? o.position.toArray() : null;
+		/** @param {string} id */
+		const nodeById = (id) => api.flow.nodes(TYPE).find((/** @type {any} */ n) => n.id === id) ?? null;
+		/** @param {any} node does the node's baked mesh exist in the scene */
+		const isBaked = (node) => {
+			const uuid = node?.data?.baked;
+			return !!uuid && !!api.objectsGroup?.()?.getObjectByProperty?.('uuid', String(uuid));
+		};
+		/** @param {any} node @returns {number[]} where the part's base sits */
+		const baseOf = (node) => {
+			const at = node?.data?.at;
+			return Array.isArray(at) && at.length === 3 && at.every(Number.isFinite) ? at : [0, 0, 0];
+		};
+
+		/** status goes to the node from the builder only, once the recipe stops changing, and never as an undo step
+		 * @param {string} id @param {string} text */
+		function noteStatus(id, text) {
+			statusOf.set(id, text);
+			if (builder() !== me()) return;
+			clearTimeout(statusTimers.get(id));
+			statusTimers.set(
+				id,
+				setTimeout(() => {
+					statusTimers.delete(id);
+					const node = nodeById(id);
+					const now = statusOf.get(id);
+					if (node && now !== undefined && node.data?.status !== now) api.flow.setNodeData(id, { status: now }, { history: false });
+				}, STATUS_QUIET_MS)
+			);
 		}
 
-		/** @param {any} node */
-		async function build(node) {
+		const latest = makeLatestWins(
+			(_id, recipe) => client.build(toScript(recipe)),
+			(id, recipe, out, error) => {
+				const node = nodeById(id);
+				if (!node || isBaked(node)) return removeLive(id);
+				if (error) {
+					// the last good part stays; the node says why this recipe failed
+					const text = shortError(/** @type {any} */ (error)?.message ?? error);
+					log.push({ node: id, recipe, ok: false, text });
+					if (builder() === me() && statusOf.get(id) !== 'error: ' + text) api.toast(`Sculpt part: ${text}`);
+					noteStatus(id, 'error: ' + text);
+					return;
+				}
+				const geometry = new THREE.BufferGeometry();
+				geometry.setAttribute('position', new THREE.BufferAttribute(out.positions, 3));
+				geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
+				geometry.computeVertexNormals();
+				geometry.computeBoundingBox();
+				const box = geometry.boundingBox;
+				const lift = Number.isFinite(box.min.y) ? -box.min.y : 0;
+				let s = shown.get(id);
+				if (s) {
+					// REPLACE: the same mesh object takes the new shape (no second part, no flicker)
+					s.mesh.geometry.dispose();
+					s.mesh.geometry = geometry;
+				} else {
+					const mesh = new THREE.Mesh(geometry, material);
+					mesh.name = 'Sculpt part (live)';
+					mesh.userData.sculptNode = id;
+					mesh.castShadow = mesh.receiveShadow = true;
+					group.add(mesh);
+					s = /** @type {any} */ ({ mesh });
+					shown.set(id, /** @type {any} */ (s));
+				}
+				const at = baseOf(node);
+				s.mesh.position.set(at[0], at[1] + lift, at[2]);
+				Object.assign(s, {
+					recipe,
+					lift,
+					glb: out.glb,
+					tris: out.tris,
+					watertight: out.watertight,
+					size: [box.max.x - box.min.x, box.max.y - box.min.y, box.max.z - box.min.z]
+				});
+				api.requestRender?.();
+				const text = `live: ${out.tris} triangles${out.watertight ? ', closed' : ', NOT closed'}`;
+				log.push({ node: id, recipe, ok: true, text });
+				noteStatus(id, text);
+			}
+		);
+
+		/** Bake on the builder: place the shown build (or build it now) as an ordinary mesh @param {any} node */
+		async function bake(node) {
+			const id = node.id;
+			baking.add(id);
 			const recipe = String(node.data?.recipe ?? '');
-			building.set(node.id, recipe);
 			try {
-				const code = toScript(recipe);
-				const out = await client.build(code);
-				// sculta is Z-up and its glb is already Y-up; rest the part on the floor (or where the last one stood)
-				const raw = -(out.bboxMin[2] ?? 0);
-				const lift = Number.isFinite(raw) ? raw : 0;
-				// a rebuild keeps the old part's base point (its origin minus its lift), even if a person moved it
-				const old = positionOf(node.data?.part);
-				const at = old ? [old[0], old[1] - (Number(node.data?.lift) || 0) + lift, old[2]] : [0, lift, 0];
-				const uuid = await api.placeModel(out.glb, { name: String(node.data?.name || 'Sculpted part'), at });
-				const status = `ok: ${out.tris} triangles${out.watertight ? ', closed' : ', NOT closed'}`;
-				api.flow.setNodeData(node.id, { part: String(uuid ?? ''), built: recipe, lift, status });
-				log.push({ node: node.id, recipe, ok: true, text: status });
+				let s = shown.get(id);
+				const out = s && s.recipe === recipe ? s : await client.build(toScript(recipe));
+				const lift = s && s.recipe === recipe ? s.lift : -(out.bboxMin?.[2] ?? 0);
+				const at = baseOf(node);
+				const uuid = await api.placeModel(out.glb, { name: String(node.data?.name || 'Sculpted part'), at: [at[0], at[1] + (Number.isFinite(lift) ? lift : 0), at[2]] });
+				const status = `baked: ${out.tris} triangles${out.watertight ? ', closed' : ', NOT closed'}`;
+				api.flow.setNodeData(id, { bake: false, baked: String(uuid ?? ''), status }, { history: false });
+				log.push({ node: id, recipe, ok: true, text: status });
+				removeLive(id);
 			} catch (error) {
 				const text = shortError(/** @type {any} */ (error)?.message ?? error);
-				api.flow.setNodeData(node.id, { built: recipe, status: 'error: ' + text });
+				api.flow.setNodeData(id, { bake: false, status: 'bake failed: ' + text }, { history: false });
 				api.toast(`Sculpt part: ${text}`);
-				log.push({ node: node.id, recipe, ok: false, text });
+				log.push({ node: id, recipe, ok: false, text });
 			} finally {
-				building.delete(node.id);
+				baking.delete(id);
 			}
-			scan();
 		}
 
+		/** the room as last seen: a peer that joins after our hello gets a new one (else both sides think they build) */
+		let roomKey = '';
 		function scan() {
+			const room = (api.peerIds?.() ?? []).map(String).sort().join(',');
+			if (room !== roomKey) {
+				roomKey = room;
+				if (room) api.send?.({ op: 'here', from: me() });
+			}
 			const nodes = api.flow.nodes(TYPE);
-			if (!nodes.length || builder() !== me()) return;
+			const ids = new Set(nodes.map((/** @type {any} */ n) => n.id));
+			for (const id of [...shown.keys(), ...tried.keys()]) if (!ids.has(id)) removeLive(id);
+			const amBuilder = builder() === me();
 			for (const n of nodes) {
+				if (isBaked(n)) {
+					if (shown.has(n.id) || tried.has(n.id)) removeLive(n.id);
+					continue;
+				}
+				if (n.data?.bake === true) {
+					if (amBuilder && !baking.has(n.id)) bake(n);
+					continue;
+				}
 				const recipe = String(n.data?.recipe ?? '');
-				if (building.has(n.id) || recipe === String(n.data?.built ?? '')) continue;
-				build(n);
+				const s = shown.get(n.id);
+				if (s) {
+					// the base moved (node data `at`): follow it without a rebuild
+					const at = baseOf(n);
+					if (s.mesh.position.x !== at[0] || s.mesh.position.y !== at[1] + s.lift || s.mesh.position.z !== at[2]) s.mesh.position.set(at[0], at[1] + s.lift, at[2]);
+				}
+				if (tried.get(n.id) === recipe) continue;
+				tried.set(n.id, recipe);
+				latest.want(n.id, recipe);
 			}
 		}
 
 		api.flow.onChange(scan);
-		// a peer that left drops out of `heard` by the roster check; re-check now and then so the next builder takes over
+		// a baked mesh removed (undo) brings the live part back; a peer that left hands over the builder role
 		const timer = setInterval(scan, HELLO_MS);
 		api.onUnload(() => clearInterval(timer));
 		scan();
 
-		live.debug = () => ({ me: me(), builder: builder(), heard: [...heard.keys()], building: [...building.keys()], worker: client.stats, log: log.slice(-10) });
+		live.debug = () => ({
+			me: me(),
+			builder: builder(),
+			heard: [...heard.keys()],
+			live: [...shown.entries()].map(([node, s]) => ({ node, recipe: s.recipe, tris: s.tris, watertight: s.watertight, size: s.size, at: s.mesh.position.toArray(), minY: s.mesh.position.y + (s.mesh.geometry.boundingBox?.min.y ?? 0) })),
+			groupMeshes: group.children.length,
+			baking: [...baking],
+			latest: { ...latest.stats },
+			worker: client.stats,
+			log: log.slice(-10)
+		});
 		// test/debug hook (never serialized)
-		if (typeof window !== 'undefined') /** @type {any} */ (window).__sculptPart = { debug: () => live.debug?.('') };
+		if (typeof window !== 'undefined') /** @type {any} */ (window).__sculptPart = { debug: () => live.debug?.() };
 	}
 };
