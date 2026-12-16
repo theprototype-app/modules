@@ -28,12 +28,9 @@
 		"build:waves": "node modules/waves/build-gltf.mjs && esbuild modules/waves/src/index.js --bundle --format=esm --outfile=modules/waves/module.js && node modules/waves/emit-def.mjs",
 		"test:waves": "node modules/waves/test/run.mjs",
 		"test:smart-unwrap": "node modules/smart-unwrap/test/run.mjs",
-<<<<<<< HEAD
 		"build:sculpt-part": "esbuild modules/sculpt-part/src/worker.js --bundle --format=iife --minify --outfile=modules/sculpt-part/assets/sculpt-worker.js && node -e \"require('fs').copyFileSync('node_modules/sculta-3d/wasm/sculta.wasm','modules/sculpt-part/assets/sculta.wasm')\" && esbuild modules/sculpt-part/src/index.js --bundle --format=esm --outfile=modules/sculpt-part/module.js",
-		"test:sculpt-part": "node modules/sculpt-part/test/run.mjs"
-=======
+		"test:sculpt-part": "node modules/sculpt-part/test/run.mjs",
 		"test:captions": "node modules/captions/test/run.mjs"
->>>>>>> 7c5712b (feat(captions): 77 C2 — in-browser captions module (Moonshine via transformers.js 4))
 	},
 	"devDependencies": {
 		"@recast-navigation/core": "0.43.1",

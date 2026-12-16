@@ -43,8 +43,8 @@ const RUNTIME = {
 };
 /** the English Moonshine models (MIT), 8-bit on WebAssembly */
 const MODELS = {
-	tiny: { repo: 'onnx-community/moonshine-tiny-ONNX', label: 'Moonshine tiny', mb: 32 },
-	base: { repo: 'onnx-community/moonshine-base-ONNX', label: 'Moonshine base', mb: 67 }
+	tiny: { repo: 'onnx-community/moonshine-tiny-ONNX', revision: 'a6da1241cd305dcd64eab1edbd615f2bb9aabb95', label: 'Moonshine tiny', mb: 32 },
+	base: { repo: 'onnx-community/moonshine-base-ONNX', revision: 'b1e9b6aae3c3c7298f10c3798393fdf38e8fbbad', label: 'Moonshine base', mb: 67 }
 };
 const RATE = 16000;
 
@@ -69,7 +69,7 @@ self.onmessage = async (event) => {
 				const progress = (p) => {
 					if (p && p.status === 'progress' && p.total) self.postMessage({ type: 'progress', file: p.file, loaded: p.loaded, total: p.total });
 				};
-				asr = await tjs.pipeline('automatic-speech-recognition', msg.model, { device: 'wasm', dtype: 'q8', progress_callback: progress });
+				asr = await tjs.pipeline('automatic-speech-recognition', msg.model, { device: 'wasm', dtype: 'q8', revision: msg.revision, progress_callback: progress });
 			})();
 			await loading;
 			self.postMessage({ type: 'ready', id: msg.id });
@@ -184,7 +184,7 @@ export default {
 	/** @param {any} api */
 	register(api) {
 		if (typeof api.captions?.registerEngine !== 'function') {
-			api.toast('The Captions module needs a newer app (1.44 or later).');
+			api.toast('The Captions module needs a newer app (2.0 or later).');
 			return;
 		}
 		const store = api.storage;
@@ -233,7 +233,7 @@ export default {
 				const digest = b64(await crypto.subtle.digest('SHA-384', buf));
 				if (digest !== file.sha384) {
 					await cache.delete(file.url);
-					throw new Error(`the downloaded ${key} did not match its pinned checksum — not used`);
+					throw new Error(`the downloaded ${key} did not match its pinned checksum and was not used`);
 				}
 				if (fresh) {
 					status.runtimeBytes += buf.length;
@@ -292,7 +292,7 @@ export default {
 					for (const p of pending.values()) p.reject(new Error(e.message || 'the captions worker stopped'));
 					pending.clear();
 				};
-				await post({ type: 'init', runtime: rt.urls, wasmBinary: rt.wasm, model: MODELS[modelKey()].repo }, [rt.wasm]);
+				await post({ type: 'init', runtime: rt.urls, wasmBinary: rt.wasm, model: MODELS[modelKey()].repo, revision: MODELS[modelKey()].revision }, [rt.wasm]);
 				status.state = 'ready';
 				status.pct = 100;
 				status.loadMs = Math.round(performance.now() - t0);
@@ -351,7 +351,7 @@ export default {
 			worker?.terminate();
 			worker = null;
 			ready = null;
-			api.toast(`Captions: ${MODELS[next].label} (~${MODELS[next].mb} MB) — downloading now.`);
+			api.toast(`Captions: ${MODELS[next].label} (~${MODELS[next].mb} MB): downloading now.`);
 			ensureReady().catch(() => {});
 		});
 
@@ -359,7 +359,7 @@ export default {
 		if (!store.get('ready:' + modelKey(), false))
 			ensureReady().then(
 				() => {
-					api.toast(`Captions: ${MODELS[modelKey()].label} downloaded — captions now run on this device.`);
+					api.toast(`Captions: ${MODELS[modelKey()].label} downloaded. Captions now run on this device.`);
 					// free the memory until a caption job needs it
 					worker?.terminate();
 					worker = null;

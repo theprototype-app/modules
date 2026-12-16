@@ -1,10 +1,10 @@
 # Captions (in-browser)
 
-Speech to captions **on this device** — no audio leaves it. Moonshine (English, MIT) runs through
+Speech to captions **on this device**: no audio leaves it. Moonshine (English, MIT) runs through
 transformers.js 4 on WebAssembly in a Worker, and the app uses it wherever it turns speech into
 text:
 
-- **Timeline ▸ sequence menu ▸ Captions ▸ Caption the speech in audio clips** — timed caption cues
+- **Timeline ▸ sequence menu ▸ Captions ▸ Caption the speech in audio clips**: timed caption cues
   on a new caption track.
 - **Live captions** of voice chat (Settings ▸ Accessibility ▸ Live captions), for speakers who allow it.
 
@@ -26,12 +26,12 @@ SHA-384 and imported from a blob URL (the app's CSP never lets a CDN run script 
 
 Modules that run transformers.js use the SAME pinned files and the same Cache Storage bucket
 `tp-ml-runtime`, keyed by the file URL, so a device keeps one copy (the planned Kokoro voice
-module, roadmap 62, follows this). Copy `RUNTIME` from `module.js` verbatim — the URLs and
+module, roadmap 62, follows this). Copy `RUNTIME` from `module.js` verbatim. The URLs and
 SHA-384s are the contract; bump them together in every module that uses them.
 
 ## Card buttons
 
-- **Download the speech model now** — loads it (if the install-time download was interrupted).
-- **Switch model (tiny ⇄ base)** — base is slower and more accurate.
+- **Download the speech model now**: loads it (if the install-time download was interrupted).
+- **Switch model (tiny ⇄ base)**: base is slower and more accurate.
 
 Licences: see THIRD_PARTY_LICENSES.txt. The module itself is MIT.
