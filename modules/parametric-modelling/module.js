@@ -502,17 +502,17 @@ function controlsFor(data) {
     stepControls(data?.recipe)
   );
 }
-var SHAPES = Object.entries(SHAPE_ARGS).map(([k, v]) => `${k} ${v}`).join("; ");
-var NODE_DOC = `A parametric part: a real scene object built from a recipe (Y-up, like the app). A shape, then steps after |, e.g. "box 1 0.5 1 | bevel 0.05 3 | cut cyl 0.2 2 at 0 0.25 0". Shapes (centred on the object's origin; add "at x y z" and "rot x y z" in degrees to place one): ${SHAPES}. Steps: bevel amount [segments] (round with segments >1), shell thickness, inset amount, cut|union|intersect <shape>, move x y z, rotate x y z, scale x [y z], mirror x|y|z, array count dx dy dz, subsurf levels [crease], unwrap, decimate keep (0..1). Code with ( ) is raw Sculta script, which is Z-up. The part is placed once (bottom on the floor at data.at, default 0 0 0) and then moved like any object; a recipe edit rebuilds it in place. status: triangles, closed or NOT closed (our edge check), flat faces, size and world bounds. convert: true makes it a normal mesh (recipe kept); restore: true rebuilds it from the recipe. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL).`;
+var NODE_DOC = "Y-up recipe for a real object: box w h d|sphere r|cyl r h|cone r1 r2 h|torus R r|pipe ro ri h, at x y z, rot x y z; | bevel w segs|shell t|cut|union <shape>|move|rotate|scale|subsurf n crease|unwrap|decimate k; convert: true. Built on Sculta, an independent pure-Rust alternative to headless Blender.";
 var nodeRow = {
   type: TYPE,
   group: "Modules",
   label: "Parametric part",
   def: {
     doc: NODE_DOC,
-    // written by the module, never by a person: status (the builder's last result, no undo step),
-    // part (the placed object's uuid)
-    params: { recipe: "box | bevel 0.05", name: "Parametric part", status: "" },
+    // at: where the part is first placed ("x y z"); convert / restore: one-shot commands (the module
+    // turns them back off). Written by the module, never by a person: status (the builder's last
+    // result, no undo step), part (the placed object's uuid)
+    params: { recipe: "box | bevel 0.05", name: "Parametric part", at: "0 0 0", convert: false, restore: false, status: "" },
     controlsFor,
     outputs: { part: { id: "part", type: "object" } },
     /** @param {any} _inputs @param {Record<string, any>} params */
@@ -663,7 +663,7 @@ var index_default = {
           let obj = objectOf(uuid);
           if (!obj) {
             if (uuid) return;
-            const at = Array.isArray(node.data?.at) && node.data.at.length === 3 && node.data.at.every(Number.isFinite) ? node.data.at : [0, 0, 0];
+            const at = atOf(node.data?.at);
             const lift = out.min[1] < 0 ? -out.min[1] : 0;
             uuid = await api.placeModel(out.glb, { name, at: [at[0], at[1] + lift, at[2]], data: dataOf(recipe, name, out) });
             obj = objectOf(uuid);
@@ -885,6 +885,10 @@ var index_default = {
     }
   }
 };
+function atOf(v) {
+  const xs = Array.isArray(v) ? v.map(Number) : String(v ?? "").trim().split(/[\s,]+/).map(Number);
+  return xs.length === 3 && xs.every(Number.isFinite) ? xs : [0, 0, 0];
+}
 function normalsOf(glb) {
   const dv = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
   const jsonLen = dv.getUint32(12, true);
@@ -896,6 +900,7 @@ function normalsOf(glb) {
 }
 export {
   NODE_DOC,
+  atOf,
   controlsFor,
   index_default as default,
   nodeRow,

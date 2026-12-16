@@ -15,7 +15,7 @@ import { makeLatestWins } from '../src/latest.js';
 import { glbTriangles } from '../src/glb.js';
 import { edgeCheck, splitNormals, writeGlb, boundsOf } from '../src/mesh.js';
 import { TEMPLATES } from '../src/templates.js';
-import mod, { controlsFor, nodeRow, statusText } from '../src/index.js';
+import mod, { controlsFor, nodeRow, statusText, atOf } from '../src/index.js';
 import manifest from '../manifest.json' with { type: 'json' };
 
 let failures = 0;
@@ -41,6 +41,9 @@ check(mod.id === 'parametric-modelling' && mod.name === 'Parametric modelling' &
 check(nodeRow.type === 'parametricpart' && nodeRow.label === 'Parametric part', 'rename: node Parametric part');
 for (const text of [mod.description, manifest.description, nodeRow.def.doc])
 	check(/Sculta, an independent pure-Rust alternative to headless Blender/.test(text) && !/fork|spinoff|Sculpt part/i.test(text), 'rename: credits Sculta as an independent alternative (' + text.slice(0, 30) + '...)');
+
+check(JSON.stringify([atOf('1 2 3'), atOf([1, 2, 3]), atOf('1,2'), atOf(undefined), atOf('a b c')]) === '[[1,2,3],[1,2,3],[0,0,0],[0,0,0],[0,0,0]]', 'node at: "x y z" or an array, else the origin');
+check(nodeRow.def.params.convert === false && nodeRow.def.params.restore === false && nodeRow.def.params.at === '0 0 0', 'node params convert / restore / at (update_flow_nodes keeps only declared params)');
 
 // ---- recipe parse: Y-up shorthand -> Z-up sculta -------------------------------------------------
 check(toScript('box | bevel 0.05 | shell 0.02') === 'p = box(1, 1, 1) | bevel(all, 0.05) | shell(0.02)', 'shorthand: box | bevel | shell');
@@ -187,7 +190,7 @@ check(bad?.ok === false && /unknown function 'bxo'.*did you mean 'box'/.test(sho
 	check(stepControls('box 9 1 1')[0].max === 9, 'sliders: a typed number past the usual max widens the range');
 	check(stepControls('box' + ' | move 1 1 1'.repeat(30)).length === MAX_SLIDERS, 'sliders: capped at ' + MAX_SLIDERS);
 	check(controlsFor({ recipe: 'sphere 0.5' }).length === 1 && controlsFor({ recipe: 'p = box(1,1,1)' }).length === 0, 'node: controlsFor = the sliders (none for sculta code)');
-	check(/Y-up/.test(nodeRow.def.doc) && /at x y z/.test(nodeRow.def.doc) && /convert: true/.test(nodeRow.def.doc) && /pipe outer-radius/.test(nodeRow.def.doc), 'node doc: Y-up, at, every shape with its args, convert');
+	check(nodeRow.def.doc.length <= 300 && /Y-up/.test(nodeRow.def.doc) && /at x y z/.test(nodeRow.def.doc) && /convert: true/.test(nodeRow.def.doc) && ['box w h d', 'sphere r', 'cyl r h', 'cone r1 r2 h', 'torus R r', 'pipe ro ri h'].every((x) => nodeRow.def.doc.includes(x)), 'node doc: <= 300 chars (core cap), Y-up, every shape with its args, at, convert (' + nodeRow.def.doc.length + ')');
 }
 {
 	// fake timers: nothing runs until the test says

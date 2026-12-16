@@ -10,7 +10,7 @@
 // "Convert to mesh" keeps the recipe on the object and stops rebuilds; "Restore parametric" brings
 // the recipe's mesh back. Core never imports sculta: this module carries it (GPL).
 
-import { toScript, shortError, withStep, fmt, SHAPE_ARGS } from './recipe.js';
+import { toScript, shortError, withStep, fmt } from './recipe.js';
 import { stepControls } from './steps.js';
 import { makeWorkerClient } from './workerClient.js';
 import { makeLatestWins } from './latest.js';
@@ -29,17 +29,10 @@ export function controlsFor(data) {
 	return /** @type {any[]} */ (stepControls(data?.recipe));
 }
 
-const SHAPES = Object.entries(SHAPE_ARGS)
-	.map(([k, v]) => `${k} ${v}`)
-	.join('; ');
-
+// one line of at most 300 characters (core caps a module's doc: module text is data, not instructions);
+// the whole syntax is core's recipe what_can_you_do {recipe: "parametric-part"} and the README
 export const NODE_DOC =
-	'A parametric part: a real scene object built from a recipe (Y-up, like the app). A shape, then steps after |, e.g. "box 1 0.5 1 | bevel 0.05 3 | cut cyl 0.2 2 at 0 0.25 0". ' +
-	`Shapes (centred on the object's origin; add "at x y z" and "rot x y z" in degrees to place one): ${SHAPES}. ` +
-	'Steps: bevel amount [segments] (round with segments >1), shell thickness, inset amount, cut|union|intersect <shape>, move x y z, rotate x y z, scale x [y z], mirror x|y|z, array count dx dy dz, subsurf levels [crease], unwrap, decimate keep (0..1). ' +
-	'Code with ( ) is raw Sculta script, which is Z-up. The part is placed once (bottom on the floor at data.at, default 0 0 0) and then moved like any object; a recipe edit rebuilds it in place. ' +
-	'status: triangles, closed or NOT closed (our edge check), flat faces, size and world bounds. convert: true makes it a normal mesh (recipe kept); restore: true rebuilds it from the recipe. ' +
-	'Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL).';
+	'Y-up recipe for a real object: box w h d|sphere r|cyl r h|cone r1 r2 h|torus R r|pipe ro ri h, at x y z, rot x y z; | bevel w segs|shell t|cut|union <shape>|move|rotate|scale|subsurf n crease|unwrap|decimate k; convert: true. Built on Sculta, an independent pure-Rust alternative to headless Blender.';
 
 export const nodeRow = {
 	type: TYPE,
@@ -47,9 +40,10 @@ export const nodeRow = {
 	label: 'Parametric part',
 	def: {
 		doc: NODE_DOC,
-		// written by the module, never by a person: status (the builder's last result, no undo step),
-		// part (the placed object's uuid)
-		params: { recipe: 'box | bevel 0.05', name: 'Parametric part', status: '' },
+		// at: where the part is first placed ("x y z"); convert / restore: one-shot commands (the module
+		// turns them back off). Written by the module, never by a person: status (the builder's last
+		// result, no undo step), part (the placed object's uuid)
+		params: { recipe: 'box | bevel 0.05', name: 'Parametric part', at: '0 0 0', convert: false, restore: false, status: '' },
 		controlsFor,
 		outputs: { part: { id: 'part', type: 'object' } },
 		/** @param {any} _inputs @param {Record<string, any>} params */
@@ -232,7 +226,7 @@ export default {
 					let obj = objectOf(uuid);
 					if (!obj) {
 						if (uuid) return; // the person deleted the part: the node does not bring it back (clear part to place anew)
-						const at = Array.isArray(node.data?.at) && node.data.at.length === 3 && node.data.at.every(Number.isFinite) ? node.data.at : [0, 0, 0];
+						const at = atOf(node.data?.at);
 						// placed once: the bottom rests on the floor (only ever lifted, never pushed down); after this the person moves it
 						const lift = out.min[1] < 0 ? -out.min[1] : 0;
 						uuid = await api.placeModel(out.glb, { name, at: [at[0], at[1] + lift, at[2]], data: dataOf(recipe, name, out) });
@@ -487,6 +481,12 @@ export default {
 		}
 	}
 };
+
+/** the node's `at` ("x y z" or [x, y, z]) as three numbers, else the origin @param {any} v @returns {number[]} */
+export function atOf(v) {
+	const xs = Array.isArray(v) ? v.map(Number) : String(v ?? '').trim().split(/[\s,]+/).map(Number);
+	return xs.length === 3 && xs.every(Number.isFinite) ? xs : [0, 0, 0];
+}
 
 /** the NORMAL accessor of our own glb (mesh.js writes it as accessor 1) @param {Uint8Array} glb */
 function normalsOf(glb) {
