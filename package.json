@@ -29,7 +29,8 @@
 		"test:waves": "node modules/waves/test/run.mjs",
 		"test:smart-unwrap": "node modules/smart-unwrap/test/run.mjs",
 		"build:parametric-modelling": "esbuild modules/parametric-modelling/src/worker.js --bundle --format=iife --minify --outfile=modules/parametric-modelling/assets/parametric-worker.js && node -e \"require('fs').copyFileSync('node_modules/sculta-3d/wasm/sculta.wasm','modules/parametric-modelling/assets/sculta.wasm')\" && esbuild modules/parametric-modelling/src/index.js --bundle --format=esm --outfile=modules/parametric-modelling/module.js",
-		"test:parametric-modelling": "node modules/parametric-modelling/test/run.mjs"
+		"test:parametric-modelling": "node modules/parametric-modelling/test/run.mjs",
+		"test:captions": "node modules/captions/test/run.mjs"
 	},
 	"devDependencies": {
 		"@recast-navigation/core": "0.43.1",
