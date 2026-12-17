@@ -1,4 +1,4 @@
-// sculpt-part: the worker's main-thread half. Started on the FIRST build (a scene without a Sculpt
+// parametric-modelling: the worker's main-thread half. Started on the FIRST build (a scene without a Parametric
 // part node never downloads the wasm). A build that takes longer than BUILD_TIMEOUT_MS kills the
 // worker; the next build starts a fresh one.
 
@@ -28,7 +28,7 @@ export function makeWorkerClient(api, opts = {}) {
 
 	/** @param {string} op @param {any} body @param {number} limit */
 	function call(op, body, limit) {
-		if (!worker) return Promise.reject(new Error('the sculpt worker is not running'));
+		if (!worker) return Promise.reject(new Error('the parametric worker is not running'));
 		const id = ++seq;
 		return new Promise((resolve, reject) => {
 			const timer = setTimeout(() => {
@@ -44,13 +44,13 @@ export function makeWorkerClient(api, opts = {}) {
 	}
 
 	async function start() {
-		const scriptUrl = api.assetUrl('assets/sculpt-worker.js');
+		const scriptUrl = api.assetUrl('assets/parametric-worker.js');
 		const wasmUrl = api.assetUrl('assets/sculta.wasm');
 		if (!scriptUrl || !wasmUrl) throw new Error('the worker or wasm file is missing from the module');
 		// re-wrap as JavaScript: a zip asset's blob may carry no type, and a worker script must be JS
 		const text = await (await fetch(scriptUrl)).text();
 		const url = URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
-		worker = new Worker(url, { name: 'sculpt-part' });
+		worker = new Worker(url, { name: 'parametric-modelling' });
 		URL.revokeObjectURL(url);
 		worker.onmessage = (event) => {
 			const msg = event.data ?? {};
@@ -62,14 +62,14 @@ export function makeWorkerClient(api, opts = {}) {
 		};
 		worker.onerror = (event) => {
 			event.preventDefault?.();
-			kill(String(event.message ?? 'the sculpt worker stopped'));
+			kill(String(event.message ?? 'the parametric worker stopped'));
 		};
 		stats.started++;
 		await call('init', { wasmUrl }, 30000);
 	}
 
 	function ensure() {
-		if (dead) return Promise.reject(new Error('sculpt-part unloaded'));
+		if (dead) return Promise.reject(new Error('parametric-modelling unloaded'));
 		if (worker && !starting) return Promise.resolve();
 		starting ??= start().then(
 			() => void (starting = null),
@@ -83,17 +83,29 @@ export function makeWorkerClient(api, opts = {}) {
 
 	api.onUnload(() => {
 		dead = true;
-		kill('sculpt-part unloaded');
+		kill('parametric-modelling unloaded');
 	});
 
 	return {
 		stats,
-		/** @param {string} code a sculta script @returns {Promise<{glb: Uint8Array, tris: number, watertight: boolean, parts: number, bboxMin: number[], bboxMax: number[]}>} */
-		async build(code) {
+		/** @param {string} code a sculta script @param {string} [name]
+		 * @returns {Promise<{glb: Uint8Array, tris: number, closed: boolean, check: any, uv: boolean, parts: number, min: number[], max: number[]}>} */
+		async build(code, name) {
 			await ensure();
 			stats.builds++;
 			try {
-				return await call('build', { code }, timeoutMs);
+				return await call('build', { code, name }, timeoutMs);
+			} catch (error) {
+				stats.errors++;
+				stats.lastError = String(/** @type {any} */ (error)?.message ?? error);
+				throw error;
+			}
+		},
+		/** @param {string} code @param {'step' | '3mf' | 'stl'} format @returns {Promise<{bytes: Uint8Array}>} */
+		async exportAs(code, format) {
+			await ensure();
+			try {
+				return await call('export', { code, format }, timeoutMs);
 			} catch (error) {
 				stats.errors++;
 				stats.lastError = String(/** @type {any} */ (error)?.message ?? error);

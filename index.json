@@ -308,13 +308,13 @@
 		]
 	},
 	{
-		"id": "sculpt-part",
-		"name": "Sculpt part",
-		"version": "1.1.0",
-		"description": "A Sculpt part node: type a recipe like \"box | bevel 0.05 | shell 0.02\", drag its numbers, and a solid part follows live; Bake makes it a normal mesh. Built with sculta (GPL) in a Web Worker; the .wasm ships in the zip.",
+		"id": "parametric-modelling",
+		"name": "Parametric modelling",
+		"version": "1.2.0",
+		"description": "Add ▸ Parametric part (mug, bolt, pipe, frame, table leg, box): a real object from a recipe like \"box 1 0.5 1 | bevel 0.05 3\"; Edit recipe in the Inspector opens it in Code and rebuilds it in place. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.",
 		"author": "theprototype-app",
-		"source": "modules/sculpt-part",
-		"zip": "sculpt-part.zip",
+		"source": "modules/parametric-modelling",
+		"zip": "parametric-modelling.zip",
 		"category": "tool",
 		"license": "GPL-3.0-or-later",
 		"tags": [
