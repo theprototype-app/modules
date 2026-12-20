@@ -305,6 +305,29 @@ h.run(async () => {
 	h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05' && (await A.page.evaluate(() => window.__parametricPart?.debug().previews)).length === 0, 'viewer: a slider change writes and previews nothing');
 	await A.page.evaluate(() => window.__tp.test.v1.cloudHooks.rolesInfo.set(null));
 
+	// (10) hand work: a part whose mesh was edited by hand is not rebuilt silently; the slider asks once
+	await A.page.evaluate((u) => {
+		let g;
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
+		g?.getObjectByProperty('uuid', u)?.traverse((o) => o.isMesh && (o.userData.vertexEdited = true));
+	}, uuid);
+	await select(A, uuid);
+	const hh = A.page.locator('#model-control-step0-a1');
+	await h.eventually(() => hh.isDisabled(), (d) => d === false, 'premise: an Editor again, the height slider is on', 8000);
+	await hh.fill('2.5');
+	await hh.press('Enter');
+	await h.eventually(() => A.page.locator('#confirm-dialog-cancel').count(), (n) => n === 1, 'hand-edited mesh: the slider asks before rebuilding', 10000);
+	await A.page.locator('#confirm-dialog-cancel').click();
+	await A.page.waitForTimeout(1200);
+	h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05' && (await A.page.evaluate(() => window.__parametricPart?.debug().previews)).length === 0, 'Keep my edits: nothing written, no preview left');
+	await hh.fill('2');
+	await hh.press('Enter');
+	await h.eventually(() => A.page.locator('#confirm-dialog-ok').count(), (n) => n === 1, 'asked again on the next change', 10000);
+	await A.page.locator('#confirm-dialog-ok').click();
+	await h.eventually(() => Promise.all([stampOf(A, uuid), partOf(B, uuid)]), ([d, b]) => d?.recipe === 'box 1 2 3 | bevel 0.05' && sized(b?.size, 1, 2, 3), 'Rebuild: the part is rebuilt for everyone', 30000);
+	await undo(A);
+	await h.eventually(() => stampOf(A, uuid), (d) => d?.recipe === 'box 1 3 3 | bevel 0.05', 'one undo takes the confirmed rebuild back', 30000);
+
 	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__parametricPart?.debug())).slice(0, 400));
 	await h.finish(browser);
 });
