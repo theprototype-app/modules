@@ -1,0 +1,9 @@
+{
+	"id": "mesh-booleans",
+	"name": "Mesh booleans",
+	"version": "1.0.0",
+	"format": 1,
+	"description": "Union, Subtract and Intersect that always give a closed, clean mesh, from Manifold compiled to WebAssembly. Licence: Apache-2.0.",
+	"entry": "module.js",
+	"files": ["module.js", "assets/manifold.wasm", "THIRD_PARTY_LICENSES.txt"]
+}
