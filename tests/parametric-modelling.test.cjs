@@ -243,6 +243,29 @@ h.run(async () => {
 		await A.page.mouse.up();
 		await A.page.waitForTimeout(1500);
 		h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'Esc during a drag writes nothing');
+		// a deselect in the middle of a drag: the preview goes away, nothing is written, the shared mesh is drawn again
+		const mid = (await dots()).find((d) => d.key === 'step0.a0');
+		if (mid) {
+			await A.page.mouse.move(mid.x, mid.y);
+			await A.page.mouse.down();
+			await A.page.mouse.move(mid.x + 60, mid.y, { steps: 6 });
+			await h.eventually(() => A.page.evaluate(() => window.__parametricPart?.debug().previews), (p) => p.length === 1, 'premise: the second drag previews', 15000);
+			await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
+			await A.page.mouse.up();
+			const drawn = () =>
+				A.page.evaluate((u) => {
+					let g;
+					window.__tp.test.v1.objectsGroup.subscribe((v) => (g = v))();
+					let mesh = null;
+					g?.getObjectByProperty('uuid', u)?.traverse((m) => { if (!mesh && m.isMesh) mesh = m; });
+					return { previews: window.__parametricPart?.debug().previews ?? [], count: mesh?.geometry?.drawRange?.count ?? null };
+				}, uuid);
+			await h.eventually(drawn, (r) => r.previews.length === 0 && r.count === Infinity, 'a deselect mid-drag ends the preview and draws the shared mesh again', 10000);
+			h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'a deselect mid-drag writes nothing');
+			await select(A, uuid);
+			await handlesBtn.click();
+			await h.eventually(dots, (d) => d.length === 3, 'Handles on again after reselecting', 8000);
+		}
 		// the real drag
 		const again = (await dots()).find((d) => d.key === 'step0.a0');
 		h.check(!!again, 'Esc during a drag keeps the handles shown');
@@ -262,6 +285,18 @@ h.run(async () => {
 	await h.eventually(() => stampOf(A, uuid), (d) => d?.recipe === 'box 1 3 3 | bevel 0.05', 'one undo takes the handle drag back', 30000);
 	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
 	await h.eventually(dots, (d) => d.length === 0, 'deselecting hides the handles', 8000);
+
+	// (9) a viewer (roles plugin stand-in): the Model section's controls write nothing
+	await A.page.evaluate(() => window.__tp.test.v1.cloudHooks.rolesInfo.set({ myId: 'a', myRole: 'viewer', amAdmin: false, order: [], roleOf: () => 'viewer', setRole() {} }));
+	await select(A, uuid);
+	await h.eventually(() => A.page.locator('#model-source-replace').isDisabled(), (d) => d === true, 'viewer: Replace model is disabled', 8000);
+	const vh = A.page.locator('#model-control-step0-a1');
+	h.check((await vh.count()) === 1, 'premise: the viewer sees the step sliders');
+	await vh.fill('1.5');
+	await vh.press('Enter');
+	await A.page.waitForTimeout(2500);
+	h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05' && (await A.page.evaluate(() => window.__parametricPart?.debug().previews)).length === 0, 'viewer: a slider change writes and previews nothing');
+	await A.page.evaluate(() => window.__tp.test.v1.cloudHooks.rolesInfo.set(null));
 
 	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__parametricPart?.debug())).slice(0, 400));
 	await h.finish(browser);

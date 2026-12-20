@@ -93,7 +93,7 @@ export function restingAt(point, min) {
 export default {
 	id: 'parametric-modelling',
 	name: MODULE_NAME,
-	version: '1.2.0',
+	version: '1.3.0',
 	sdk: 2,
 	description:
 		'Add ▸ Parametric part (mug, bolt, pipe, frame, table leg, box): a real object from a recipe like "box 1 0.5 1 | bevel 0.05 3"; Edit recipe in the Inspector opens it in Code and rebuilds it in place. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.',
@@ -432,6 +432,7 @@ export default {
 			if (!model || model.converted) return;
 			let p = playing.get(uuid);
 			if (!p) {
+				if (previews.size) for (const u of [...previews.keys()]) endPreview(u); // never keep a preview's hidden draw range as the saved one
 				const mesh = meshOf(objectOf(uuid));
 				if (!mesh) return;
 				p = { mesh, drawRange: { ...mesh.geometry.drawRange }, display: null, recipe: String(model.recipe), values: new Map(), shown: String(model.recipe) };
@@ -453,6 +454,7 @@ export default {
 		// every peer gets the mesh), then the preview goes away.
 		/** uuid -> {mesh, drawRange, display, shown} while a preview stands in for the shared mesh */
 		const previews = new Map();
+		let unloaded = false;
 		const preview = makeLatestWins(
 			(uuid, recipe) => build(recipe, 'preview').then((out) => {
 				const tri = glbTriangles(out.glb);
@@ -499,7 +501,7 @@ export default {
 		}
 		/** @param {string} uuid @param {string} recipe */
 		function showPreview(uuid, recipe) {
-			if (api.isPlaying?.()) return;
+			if (unloaded || api.isPlaying?.()) return;
 			let p = previews.get(uuid);
 			if (!p) {
 				const mesh = meshOf(objectOf(uuid));
@@ -541,13 +543,18 @@ export default {
 
 		api.registerFrameTask?.(() => {
 			for (const p of playing.values()) follow(p);
-			for (const p of previews.values()) follow(p);
+			for (const [u, p] of previews) {
+				// Play began, or a peer's edit / an undo replaced the mesh: the preview no longer stands for it
+				if (api.isPlaying?.() || meshOf(objectOf(u)) !== p.mesh) endPreview(u);
+				else follow(p);
+			}
 		});
 		const timer = setInterval(() => {
 			if (playing.size && !api.isPlaying?.()) stopPlaying();
 		}, 250);
 		api.onUnload(() => {
 			clearInterval(timer);
+			unloaded = true;
 			for (const u of [...previews.keys()]) endPreview(u);
 			stopPlaying();
 		});
