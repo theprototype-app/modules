@@ -182,6 +182,87 @@ h.run(async () => {
 	// B (no module) never rebuilds and must never be SENT the play-time mesh: still 3 tall after Stop
 	await h.eventually(() => partOf(B, uuid), (m) => sized(m?.size, 1, 3, 3), 'B never got the play-time mesh (still 3 tall after Stop)', 15000);
 
+	// (7) step cards in Inspector > Model (core api.registerObjectControls): a slider, off, add, one undo each
+	await select(A, uuid);
+	const card = (name) => A.page.locator(`[data-module-controls="parametric-modelling:steps"] [data-group="${name}"]`);
+	await h.eventually(() => Promise.all([card('1 box').count(), card('2 bevel').count(), card('Add step').count()]), (n) => n.every((x) => x === 1), 'Inspector shows one card per step (1 box, 2 bevel) and Add step', 10000);
+	h.check((await card('1 box').locator('[data-control-key]').count()) === 0 && (await card('2 bevel').locator('[data-control-key="off:1"]').count()) === 1, 'the shape card has no buttons; the bevel card can switch off');
+	const height = A.page.locator('#model-control-step0-a1');
+	const shownHeight = await height.inputValue();
+	h.check(Number(shownHeight) === 3, 'the height slider reads the recipe (3): ' + shownHeight);
+	await height.fill('2');
+	await height.press('Enter');
+	await h.eventually(() => Promise.all([stampOf(A, uuid), partOf(B, uuid)]), ([d, b]) => d?.recipe === 'box 1 2 3 | bevel 0.05' && sized(b?.size, 1, 2, 3), 'the height slider rebuilds the part for everyone (2 tall on B)', 30000);
+	h.check((await A.page.evaluate(() => window.__parametricPart?.debug().previews)).length === 0, 'after the commit no local preview is left');
+	await undo(A);
+	await h.eventually(() => Promise.all([stampOf(A, uuid), partOf(B, uuid)]), ([d, b]) => d?.recipe === 'box 1 3 3 | bevel 0.05' && sized(b?.size, 1, 3, 3), 'one undo puts the slider change back on A and B', 30000);
+	const bevelled = (await partOf(A, uuid))?.tris ?? 0;
+	await card('2 bevel').locator('[data-control-key="off:1"]').click();
+	await h.eventually(() => Promise.all([stampOf(A, uuid), partOf(A, uuid)]), ([d, m]) => d?.recipe === 'box 1 3 3 | off bevel 0.05' && m?.tris === 12 && bevelled > 12, 'switch off: the recipe keeps "off bevel" and the part is a plain 12-triangle box (was ' + bevelled + ')', 30000);
+	await h.eventually(() => card('2 bevel (off)').count(), (n) => n === 1, 'the card says (off)', 8000);
+	await card('Add step').locator('[data-control-key="add:shell"]').click();
+	await h.eventually(() => stampOf(A, uuid), (d) => d?.recipe === 'box 1 3 3 | off bevel 0.05 | shell 0.05', 'Add shell appends a step', 30000);
+	await undo(A);
+	await undo(A);
+	await h.eventually(() => stampOf(A, uuid), (d) => d?.recipe === 'box 1 3 3 | bevel 0.05', 'two undos: the add and the switch-off are one step each', 30000);
+
+	// (8) viewport handles: drag the width dot (+X face) to the right
+	const handlesBtn = A.page.locator('#model-module-handles');
+	await h.eventually(() => handlesBtn.count(), (n) => n === 1, 'Inspector shows a Handles button for the box', 8000);
+	await handlesBtn.click();
+	const dots = () =>
+		A.page.evaluate(() => {
+			let root;
+			window.__tp.test.v1.globalScene.subscribe((v) => (root = v))();
+			let cam;
+			let renderer;
+			window.__tp.test.v1.globalCamera.subscribe((v) => (cam = v))();
+			window.__tp.test.v1.globalRenderer.subscribe((v) => (renderer = v))();
+			const g = root?.getObjectByName('__moduleHandles');
+			if (!g || !cam || !renderer) return [];
+			const rect = renderer.domElement.getBoundingClientRect();
+			return g.children.map((m) => {
+				const v = m.position.clone().project(cam);
+				return { key: m.userData.handleKey, x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height, wx: m.position.x };
+			});
+		});
+	const dotList = await h.eventually(dots, (d) => d.length === 3, 'Handles: three dots on the box (width, height, depth)', 8000).then(() => dots());
+	const w = dotList.find((d) => d.key === 'step0.a0');
+	const p0 = await posOf(A, uuid);
+	h.check(!!w && Math.abs(w.wx - (p0[0] + 0.5)) < 0.02, 'the width dot sits on the +X face (x = ' + (w?.wx ?? 'none') + ')');
+	const camAt = () => A.page.evaluate(() => { let c; window.__tp.test.v1.globalCamera.subscribe((v) => (c = v))(); return c.position.toArray(); });
+	const cam0 = await camAt();
+	if (w) {
+		// Esc during a drag: nothing changes
+		await A.page.mouse.move(w.x, w.y);
+		await A.page.mouse.down();
+		await A.page.mouse.move(w.x + 80, w.y, { steps: 8 });
+		await h.eventually(() => A.page.evaluate(() => window.__parametricPart?.debug().previews), (p) => p.length === 1, 'dragging the dot previews locally (premise: the press grabbed the handle)', 15000);
+		h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'during the drag the recipe is not written');
+		await A.page.keyboard.press('Escape');
+		await A.page.mouse.up();
+		await A.page.waitForTimeout(1500);
+		h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'Esc during a drag writes nothing');
+		// the real drag
+		const again = (await dots()).find((d) => d.key === 'step0.a0');
+		h.check(!!again, 'Esc during a drag keeps the handles shown');
+		if (!again) throw new Error('no handles after Esc');
+		await A.page.mouse.move(again.x, again.y);
+		await A.page.mouse.down();
+		await A.page.mouse.move(again.x + 80, again.y, { steps: 8 });
+		await A.page.mouse.up();
+	}
+	const wide = await h.eventually(() => stampOf(A, uuid), (d) => { const m = /^box (\S+) 3 3/.exec(d?.recipe ?? ''); return !!m && Number(m[1]) > 1.05; }, 'releasing the dot writes a wider box into the recipe', 30000).then(() => stampOf(A, uuid));
+	const wNow = Number(/^box (\S+)/.exec(wide?.recipe ?? '')?.[1]);
+	await h.eventually(() => partOf(B, uuid), (m) => !!m && near(m.size[0], wNow), 'B (no module) gets the wider mesh (' + wNow + ')', 30000);
+	const cam1 = await camAt();
+	h.check(cam0.every((v, i) => Math.abs(v - cam1[i]) < 1e-6), 'the handle drag never orbits the camera');
+	h.check((await posOf(A, uuid)).every((v, i) => near(v, p0[i])), 'the handle drag never moves the object (no gizmo, no selection drag)');
+	await undo(A);
+	await h.eventually(() => stampOf(A, uuid), (d) => d?.recipe === 'box 1 3 3 | bevel 0.05', 'one undo takes the handle drag back', 30000);
+	await A.page.evaluate(() => window.__tp.test.v1.objectActions.deselectObject());
+	await h.eventually(dots, (d) => d.length === 0, 'deselecting hides the handles', 8000);
+
 	console.log('  debug: ' + JSON.stringify(await A.page.evaluate(() => window.__parametricPart?.debug())).slice(0, 400));
 	await h.finish(browser);
 });

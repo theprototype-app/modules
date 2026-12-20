@@ -1092,7 +1092,7 @@ var index_default = {
     }
     if (typeof window !== "undefined") {
       window.__parametricPart = {
-        debug: () => ({ docs: [...docs], playing: [...playing.keys()], shown: playShown(), local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
+        debug: () => ({ docs: [...docs], playing: [...playing.keys()], previews: [...previews.keys()], shown: playShown(), local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
         createPart,
         applyRecipe,
         convertToMesh,
