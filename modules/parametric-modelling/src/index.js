@@ -12,7 +12,7 @@
 // saved mesh back. Core never imports sculta: this module carries it (GPL).
 
 import { toScript, shortError, withStep, fmt } from './recipe.js';
-import { stepControls } from './steps.js';
+import { stepControls, stepCards, applyControl, stepHandles } from './steps.js';
 import { makeWorkerClient } from './workerClient.js';
 import { makeLatestWins } from './latest.js';
 import { glbTriangles } from './glb.js';
@@ -93,7 +93,7 @@ export function restingAt(point, min) {
 export default {
 	id: 'parametric-modelling',
 	name: MODULE_NAME,
-	version: '1.2.0',
+	version: '1.3.0',
 	sdk: 2,
 	description:
 		'Add ▸ Parametric part (mug, bolt, pipe, frame, table leg, box): a real object from a recipe like "box 1 0.5 1 | bevel 0.05 3"; Edit recipe in the Inspector opens it in Code and rebuilds it in place. Built on Sculta, an independent pure-Rust alternative to headless Blender (GPL), in a Web Worker.',
@@ -432,6 +432,7 @@ export default {
 			if (!model || model.converted) return;
 			let p = playing.get(uuid);
 			if (!p) {
+				if (previews.size) for (const u of [...previews.keys()]) endPreview(u); // never keep a preview's hidden draw range as the saved one
 				const mesh = meshOf(objectOf(uuid));
 				if (!mesh) return;
 				p = { mesh, drawRange: { ...mesh.geometry.drawRange }, display: null, recipe: String(model.recipe), values: new Map(), shown: String(model.recipe) };
@@ -446,14 +447,115 @@ export default {
 			for (const [k, v] of p.values) recipe = withNumber(recipe, k, v);
 			if (recipe !== p.shown && recipe !== local.wanted?.(uuid)) local.want(uuid, recipe);
 		};
+		// ---- 99-sculpt: step cards in Inspector > Model and drag handles in the viewport ----
+		// A slider or handle PREVIEWS on this device only: the part's new mesh is drawn by a local display
+		// mesh (the play-time path above, without Play) while the shared mesh is hidden by its draw range.
+		// On release core calls commit: applyRecipe rebuilds the shared object in place (one undo step,
+		// every peer gets the mesh), then the preview goes away.
+		/** uuid -> {mesh, drawRange, display, shown} while a preview stands in for the shared mesh */
+		const previews = new Map();
+		let unloaded = false;
+		const preview = makeLatestWins(
+			(uuid, recipe) => build(recipe, 'preview').then((out) => {
+				const tri = glbTriangles(out.glb);
+				return { positions: tri.positions, indices: tri.indices, normals: normalsOf(out.glb) };
+			}),
+			(uuid, recipe, out, error) => {
+				const p = previews.get(uuid);
+				if (!p || error || !out || api.isPlaying?.()) return;
+				const geometry = new THREE.BufferGeometry();
+				geometry.setAttribute('position', new THREE.BufferAttribute(out.positions, 3));
+				geometry.setAttribute('normal', new THREE.BufferAttribute(out.normals, 3));
+				geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
+				geometry.computeBoundingBox();
+				geometry.computeBoundingSphere();
+				if (p.display) {
+					p.display.geometry.dispose();
+					p.display.geometry = geometry;
+				} else {
+					const root = playRoot();
+					if (!root) return geometry.dispose();
+					p.display = new THREE.Mesh(geometry, p.mesh.material);
+					p.display.name = 'parametric-preview:' + uuid;
+					p.display.matrixAutoUpdate = false;
+					root.add(p.display);
+					follow(p);
+					p.mesh.geometry.setDrawRange(0, 0);
+				}
+				p.shown = recipe;
+				api.requestRender?.();
+			}
+		);
+		/** @param {string} uuid */
+		function endPreview(uuid) {
+			const p = previews.get(uuid);
+			if (!p) return;
+			previews.delete(uuid);
+			preview.drop(uuid);
+			p.mesh.geometry?.setDrawRange(p.drawRange.start, p.drawRange.count);
+			if (p.display) {
+				p.display.removeFromParent();
+				p.display.geometry.dispose();
+			}
+			api.requestRender?.();
+		}
+		/** @param {string} uuid @param {string} recipe */
+		function showPreview(uuid, recipe) {
+			if (unloaded || api.isPlaying?.()) return;
+			let p = previews.get(uuid);
+			if (!p) {
+				const mesh = meshOf(objectOf(uuid));
+				if (!mesh) return;
+				p = { mesh, drawRange: { ...mesh.geometry.drawRange }, display: null, shown: '' };
+				previews.set(uuid, p);
+			}
+			if (recipe !== p.shown && recipe !== preview.wanted?.(uuid)) preview.want(uuid, recipe);
+		}
+		/** the recipe the controls edit (a live part, shorthand only) @param {string} uuid */
+		const editable = (uuid) => {
+			const d = api.modelData(uuid);
+			return d && !d.converted && typeof d.recipe === 'string' ? d.recipe : null;
+		};
+		api.registerObjectControls?.({
+			id: 'steps',
+			label: MODULE_NAME,
+			when: (/** @type {string} */ u) => editable(u) !== null,
+			rows: (/** @type {string} */ u) => stepCards(editable(u)),
+			handles: (/** @type {string} */ u) => stepHandles(editable(u)),
+			preview: (/** @type {string} */ u, /** @type {string} */ key, /** @type {any} */ value) => {
+				const recipe = editable(u);
+				const next = recipe === null ? null : applyControl(recipe, key, value);
+				if (next === null || next === recipe) endPreview(u);
+				else showPreview(u, next);
+			},
+			commit: async (/** @type {string} */ u, /** @type {string} */ key, /** @type {any} */ value) => {
+				const recipe = editable(u);
+				const next = recipe === null ? null : applyControl(recipe, key, value);
+				if (next === null || next === recipe) return endPreview(u);
+				try {
+					const res = await applyRecipe(u, next, { label: 'Recipe step' });
+					if (res && 'error' in res) api.toast(`Parametric part: ${res.error.message}`);
+				} finally {
+					endPreview(u);
+				}
+			}
+		});
+
 		api.registerFrameTask?.(() => {
 			for (const p of playing.values()) follow(p);
+			for (const [u, p] of previews) {
+				// Play began, or a peer's edit / an undo replaced the mesh: the preview no longer stands for it
+				if (api.isPlaying?.() || meshOf(objectOf(u)) !== p.mesh) endPreview(u);
+				else follow(p);
+			}
 		});
 		const timer = setInterval(() => {
 			if (playing.size && !api.isPlaying?.()) stopPlaying();
 		}, 250);
 		api.onUnload(() => {
 			clearInterval(timer);
+			unloaded = true;
+			for (const u of [...previews.keys()]) endPreview(u);
 			stopPlaying();
 		});
 
@@ -475,7 +577,7 @@ export default {
 		// test/debug hook (never serialized)
 		if (typeof window !== 'undefined') {
 			/** @type {any} */ (window).__parametricPart = {
-				debug: () => ({ docs: [...docs], playing: [...playing.keys()], shown: playShown(), local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
+				debug: () => ({ docs: [...docs], playing: [...playing.keys()], previews: [...previews.keys()], shown: playShown(), local: { ...local.stats }, worker: client.stats, log: log.slice(-10) }),
 				createPart,
 				applyRecipe,
 				convertToMesh,

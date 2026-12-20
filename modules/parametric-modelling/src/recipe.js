@@ -59,7 +59,7 @@ export function fail(msg) {
 
 /**
  * @typedef {{op: string, args: number[], axis?: string, at?: number[], rot?: number[]}} Shape
- * @typedef {{op: string, args: number[], flags?: string[], shape?: Shape, axis?: string, at?: number[], rot?: number[]}} Step
+ * @typedef {{op: string, args: number[], flags?: string[], shape?: Shape, axis?: string, at?: number[], rot?: number[], off?: boolean}} Step
  */
 
 /** the canonical op of a word @param {string} word */
@@ -91,6 +91,11 @@ function parseShape(words) {
 function parseStep(step) {
 	const words = step.split(/\s+/).filter(Boolean);
 	if (!words.length) throw fail('an empty step between two |');
+	// `off bevel 0.05 3`: a step switched off (kept in the recipe, left out of the build)
+	if (words[0] === 'off') {
+		if (words.length < 2) throw fail("'off' needs a step after it, like 'off bevel 0.05'");
+		return { ...parseStep(words.slice(1).join(' ')), off: true };
+	}
 	const [op, ...rest] = words;
 	if (!NAME.test(op)) throw fail(`'${op}' is not a step name`);
 	if (BLOCKED.has(op)) throw fail(`'${op}' is not allowed in a recipe`);
@@ -142,6 +147,7 @@ function checkLimits(steps) {
 	let copies = 1;
 	checkShape(/** @type {Shape} */ (steps[0]));
 	for (const s of steps.slice(1)) {
+		if (s.off) continue;
 		if (s.shape) checkShape(s.shape);
 		const op = canon(s.op);
 		if (op === 'bevel' && (s.args[1] ?? 0) > LIMITS.bevelSegments) throw fail(`bevel takes at most ${LIMITS.bevelSegments} segments`);
@@ -219,7 +225,7 @@ export function toScript(text) {
 	for (const name of BLOCKED) if (new RegExp(`(^|[^a-z0-9_])${name}\\s*\\(`).test(lowered)) throw fail(`'${name}' is not allowed in a recipe`);
 	const steps = parseRecipe(src);
 	if (!steps) return /^\s*[A-Za-z_]\w*\s*=(?!=)/m.test(src) ? src : `p = ${src}`;
-	return `p = ${[shapeCode(/** @type {Shape} */ (steps[0])), ...steps.slice(1).map(stepCode)].join(' | ')}`;
+	return `p = ${[shapeCode(/** @type {Shape} */ (steps[0])), ...steps.slice(1).filter((s) => !s.off).map(stepCode)].join(' | ')}`;
 }
 
 /** @param {Shape} s */
@@ -230,7 +236,11 @@ function shapeText(s) {
 /** @param {Step[]} steps @returns {string} the recipe text */
 export function serialise(steps) {
 	return steps
-		.map((s, i) => (i === 0 ? shapeText(/** @type {Shape} */ (s)) : s.shape ? `${s.op} ${shapeText(s.shape)}` : [s.op, ...s.args.map(fmt), ...(s.flags ?? [])].join(' ')))
+		.map((s, i) =>
+			i === 0
+				? shapeText(/** @type {Shape} */ (s))
+				: (s.off ? 'off ' : '') + (s.shape ? `${s.op} ${shapeText(s.shape)}` : [s.op, ...s.args.map(fmt), ...(s.flags ?? [])].join(' '))
+		)
 		.join(' | ');
 }
 
