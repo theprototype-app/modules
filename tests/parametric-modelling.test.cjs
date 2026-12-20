@@ -267,7 +267,8 @@ h.run(async () => {
 					return { previews: window.__parametricPart?.debug().previews ?? [], count: mesh?.geometry?.drawRange?.count ?? null };
 				}, uuid);
 			await h.eventually(drawn, (r) => r.previews.length === 0 && r.count === Infinity, 'a deselect mid-drag ends the preview and draws the shared mesh again', 10000);
-			h.check((await stampOf(A, uuid))?.recipe === 'box 1 3 3 | bevel 0.05', 'a deselect mid-drag writes nothing');
+			const afterDeselect = (await stampOf(A, uuid))?.recipe;
+			h.check(afterDeselect === 'box 1 3 3 | bevel 0.05', 'a deselect mid-drag writes nothing: ' + afterDeselect);
 			await select(A, uuid);
 			await handlesBtn.click();
 			await h.eventually(dots, (d) => d.length === 3, 'Handles on again after reselecting', 8000);
