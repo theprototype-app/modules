@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { toScript, shortError, MAX_RECIPE, LIMITS, withStep, serialise } from '../src/recipe.js';
 import { makeWorkerClient } from '../src/workerClient.js';
-import { parseSteps, stepControls, setStepArg, MAX_SLIDERS } from '../src/steps.js';
+import { parseSteps, stepControls, setStepArg, MAX_SLIDERS, stepCards, applyControl, stepHandles, ADD_STEPS } from '../src/steps.js';
 import { makeLatestWins } from '../src/latest.js';
 import { glbTriangles } from '../src/glb.js';
 import { edgeCheck, splitNormals, writeGlb, boundsOf } from '../src/mesh.js';
@@ -255,6 +255,40 @@ check(bad?.ok === false && /unknown function 'bxo'.*did you mean 'box'/.test(sho
 	runs[2].resolve({});
 	await new Promise((r) => setTimeout(r, 0));
 	check(shownList.length === 1, 'latest wins: a dropped node shows nothing late');
+}
+
+// ---- step cards + handles (Inspector > Model, viewport) ------------------------------------------
+{
+	const r = 'box 1 2 3 | bevel 0.05 2 | subsurf 1';
+	// off: kept in the text, left out of the build
+	check(toScript('box | off bevel 0.05 2 | subsurf 1') === toScript('box | subsurf 1'), 'off: a switched-off step is not built');
+	check(serialise(/** @type {any} */ (parseSteps('box | off bevel 0.05 2'))) === 'box 1 1 1 | off bevel 0.05 2', 'off: the text keeps the step and its numbers');
+	check(throws(() => toScript('box | off')), 'off: needs a step after it');
+	check(!throws(() => toScript('box | off subsurf 4 | subsurf 4')), 'off: a switched-off step does not count toward the caps');
+	const rows = stepCards(r);
+	const groups = [...new Set(rows.map((x) => x.group))];
+	check(groups.join(',') === '1 box,2 bevel,3 subsurf,Add step', 'cards: one card per step, then Add step (' + groups.join(',') + ')');
+	check(!rows.some((x) => x.group === '1 box' && x.kind === 'button'), 'cards: the shape has no move/off/remove buttons');
+	check(rows.some((x) => x.key === 'down:1') && !rows.some((x) => x.key === 'up:1') && !rows.some((x) => x.key === 'down:2') && rows.some((x) => x.key === 'up:2'), 'cards: up / down only where a step can move');
+	check(rows.filter((x) => x.kind === 'range' && x.group === '2 bevel').map((x) => x.label).join(',') === 'amount,segments', 'cards: a card\'s sliders carry the argument names');
+	check(applyControl(r, 'step0.a1', 2.5) === 'box 1 2.5 3 | bevel 0.05 2 | subsurf 1', 'control: a slider changes its number');
+	check(applyControl(r, 'up:2', true) === 'box 1 2 3 | subsurf 1 | bevel 0.05 2', 'control: move up swaps with the step above');
+	check(applyControl(r, 'down:1', true) === 'box 1 2 3 | subsurf 1 | bevel 0.05 2', 'control: move down swaps with the step below');
+	check(applyControl(r, 'up:1', true) === null && applyControl(r, 'del:0', true) === null, 'control: the shape never moves or goes');
+	check(applyControl(r, 'off:1', true) === 'box 1 2 3 | off bevel 0.05 2 | subsurf 1' && applyControl('box 1 2 3 | off bevel 0.05 2 | subsurf 1', 'off:1', true) === r, 'control: off switches a step off and on');
+	check(applyControl(r, 'del:2', true) === 'box 1 2 3 | bevel 0.05 2', 'control: remove drops the step');
+	check(applyControl(r, 'add:shell', true) === r + ' | ' + ADD_STEPS.shell && applyControl(r, 'add:nope', true) === null, 'control: Add appends a known step only');
+	check(applyControl('p = box(1,1,1)', 'add:shell', true) === null && stepCards('p = box(1,1,1)').length === 0, 'control: sculta code has no cards (edited in Code)');
+	check(applyControl(r, 'zz', 1) === null && applyControl(r, 'del:9', true) === null, 'control: an unknown key changes nothing');
+	for (const op of Object.keys(ADD_STEPS)) check(!throws(() => toScript(/** @type {string} */ (applyControl('box', 'add:' + op, true)))), 'control: Add ' + op + ' gives a recipe that builds');
+	const hb = stepHandles(r);
+	check(hb.map((x) => x.key + '@' + x.origin.join(' ')).join(',') === 'step0.a0@0.5 0 0,step0.a1@0 1 0,step0.a2@0 0 1.5', 'handles: a box has one dot per face size, on the face');
+	check(hb.every((x) => x.perUnit === 2), 'handles: a box face moves half the size change (centred)');
+	check(stepHandles('cyl 0.3 1').map((x) => x.key).join() === 'step0.a0,step0.a1' && stepHandles('sphere 0.4')[0].origin[0] === 0.4, 'handles: radius on the side, height on top');
+	check(stepHandles('box | move 0 1 0').length === 0 && stepHandles('box at 0 1 0').length === 0 && stepHandles('cyl 0.3 1 x').length === 0, 'handles: none when the shape is placed, moved or on its side');
+	check(stepHandles('box | off move 0 1 0').length === 3, 'handles: a switched-off move does not hide them');
+	const keys = new Set(stepCards('cone 0.5 0.2 1 | bevel 0.02').map((x) => x.key));
+	check(stepHandles('cone 0.5 0.2 1 | bevel 0.02').every((x) => keys.has(x.key)), 'handles: every dot names a slider of the same recipe');
 }
 
 // ---- the client: timeout + restart -----------------------------------------------------------

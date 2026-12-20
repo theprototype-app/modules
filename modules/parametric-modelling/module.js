@@ -62,6 +62,10 @@ function parseShape(words) {
 function parseStep(step) {
   const words = step.split(/\s+/).filter(Boolean);
   if (!words.length) throw fail("an empty step between two |");
+  if (words[0] === "off") {
+    if (words.length < 2) throw fail("'off' needs a step after it, like 'off bevel 0.05'");
+    return { ...parseStep(words.slice(1).join(" ")), off: true };
+  }
   const [op, ...rest] = words;
   if (!NAME.test(op)) throw fail(`'${op}' is not a step name`);
   if (BLOCKED.has(op)) throw fail(`'${op}' is not allowed in a recipe`);
@@ -111,6 +115,7 @@ function checkLimits(steps) {
     steps[0]
   );
   for (const s of steps.slice(1)) {
+    if (s.off) continue;
     if (s.shape) checkShape(s.shape);
     const op = canon(s.op);
     if (op === "bevel" && (s.args[1] ?? 0) > LIMITS.bevelSegments) throw fail(`bevel takes at most ${LIMITS.bevelSegments} segments`);
@@ -174,16 +179,18 @@ function toScript(text) {
   return `p = ${[shapeCode(
     /** @type {Shape} */
     steps[0]
-  ), ...steps.slice(1).map(stepCode)].join(" | ")}`;
+  ), ...steps.slice(1).filter((s) => !s.off).map(stepCode)].join(" | ")}`;
 }
 function shapeText(s) {
   return [s.op, ...s.args.map(fmt), ...s.axis ? [s.axis] : [], ...s.at ? ["at", ...s.at.map(fmt)] : [], ...s.rot ? ["rot", ...s.rot.map(fmt)] : []].join(" ");
 }
 function serialise(steps) {
-  return steps.map((s, i) => i === 0 ? shapeText(
-    /** @type {Shape} */
-    s
-  ) : s.shape ? `${s.op} ${shapeText(s.shape)}` : [s.op, ...s.args.map(fmt), ...s.flags ?? []].join(" ")).join(" | ");
+  return steps.map(
+    (s, i) => i === 0 ? shapeText(
+      /** @type {Shape} */
+      s
+    ) : (s.off ? "off " : "") + (s.shape ? `${s.op} ${shapeText(s.shape)}` : [s.op, ...s.args.map(fmt), ...s.flags ?? []].join(" "))
+  ).join(" | ");
 }
 function withStep(recipe, step) {
   const steps = parseRecipe(recipe);
@@ -295,6 +302,103 @@ function setStepArg(recipe, i, where, j, value) {
   if (!steps || !args || j >= args.length || !Number.isFinite(value)) return String(recipe ?? "");
   args[j] = value;
   return serialise(steps);
+}
+var ADD_STEPS = {
+  bevel: "bevel 0.05 2",
+  subsurf: "subsurf 1",
+  shell: "shell 0.05",
+  inset: "inset 0.05",
+  array: "array 2 1.2 0 0",
+  cut: "cut cyl 0.2 2",
+  union: "union sphere 0.4 at 0 0.5 0"
+};
+function cardTitle(step, i) {
+  const shape = step.shape ? ` ${step.shape.op}` : "";
+  return `${i + 1} ${step.op}${shape}${step.off ? " (off)" : ""}`;
+}
+function stepCards(recipe) {
+  const steps = parseSteps(recipe);
+  if (!steps) return [];
+  const sliders = stepControls(recipe);
+  const rows = [];
+  const last = steps.length - 1;
+  steps.forEach((s, i) => {
+    const group = cardTitle(s, i);
+    if (i > 0) {
+      if (i > 1) rows.push({ key: `up:${i}`, kind: "button", label: "Move step up", icon: "chevron-up", group });
+      if (i < last) rows.push({ key: `down:${i}`, kind: "button", label: "Move step down", icon: "chevron-down", group });
+      rows.push({ key: `off:${i}`, kind: "button", label: s.off ? "Switch step on" : "Switch step off", icon: s.off ? "eye-off" : "eye", group });
+      rows.push({ key: `del:${i}`, kind: "button", label: "Remove step", icon: "trash-2", group });
+    }
+    for (const r of sliders) if (r.key.startsWith(`step${i}.`)) rows.push({ key: r.key, kind: "range", label: r.label.replace(/^\d+ \S+ /, ""), group, min: r.min, max: r.max, step: r.step, value: r.value });
+  });
+  if (steps.length < 32) for (const op of Object.keys(ADD_STEPS)) rows.push({ key: `add:${op}`, kind: "button", label: `Add ${op}`, group: "Add step", tooltip: `Adds | ${/** @type {any} */
+  ADD_STEPS[op]}` });
+  return rows;
+}
+function applyControl(recipe, key, value) {
+  const steps = parseSteps(recipe);
+  if (!steps) return null;
+  const m = /^step(\d+)\.([a-z]+)(\d+)$/.exec(key);
+  if (m) {
+    const before = String(recipe ?? "");
+    const next = setStepArg(recipe, Number(m[1]), m[2], Number(m[3]), Number(value));
+    return next === before && !parseSteps(before) ? null : next;
+  }
+  const b = /^(up|down|off|del):(\d+)$/.exec(key);
+  if (b) {
+    const i = Number(b[2]);
+    if (i < 1 || i >= steps.length) return null;
+    if (b[1] === "up" && i > 1) [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+    else if (b[1] === "down" && i < steps.length - 1) [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]];
+    else if (b[1] === "off") steps[i].off = !/** @type {any} */
+    steps[i].off;
+    else if (b[1] === "del") steps.splice(i, 1);
+    else return null;
+    return serialise(steps);
+  }
+  const a = /^add:([a-z]+)$/.exec(key);
+  if (a && Object.hasOwn(ADD_STEPS, a[1])) return `${serialise(steps)} | ${/** @type {any} */
+  ADD_STEPS[a[1]]}`;
+  return null;
+}
+var MOVES = /* @__PURE__ */ new Set(["translate", "move", "rotate", "rot", "scale", "array", "mirror"]);
+function stepHandles(recipe) {
+  const steps = parseSteps(recipe);
+  if (!steps) return [];
+  const s0 = steps[0];
+  if (s0.at || s0.rot || s0.axis && s0.axis !== "y") return [];
+  if (steps.slice(1).some((s) => !s.off && MOVES.has(s.op))) return [];
+  const a = s0.args;
+  const k = (j) => `step0.a${j}`;
+  const out = [];
+  const op = canon(s0.op);
+  if (op === "box") {
+    const [w, h = w, d = w] = a;
+    if (a.length === 1) out.push({ key: k(0), origin: [w / 2, 0, 0], dir: [1, 0, 0], perUnit: 2 });
+    else {
+      out.push({ key: k(0), origin: [w / 2, 0, 0], dir: [1, 0, 0], perUnit: 2 });
+      if (a.length > 1) out.push({ key: k(1), origin: [0, h / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+      if (a.length > 2) out.push({ key: k(2), origin: [0, 0, d / 2], dir: [0, 0, 1], perUnit: 2 });
+    }
+  } else if (op === "sphere" || op === "icosphere") out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+  else if (op === "cyl") {
+    out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+    if (a.length > 1) out.push({ key: k(1), origin: [0, a[1] / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+  } else if (op === "cone") {
+    const h = a[2] ?? 1;
+    out.push({ key: k(0), origin: [a[0], -h / 2, 0], dir: [1, 0, 0], perUnit: 1 });
+    if (a.length > 1) out.push({ key: k(1), origin: [a[1], h / 2, 0], dir: [1, 0, 0], perUnit: 1 });
+    if (a.length > 2) out.push({ key: k(2), origin: [0, h / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+  } else if (op === "pipe") {
+    out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+    if (a.length > 1) out.push({ key: k(1), origin: [0, 0, a[1]], dir: [0, 0, 1], perUnit: 1 });
+    if (a.length > 2) out.push({ key: k(2), origin: [0, a[2] / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+  } else if (op === "torus") {
+    out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+    if (a.length > 1) out.push({ key: k(1), origin: [0, a[1], a[0]], dir: [0, 1, 0], perUnit: 1 });
+  }
+  return out.filter((h) => h.origin.every(Number.isFinite));
 }
 
 // modules/parametric-modelling/src/workerClient.js
@@ -879,14 +983,99 @@ var index_default = {
       for (const [k, v] of p.values) recipe = withNumber(recipe, k, v);
       if (recipe !== p.shown && recipe !== local.wanted?.(uuid)) local.want(uuid, recipe);
     };
+    const previews = /* @__PURE__ */ new Map();
+    const preview = makeLatestWins(
+      (uuid, recipe) => build(recipe, "preview").then((out) => {
+        const tri = glbTriangles(out.glb);
+        return { positions: tri.positions, indices: tri.indices, normals: normalsOf(out.glb) };
+      }),
+      (uuid, recipe, out, error) => {
+        const p = previews.get(uuid);
+        if (!p || error || !out || api.isPlaying?.()) return;
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute("position", new THREE.BufferAttribute(out.positions, 3));
+        geometry.setAttribute("normal", new THREE.BufferAttribute(out.normals, 3));
+        geometry.setIndex(new THREE.BufferAttribute(out.indices, 1));
+        geometry.computeBoundingBox();
+        geometry.computeBoundingSphere();
+        if (p.display) {
+          p.display.geometry.dispose();
+          p.display.geometry = geometry;
+        } else {
+          const root = playRoot();
+          if (!root) return geometry.dispose();
+          p.display = new THREE.Mesh(geometry, p.mesh.material);
+          p.display.name = "parametric-preview:" + uuid;
+          p.display.matrixAutoUpdate = false;
+          root.add(p.display);
+          follow(p);
+          p.mesh.geometry.setDrawRange(0, 0);
+        }
+        p.shown = recipe;
+        api.requestRender?.();
+      }
+    );
+    function endPreview(uuid) {
+      const p = previews.get(uuid);
+      if (!p) return;
+      previews.delete(uuid);
+      preview.drop(uuid);
+      p.mesh.geometry?.setDrawRange(p.drawRange.start, p.drawRange.count);
+      if (p.display) {
+        p.display.removeFromParent();
+        p.display.geometry.dispose();
+      }
+      api.requestRender?.();
+    }
+    function showPreview(uuid, recipe) {
+      if (api.isPlaying?.()) return;
+      let p = previews.get(uuid);
+      if (!p) {
+        const mesh = meshOf(objectOf(uuid));
+        if (!mesh) return;
+        p = { mesh, drawRange: { ...mesh.geometry.drawRange }, display: null, shown: "" };
+        previews.set(uuid, p);
+      }
+      if (recipe !== p.shown && recipe !== preview.wanted?.(uuid)) preview.want(uuid, recipe);
+    }
+    const editable = (uuid) => {
+      const d = api.modelData(uuid);
+      return d && !d.converted && typeof d.recipe === "string" ? d.recipe : null;
+    };
+    api.registerObjectControls?.({
+      id: "steps",
+      label: MODULE_NAME,
+      when: (u) => editable(u) !== null,
+      rows: (u) => stepCards(editable(u)),
+      handles: (u) => stepHandles(editable(u)),
+      preview: (u, key, value) => {
+        const recipe = editable(u);
+        const next = recipe === null ? null : applyControl(recipe, key, value);
+        if (next === null || next === recipe) endPreview(u);
+        else showPreview(u, next);
+      },
+      commit: async (u, key, value) => {
+        const recipe = editable(u);
+        const next = recipe === null ? null : applyControl(recipe, key, value);
+        if (next === null || next === recipe) return endPreview(u);
+        try {
+          const res = await applyRecipe(u, next, { label: "Recipe step" });
+          if (res && "error" in res) api.toast(`Parametric part: ${res.error.message}`);
+        } finally {
+          endPreview(u);
+        }
+      }
+    });
     api.registerFrameTask?.(() => {
       for (const p of playing.values()) follow(p);
+      for (const p of previews.values()) follow(p);
     });
     const timer = setInterval(() => {
       if (playing.size && !api.isPlaying?.()) stopPlaying();
     }, 250);
     api.onUnload(() => {
       clearInterval(timer);
+      for (const u of [...previews.keys()]) endPreview(u);
       stopPlaying();
     });
     function playShown() {

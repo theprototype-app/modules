@@ -112,3 +112,130 @@ export function setStepArg(recipe, i, where, j, value) {
 	args[j] = value;
 	return serialise(steps);
 }
+
+// ---- 99-sculpt: step cards (Inspector > Model) and viewport handles ----
+
+/** steps the "Add step" buttons append (shorthand, Y-up), in button order */
+export const ADD_STEPS = {
+	bevel: 'bevel 0.05 2',
+	subsurf: 'subsurf 1',
+	shell: 'shell 0.05',
+	inset: 'inset 0.05',
+	array: 'array 2 1.2 0 0',
+	cut: 'cut cyl 0.2 2',
+	union: 'union sphere 0.4 at 0 0.5 0'
+};
+
+/** a step's card title, e.g. "2 bevel" or "3 subsurf (off)" @param {any} step @param {number} i */
+export function cardTitle(step, i) {
+	const shape = step.shape ? ` ${step.shape.op}` : '';
+	return `${i + 1} ${step.op}${shape}${step.off ? ' (off)' : ''}`;
+}
+
+/**
+ * The rows core's Inspector shows for a part (api.registerObjectControls): one card (group) per step,
+ * its sliders (stepControls' keys) and its buttons (up, down, switch off / on, remove; the shape,
+ * step 1, has none), then an "Add step" card. Sculta code gets no rows (it is edited in Code).
+ * @param {unknown} recipe
+ */
+export function stepCards(recipe) {
+	const steps = parseSteps(recipe);
+	if (!steps) return [];
+	const sliders = stepControls(recipe);
+	/** @type {any[]} */
+	const rows = [];
+	const last = steps.length - 1;
+	steps.forEach((s, i) => {
+		const group = cardTitle(s, i);
+		if (i > 0) {
+			if (i > 1) rows.push({ key: `up:${i}`, kind: 'button', label: 'Move step up', icon: 'chevron-up', group });
+			if (i < last) rows.push({ key: `down:${i}`, kind: 'button', label: 'Move step down', icon: 'chevron-down', group });
+			rows.push({ key: `off:${i}`, kind: 'button', label: s.off ? 'Switch step on' : 'Switch step off', icon: s.off ? 'eye-off' : 'eye', group });
+			rows.push({ key: `del:${i}`, kind: 'button', label: 'Remove step', icon: 'trash-2', group });
+		}
+		for (const r of sliders) if (r.key.startsWith(`step${i}.`)) rows.push({ key: r.key, kind: 'range', label: r.label.replace(/^\d+ \S+ /, ''), group, min: r.min, max: r.max, step: r.step, value: r.value });
+	});
+	if (steps.length < 32) for (const op of Object.keys(ADD_STEPS)) rows.push({ key: `add:${op}`, kind: 'button', label: `Add ${op}`, group: 'Add step', tooltip: `Adds | ${/** @type {any} */ (ADD_STEPS)[op]}` });
+	return rows;
+}
+
+/**
+ * The recipe after one control: a slider key (`step<i>.<where><j>`) with its number, or a button
+ * (`up:i`, `down:i`, `off:i`, `del:i`, `add:<op>`). Returns null when the key does not fit this recipe.
+ * @param {unknown} recipe @param {string} key @param {any} value
+ * @returns {string | null}
+ */
+export function applyControl(recipe, key, value) {
+	const steps = parseSteps(recipe);
+	if (!steps) return null;
+	const m = /^step(\d+)\.([a-z]+)(\d+)$/.exec(key);
+	if (m) {
+		const before = String(recipe ?? '');
+		const next = setStepArg(recipe, Number(m[1]), m[2], Number(m[3]), Number(value));
+		return next === before && !parseSteps(before) ? null : next;
+	}
+	const b = /^(up|down|off|del):(\d+)$/.exec(key);
+	if (b) {
+		const i = Number(b[2]);
+		if (i < 1 || i >= steps.length) return null;
+		if (b[1] === 'up' && i > 1) [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]];
+		else if (b[1] === 'down' && i < steps.length - 1) [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]];
+		else if (b[1] === 'off') /** @type {any} */ (steps[i]).off = !(/** @type {any} */ (steps[i]).off);
+		else if (b[1] === 'del') steps.splice(i, 1);
+		else return null;
+		return serialise(steps);
+	}
+	const a = /^add:([a-z]+)$/.exec(key);
+	if (a && Object.hasOwn(ADD_STEPS, a[1])) return `${serialise(steps)} | ${/** @type {any} */ (ADD_STEPS)[a[1]]}`;
+	return null;
+}
+
+/** steps after which the shape's own numbers no longer sit where a handle would draw them */
+const MOVES = new Set(['translate', 'move', 'rotate', 'rot', 'scale', 'array', 'mirror']);
+
+/**
+ * Viewport handles for the shape's size (api.registerObjectControls `handles`), in the part's local
+ * space (the shape is centred on the object's origin): box width / height / depth on its faces, a
+ * radius on the side, a height on the top. None when the shape is placed (`at` / `rot`), turned on
+ * its side, or moved by a later step (the numbers would not sit under the dot).
+ * @param {unknown} recipe
+ * @returns {{key: string, origin: number[], dir: number[], perUnit: number}[]}
+ */
+export function stepHandles(recipe) {
+	const steps = parseSteps(recipe);
+	if (!steps) return [];
+	/** @type {any} */ const s0 = steps[0];
+	if (s0.at || s0.rot || (s0.axis && s0.axis !== 'y')) return [];
+	if (steps.slice(1).some((s) => !s.off && MOVES.has(s.op))) return [];
+	const a = s0.args;
+	const k = (/** @type {number} */ j) => `step0.a${j}`;
+	/** @type {{key: string, origin: number[], dir: number[], perUnit: number}[]} */
+	const out = [];
+	const op = canon(s0.op);
+	if (op === 'box') {
+		const [w, h = w, d = w] = a;
+		if (a.length === 1) out.push({ key: k(0), origin: [w / 2, 0, 0], dir: [1, 0, 0], perUnit: 2 });
+		else {
+			out.push({ key: k(0), origin: [w / 2, 0, 0], dir: [1, 0, 0], perUnit: 2 });
+			if (a.length > 1) out.push({ key: k(1), origin: [0, h / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+			if (a.length > 2) out.push({ key: k(2), origin: [0, 0, d / 2], dir: [0, 0, 1], perUnit: 2 });
+		}
+	} else if (op === 'sphere' || op === 'icosphere') out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+	else if (op === 'cyl') {
+		out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+		if (a.length > 1) out.push({ key: k(1), origin: [0, a[1] / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+	} else if (op === 'cone') {
+		const h = a[2] ?? 1;
+		out.push({ key: k(0), origin: [a[0], -h / 2, 0], dir: [1, 0, 0], perUnit: 1 });
+		if (a.length > 1) out.push({ key: k(1), origin: [a[1], h / 2, 0], dir: [1, 0, 0], perUnit: 1 });
+		if (a.length > 2) out.push({ key: k(2), origin: [0, h / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+	} else if (op === 'pipe') {
+		out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+		if (a.length > 1) out.push({ key: k(1), origin: [0, 0, a[1]], dir: [0, 0, 1], perUnit: 1 });
+		if (a.length > 2) out.push({ key: k(2), origin: [0, a[2] / 2, 0], dir: [0, 1, 0], perUnit: 2 });
+	} else if (op === 'torus') {
+		out.push({ key: k(0), origin: [a[0], 0, 0], dir: [1, 0, 0], perUnit: 1 });
+		if (a.length > 1) out.push({ key: k(1), origin: [0, a[1], a[0]], dir: [0, 1, 0], perUnit: 1 });
+	}
+	return out.filter((h) => h.origin.every(Number.isFinite));
+}

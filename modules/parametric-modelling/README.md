@@ -36,6 +36,7 @@ also inside a `cut` or `union`: `box | cut cyl 0.2 2 rot 90 0 0 at 0 0.25 0`.
 | `subsurf` | levels [`crease` keeps hard edges] |
 | `unwrap` | (UVs for textures) |
 | `decimate` | keep, 0 to 1 (fewer triangles) |
+| `off` | before any step (`off bevel 0.05 2`): kept in the recipe, left out of the build |
 
 Anything with `(` is passed to Sculta as its own script, which is **Z-up** (Sculta's axes).
 
@@ -69,6 +70,14 @@ blank box  box 1 1 1 | bevel 0.02 2
   **Convert to mesh** makes it a normal editable mesh and keeps the recipe with the object;
   **Restore parametric** rebuilds a converted mesh from the kept recipe (mesh edits since the
   convert are replaced; Ctrl+Z brings them back).
+- **Recipe steps** (Inspector ▸ Model, app 2.5 and later): one card per step with its sliders.
+  Drag a slider and the part follows on your screen; let go and it is rebuilt for everyone (one undo
+  step). Each card can move its step up or down, switch it off (`off` in the recipe) or remove it;
+  **Add step** appends a bevel, subsurf, shell, inset, array, cut or union. A recipe written as Sculta
+  code has no cards (edit it in Code).
+- **Handles** (same section): dots on the part in the viewport for the shape's width, height, depth
+  or radius; drag one, let go to apply, Esc puts it back. No handles while the shape is placed with
+  `at` / `rot`, turned on its side, or moved by a later step.
 - **Peers without this module** see the part as a normal mesh, always the latest one. The peer
   that edits the recipe builds the mesh; everyone receives it.
 
