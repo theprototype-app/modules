@@ -37,6 +37,9 @@ async function instantiateManifold(assetUrl) {
 	if (!response.ok) throw new Error('could not read ' + WASM_PATH + ' (' + response.status + ')');
 	const wasm = await Module({
 		wasmBinary: await response.arrayBuffer(),
+		// the glue otherwise builds the wasm's address from import.meta.url, which is not a base address when the
+		// app runs this module from its stored copy (new URL throws "Invalid URL"); the bytes above are what is used
+		locateFile: (/** @type {string} */ file) => file,
 		print: () => {},
 		/** @param {string} text */
 		printErr: (text) => console.warn('mesh-booleans (manifold): ' + text)

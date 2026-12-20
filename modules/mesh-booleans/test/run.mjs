@@ -189,5 +189,13 @@ check(toasts.length === 0, 'no toast in a normal run');
 	check(said.length === 1 && /newer version/.test(said[0]), 'an older app is told it is too old');
 }
 
+{
+	// the app runs a stored module from an address that is no base for new URL(): the glue must never build the
+	// wasm's address itself (seen in the app: "Failed to construct 'URL': Invalid URL", the engine never started)
+	const source = fs.readFileSync(path.join(MODULE_DIR, 'module.js'), 'utf8');
+	const own = source.slice(source.indexOf('END VENDORED'));
+	check(/await Module\(\{[^}]*wasmBinary[^}]*locateFile/s.test(own), 'the wasm is located by the module, not from import.meta.url');
+}
+
 console.log(`\n${passes} passed, ${failures} failed`);
 process.exit(failures ? 1 : 0);
