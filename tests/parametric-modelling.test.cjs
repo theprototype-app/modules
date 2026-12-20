@@ -206,6 +206,12 @@ h.run(async () => {
 	await undo(A);
 	await h.eventually(() => stampOf(A, uuid), (d) => d?.recipe === 'box 1 3 3 | bevel 0.05', 'two undos: the add and the switch-off are one step each', 30000);
 
+	// (7b) the assistant reaches the same: set_geometry with an 'off' step, then back
+	await tool(A, 'set_geometry', { updates: [{ uuid, recipe: 'box 1 3 3 | off bevel 0.05' }] });
+	await h.eventually(() => Promise.all([stampOf(A, uuid), partOf(B, uuid)]), ([d, b]) => d?.recipe === 'box 1 3 3 | off bevel 0.05' && b?.tris === 12, 'AI: set_geometry with an off step builds the plain box (B: 12 triangles)', 30000);
+	await undo(A);
+	await h.eventually(() => stampOf(A, uuid), (d) => d?.recipe === 'box 1 3 3 | bevel 0.05', 'undo takes the AI edit back', 30000);
+
 	// (8) viewport handles: drag the width dot (+X face) to the right
 	const handlesBtn = A.page.locator('#model-module-handles');
 	await h.eventually(() => handlesBtn.count(), (n) => n === 1, 'Inspector shows a Handles button for the box', 8000);
