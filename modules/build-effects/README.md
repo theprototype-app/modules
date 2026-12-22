@@ -60,6 +60,8 @@ does something for the style you chose. An older node looks as it always did: ev
 | curve | `curve` | -3 to 3 | 1 | How bent the flight is. 0 is straight, below 0 bends the other way. |
 | jump height | `jump` | 0 to 4 | 1 | How high they jump from the pile. |
 | landing kick | `kick` | 0 to 1 | 0 | Each one swells for a moment just before it locks. |
+| use own code | `useCode` | on, off | off | The code below moves the cubes. If it fails or is too slow, the motion above runs and a line says why. |
+| code | `code` | a text | empty | Runs per cube. In: x y z (metres, y up) size r g b random order index count progress seconds. Out: out.x .y .z .rx .ry .rz .scale .r .g .b. Has Math, mix clamp smooth ease hash. Example: const k = ease(progress); out.y = y+(1-k)*6; |
 <!-- end of table -->
 
 **Trigger** starts it. **Progress** (0 to 1) sets the moment by hand and takes over from Trigger when it
@@ -98,6 +100,28 @@ With **sink in**, **take over wave** lets the real object come through part by p
 from where. **breath** makes the cubes swell outwards as the wave passes and then sink in, so the object breathes
 once and is real behind the breath. **breath length** is how much of the wave is breath. Give it one to two
 seconds of **take over**. Breaking apart shows the same backwards.
+
+## Own code
+
+**use own code** lets a small text decide where every cube is. It runs once per cube and moment:
+
+```js
+const k = ease(clamp(progress * 2 - order));
+out.y = y + (1 - k) * 6;
+```
+
+It gets `x y z` (the cube's place in metres, from the middle of the object's bottom, y up), `size`, `r g b` (0 to 1),
+`random` (its own number, 0 to 1), `order` (its turn, 0 to 1), `index`, `count`, `progress` (0 to 1) and `seconds`. It
+sets any of `out.x y z`, `out.rx ry rz` (radians), `out.scale` and `out.r g b`. It can use `Math` and `mix`, `clamp`,
+`smooth`, `ease`, `hash`. The window has three examples with comments to start from.
+
+- It runs in the app's sandbox: only numbers in and out, no page, no network, no storage, no scene, no clock and no
+  chance. Everybody sees the same.
+- In the last part of the way every cube goes home by itself, so the real object always takes over cleanly.
+- If the code is wrong or too slow, the set motion runs instead and a line says why. On a slow device that can happen
+  to one person only. Fewer cubes help.
+- When the code sets colours, **grey to colour** waits. With reduced motion the code does not run.
+- It needs a version of the app that has the sandbox for modules.
 
 ## Two motions in one
 

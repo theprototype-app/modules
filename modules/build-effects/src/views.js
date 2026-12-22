@@ -2,6 +2,7 @@
 // Every view answers one question, `show(built)`: the picture at 0 (nothing) .. 1 (the real object).
 
 import * as core from './core.js';
+import { ROW, givesColour, ownShare, putOwn, withOwn } from './own.js';
 import { sunk, vanish, swell, turnOf } from './sink.js';
 import { drawablesOf, hasLight } from './surface.js';
 import { isDrawable } from './stage.js';
@@ -15,7 +16,7 @@ export function frameMatrix(THREE, object, out) {
 }
 
 /** world up as the object's frame sees it, to a hundredth @param {any} THREE @param {any} frame */
-function localUp(THREE, frame) {
+export function localUp(THREE, frame) {
 	const e = frame.elements;
 	const up = new THREE.Vector3(e[1], e[5], e[9]);
 	for (const k of ['x', 'y', 'z']) up[k] = Math.round(up[k] * 100) / 100;
@@ -34,7 +35,8 @@ const NOTHING = { poses: [], roots: [] };
  * @param {any} s settings @param {import('./core.js').Cubes & {roughness: number, metalness: number, shadow: boolean}} cloud
  * @param {boolean} calm
  */
-export function voxelView(THREE, parent, object, s, cloud, calm) {
+export function voxelView(THREE, parent, object, s, cloud, calm, own = null) {
+	s = withOwn(s);
 	const frame = frameMatrix(THREE, object, new THREE.Matrix4());
 	const n = cloud.count;
 	const plan = core.layOut(cloud.centers, n, localUp(THREE, frame), cloud.cell);
@@ -80,11 +82,11 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 	const breath = sinks ? s.breath : 0;
 	const wait = breath ? s.breathLength * 0.55 : 0;
 	const waved = breath > 0 || s.leaveWave !== 0.3 || s.leaveOrder !== 'same';
-	const own = (steps.grey || sinks) && n ? Float32Array.from(mesh.instanceColor.array) : null;
-	const grey = steps.grey && own ? new Float32Array(n * 3) : null;
-	const tinted = own ? new Float64Array(n).fill(1) : null;
-	if (own) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-	if (own && grey) {
+	const plainColour = (steps.grey || sinks || (own && givesColour(s.code))) && n ? Float32Array.from(mesh.instanceColor.array) : null;
+	const grey = steps.grey && plainColour ? new Float32Array(n * 3) : null;
+	const tinted = plainColour ? new Float64Array(n).fill(1) : null;
+	if (plainColour) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+	if (plainColour && grey) {
 		const dark = new THREE.Color(s.greyFrom);
 		const light = new THREE.Color(s.greyTo);
 		// even steps for the eye, so mixed before they are made linear
@@ -99,10 +101,20 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 	const o = { a: 0, b: 0, h: 0, angle: 0, s: 1 };
 	let drawnAt = -1;
 
+	const paints = !!own && givesColour(s.code);
+	/** the own code's answer for this moment, null = the motion that is set @type {Float32Array | null} */
+	let rows = null;
+
 	/** @param {number} built */
 	function place(built) {
 		const phase = core.voxelPhase(built, s);
 		const m = mesh.instanceMatrix.array;
+		if (rows) {
+			const k = ownShare(phase.move);
+			for (let i = 0; i < n; i++) putOwn(m, i * 16, rows, i * ROW, k, plan, i, cloud.cell * (sizes ? sizes[i * 3] : 1), cloud.cell * (sizes ? sizes[i * 3 + 1] : 1), cloud.cell * (sizes ? sizes[i * 3 + 2] : 1));
+			mesh.instanceMatrix.needsUpdate = true;
+			return;
+		}
 		for (let i = 0; i < n; i++) {
 			const u = calm ? 1 : core.unitProgress(phase.move, ranks[i], share);
 			if (sizes) env.half = (cloud.cell * sizes[i * 3 + tall]) / 2;
@@ -174,11 +186,20 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 	}
 	/** only cubes whose colour moved are written, and nothing is sent when none did @param {number} built */
 	function tint(built) {
-		if (!own || !tinted) return;
+		if (!plainColour || !tinted) return;
 		const { settle } = core.voxelPhase(built, s);
 		// the sinking ones lose their own shade, and steps get as light as the slope they stand for
 		const all = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
 		const c = mesh.instanceColor.array;
+		if (rows && paints) {
+			const k = ownShare(core.voxelPhase(built, s).move);
+			for (let i = 0; i < n; i++) {
+				tinted[i] = NaN; // written by the text: anything else is a change
+				for (let e = 0; e < 3; e++) c[i * 3 + e] = plainColour[i * 3 + e] + (core.clamp01(rows[i * ROW + 7 + e]) - plainColour[i * 3 + e]) * k;
+			}
+			mesh.instanceColor.needsUpdate = true;
+			return;
+		}
 		let changed = false;
 		for (let i = 0; i < n; i++) {
 			const even = sinks && turns && waved && cloud.glow && settle > 0 ? Math.min(1, turnOf(settle, turns[i], s.leaveWave) / 0.5) : all;
@@ -186,7 +207,7 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 			if (k === tinted[i]) continue;
 			tinted[i] = k;
 			changed = true;
-			for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || (!grey && !even) ? own[j] : even && cloud.glow ? own[j] + (cloud.colors[j] * cloud.glow[i] - own[j]) * even : grey[j] + (own[j] - grey[j]) * k;
+			for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || (!grey && !even) ? plainColour[j] : even && cloud.glow ? plainColour[j] + (cloud.colors[j] * cloud.glow[i] - plainColour[j]) * even : grey[j] + (plainColour[j] - grey[j]) * k;
 		}
 		if (changed) mesh.instanceColor.needsUpdate = true;
 	}
@@ -198,7 +219,11 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 			const phase = core.voxelPhase(built, s);
 			// nothing to make cubes of (a line, a sprite): it is simply there from half way
 			if (!n) return built >= 0.5 ? NOTHING : hideAll(object);
-			mesh.visible = true;
+			// once they are on the real object the text has nothing more to say
+			const now = own && !calm && !phase.real ? own.rows(phase.move) : null;
+			if (!!now !== !!rows) drawnAt = -1;
+			rows = now;
+			mesh.visible = !(own?.waiting && !calm && !phase.real && !rows);
 			frameMatrix(THREE, object, mesh.matrix);
 			mesh.matrixWorldNeedsUpdate = true;
 			if (calm) {

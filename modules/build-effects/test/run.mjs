@@ -629,6 +629,7 @@ function fakeApp(mod2 = mod) {
 	mod2.register(api);
 	const rt = /** @type {any} */ (globalThis).window.__buildEffects;
 	app.rt = () => rt;
+	app.api = api;
 	return app;
 }
 /** @type {any} */ (globalThis).window = {};
@@ -863,7 +864,17 @@ for (const style of core.STYLES) {
 	const held = Array.from(mesh().instanceMatrix.array.slice(0, 160)).join();
 	app.at(1501);
 	check(one.cubes > 0 && Array.from(mesh().instanceMatrix.array.slice(0, 160)).join() === held && hash(target).length > 0 && target.visible, 'window: the time bar holds a moment, the object is untouched');
-	const text = all().find((e) => e.tag === 'textarea');
+	const code = all().find((e) => e.tag === 'textarea' && e.attrs['aria-label'] === 'Own code');
+	press('Use example');
+	check(fx().useCode === true && fx().code === code.value && fx().code.includes('out.y'), 'window: an example is put in and used');
+	code.value = 'out.y = y + 1;';
+	app.api.flow.setNodeData('fx', { seconds: 4 });
+	check(code.value === 'out.y = y + 1;' && fx().code !== code.value, 'window: what is being typed stays, and counts only when it is run');
+	press('Run this code');
+	check(fx().code === 'out.y = y + 1;', 'window: Run this code writes it');
+	app.api.flow.setNodeData('fx', { code: '', useCode: false });
+	check(code.value === '', 'window: what somebody else writes comes in');
+	const text = all().find((e) => e.tag === 'textarea' && e.attrs['aria-label'] === 'Recipe as text');
 	const before = JSON.stringify(fx());
 	text.value = '{"recipe":"build-effects","version":1,"seconds":99}';
 	press('Use this text');
@@ -916,6 +927,124 @@ for (const style of core.STYLES) {
 	}
 	check(shots[0] === shots[1], 'grey to colour: who watched all of it and who came late see the same colours');
 }
+// ---- own code ------------------------------------------------------------------------------------
+{
+	const own = await import('../src/own.js');
+	const NAMES = ['mix', 'clamp', 'smooth', 'ease', 'hash'];
+	const clamp = (v, lo = 0, hi = 1) => (v < lo ? lo : v > hi ? hi : v);
+	const HELP = [(a, b, t) => a + (b - a) * t, clamp, (t) => ((t = clamp(t)), t * t * (3 - 2 * t)), (t) => ((t = clamp(t)), t < 0.5 ? 4 * t ** 3 : 1 - 4 * (1 - t) ** 3), (a, b = 0) => core.hash01(a, b, 0)];
+	/** the app's sandbox call as MODULES.md describes it, without the sandbox: these texts are ours */
+	const calls = { made: 0, open: 0, runs: 0 };
+	const sandbox = {
+		async batch(spec) {
+			calls.made++;
+			calls.open++;
+			const ins = Object.keys(spec.input);
+			const outs = Object.keys(spec.output);
+			const b = { state: 'loading', reason: '', columns: outs, left: 2, dispose() { if (b.state !== 'closed') calls.open--; b.state = 'closed'; } };
+			let fn;
+			b.run = (/** @type {any} */ params) => {
+				if (b.state === 'off' || b.state === 'closed') return null;
+				if (b.left-- > 0) return null;
+				calls.runs++;
+				const res = new Float32Array(spec.items * outs.length);
+				try {
+					fn ??= new Function('index', 'count', ...ins, ...spec.params, 'out', ...NAMES, spec.code);
+					for (let i = 0; i < spec.items; i++) {
+						const out = Object.fromEntries(outs.map((o) => [o, typeof spec.output[o] === 'string' ? spec.input[spec.output[o]][i] : spec.output[o]]));
+						fn(i, spec.items, ...ins.map((k) => spec.input[k][i]), ...spec.params.map((/** @type {string} */ k) => params[k]), out, ...HELP);
+						outs.forEach((o, c) => (res[i * outs.length + c] = out[o]));
+					}
+				} catch (error) {
+					b.state = 'off';
+					b.reason = String(/** @type {any} */ (error).message);
+					return null;
+				}
+				b.state = 'ready';
+				return res;
+			};
+			return b;
+		}
+	};
+	const wait = () => new Promise((r) => setTimeout(r, 0));
+	const place = (/** @type {any} */ mesh, /** @type {number} */ i) => mesh.instanceMatrix.array.slice(i * 16, i * 16 + 16);
+	const start = async (/** @type {any} */ data, /** @type {any} */ box = sandbox) => {
+		const app = fakeApp();
+		app.api.sandbox = box ? { batch: box.batch } : undefined;
+		const h = house();
+		app.objects.add(h);
+		app.effect('fx', { seconds: 4, size: 0.25, ...data }, h);
+		app.tick();
+		app.settle();
+		for (let i = 0; i < 5; i++) {
+			app.tick();
+			await wait();
+		}
+		const at = (/** @type {number} */ p) => {
+			app.at(1700, { progress: p });
+			app.at(1700, { progress: p });
+			return app.scene.getObjectByName('build-effects-cubes');
+		};
+		for (const n of app.nodes) if (n.id === 'fx') app.edges.push({ source: 'num', target: 'fx', targetHandle: 'progress' });
+		for (const f of app.change) f();
+		return { app, h, at };
+	};
+	for (const [name, code] of Object.entries(own.EXAMPLES)) {
+		const { app, at } = await start({ code, useCode: true });
+		const mid = at(0.4);
+		const a = mid?.instanceMatrix.array.slice();
+		at(0.7);
+		const again = at(0.4)?.instanceMatrix.array.slice();
+		check(!!a && a.every((/** @type {number} */ v) => Number.isFinite(v)) && app.rt().ownSays('fx') === '', 'own code: "' + name + '" runs ' + JSON.stringify(app.rt().ownSays('fx')));
+		check(String(a) === String(again), 'own code: "' + name + '" gives the same picture for the same moment');
+		const x = at(0.905)?.instanceMatrix.array.slice(); // before the next app: the module's node calls the newest one
+		const plain = await start({ code: '', useCode: false });
+		check(String(plain.at(0.4)?.instanceMatrix.array) !== String(a), 'own code: "' + name + '" is another motion than the set one');
+		const y = plain.at(0.905)?.instanceMatrix.array;
+		let far = 0;
+		for (let i = 0; i < x.length; i++) if (i % 16 > 11 && i % 16 < 15) far = Math.max(far, Math.abs(x[i] - y[i]));
+		check(far < 0.02, 'own code: "' + name + '" is home when the real object takes over (' + far.toFixed(4) + ' m)');
+	}
+	{
+		const { at } = await start({ code: 'out.x = x; out.y = y; out.z = z;', useCode: true });
+		const x = at(0.3)?.instanceMatrix.array.slice();
+		const plain = await start({ code: '', useCode: false, flying: 1 });
+		const y = plain.at(0.913)?.instanceMatrix.array.slice();
+		check(x.every((/** @type {number} */ v, /** @type {number} */ i) => Math.abs(v - y[i]) < 1e-4), 'own code: a text that changes nothing leaves every cube at home, straight and full size');
+	}
+	{
+		const { at } = await start({ code: 'out.ry = 1.5708;', useCode: true });
+		const m = place(at(0.3), 0);
+		check(Math.abs(Math.hypot(m[0], m[1], m[2]) - 0.25) < 0.01 && Math.abs(m[0]) < 1e-3 && Math.abs(m[5] - 0.25) < 0.01 && Math.abs(m[2] + 0.25) < 0.01, 'own code: a quarter turn about y turns x to -z ' + [...m].map((v) => v.toFixed(2)));
+	}
+	for (const [what, code, box, says] of /** @type {any[]} */ ([
+		['an error', 'nope();', sandbox, /nope/],
+		['an app without the sandbox', 'out.y = y;', null, /cannot run/],
+		['a refused call', 'out.y = y;', { batch: async () => { throw new TypeError('sandbox.batch: at most 16 open at once'); } }, /^at most 16/]
+	])) {
+		const { app, at } = await start({ code, useCode: true }, box);
+		const mesh = at(0.4);
+		const got = String(mesh?.instanceMatrix.array);
+		const seen = mesh?.visible;
+		const plain = await start({ code: '', useCode: false });
+		check(got === String(plain.at(0.4)?.instanceMatrix.array) && seen && says.test(app.rt().ownSays('fx')), 'own code: ' + what + ' = the set motion, and it says why: ' + app.rt().ownSays('fx'));
+	}
+	{
+		const { app, h, at } = await start({ code: own.EXAMPLES['Wave of colour'], useCode: true, colour: 'grey to colour' });
+		const c = at(0.3)?.instanceColor.array.slice();
+		check(c && new Set(c).size > 6 && own.givesColour('// out.r\nout.x = 1;') === false, 'own code: its colours win over grey');
+		const before = calls.open;
+		app.objects.remove(h);
+		app.tick();
+		check(calls.open === before - 1, 'own code: the object is gone, so is its code');
+	}
+	const d = core.cleanSettings({ code: 'x'.repeat(4001), useCode: 'yes' });
+	check(d.code === '' && d.useCode === false && core.cleanSettings({}).useCode === false, 'own code: off by default, a text that is too long is none');
+	const r = core.checkRecipe(core.recipeText({ code: own.EXAMPLES['Ribbon around it'], useCode: true }));
+	check(r.ok === true && r.settings.code === own.EXAMPLES['Ribbon around it'], 'own code: it is part of the recipe text');
+	check(Object.values(own.EXAMPLES).every((c) => c.length < 1200 && /\/\/ /.test(c)), 'own code: three examples, with comments');
+}
+
 check(!warnings.length, 'no warnings' + (warnings.length ? ': ' + warnings[0].join(' ').slice(0, 200) : ''));
 
 {

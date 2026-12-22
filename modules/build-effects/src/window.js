@@ -3,6 +3,7 @@
 // step; what a slider shows while it is dragged stays on this device until it is let go.
 
 import { FIELDS, GROUPS, READY_MIXES, DEFAULTS, checkRecipe, cleanMixes, cleanSettings, matters, recipeText } from './recipe.js';
+import { EXAMPLES, MOST_CODE } from './own.js';
 import { TYPE } from './runtime.js';
 
 const STORE = 'mixes';
@@ -22,6 +23,7 @@ const CSS = `
 .build-effects-window input[type=number]{width:66px;flex:0 0 auto}
 .build-effects-window input[type=color]{width:56px;height:var(--bfx-h);padding:2px;border-radius:6px;border:1px solid var(--border);background:var(--surface-inset)}
 .build-effects-window textarea{width:100%;min-height:96px;font-family:monospace;resize:vertical;user-select:text}
+.build-effects-window .bfx-code{min-height:180px;white-space:pre;overflow:auto;tab-size:2}
 .build-effects-window .bfx-field{display:grid;grid-template-columns:minmax(84px,34%) minmax(0,1fr);align-items:center;gap:0 6px}
 .build-effects-window .bfx-field>label{font-size:12px;overflow-wrap:anywhere}
 .build-effects-window .bfx-doc{grid-column:1/-1;font-size:11px;line-height:1.35;color:var(--text-muted);display:none}
@@ -240,6 +242,66 @@ export function registerWindow(api, rt) {
 		};
 	}
 
+	/** The own code: the text, three examples to start from, and what is wrong with it. It counts when Run is pressed.
+	 * @param {import('./recipe.js').Field} f @param {(text: string, bad?: boolean) => void} tell */
+	function codeRow(f, tell) {
+		const wrap = el('div', '');
+		wrap.dataset.field = f.key;
+		wrap.style.cssText = 'display:flex;flex-direction:column;gap:6px;min-width:0';
+		const area = /** @type {HTMLTextAreaElement} */ (el('textarea', 'bfx-code'));
+		area.setAttribute('aria-label', 'Own code');
+		area.spellcheck = false;
+		area.wrap = 'off';
+		area.maxLength = MOST_CODE;
+		area.placeholder = 'out.y = y + (1 - ease(progress)) * 6;';
+		const state = el('div', 'bfx-say');
+		state.setAttribute('aria-live', 'polite');
+		let shown = '';
+		let node = '';
+		const pick = chooser('Example', () => {});
+		fill(pick, Object.keys(EXAMPLES).map((k) => ({ value: k, text: k })), Object.keys(EXAMPLES)[0]);
+		const run = (/** @type {string} */ code) => {
+			if (!code.trim()) return tell('Write some code first, or use an example.', true);
+			shown = code;
+			write({ code, useCode: true });
+			tell('');
+		};
+		const help = el('div', 'bfx-say', f.doc);
+		wrap.append(
+			line(
+				pick,
+				button('Use example', () => {
+					area.value = EXAMPLES[pick.value];
+					run(area.value);
+				})
+			),
+			area,
+			line(button('Run this code', () => run(area.value), 'tbx-primary'), button('Undo typing', () => (area.value = shown))),
+			state,
+			help
+		);
+		return {
+			f,
+			wrap,
+			/** @param {any} s */
+			show(s) {
+				wrap.hidden = !matters(f, s);
+				// what somebody else wrote comes in, but never over what is being typed here
+				if (node !== picked || (s.code !== shown && area.value === shown)) area.value = s.code;
+				node = picked;
+				shown = s.code;
+				this.look(s);
+			},
+			/** @param {any} [s] */
+			look(s = cleanSettings(nodeNow()?.data)) {
+				const why = rt.ownSays(picked);
+				const text = !s.useCode ? 'Own code is off.' : !s.code.trim() ? 'There is no code yet.' : why ? 'It does not run: ' + why + '. The set motion runs instead.' : 'It runs.';
+				if (state.textContent !== text) state.textContent = text;
+				state.classList.toggle('bfx-bad', !!why && s.useCode);
+			}
+		};
+	}
+
 	/** @param {HTMLElement} host */
 	function mount(host) {
 		const style = document.createElement('style');
@@ -359,10 +421,10 @@ export function registerWindow(api, rt) {
 		})]);
 
 		// ---- every setting
-		const fields = FIELDS.map(fieldRow);
+		const fields = FIELDS.map((f) => (f.type === 'code' ? codeRow(f, tell) : fieldRow(f)));
 		const groups = GROUPS.map((g) => {
 			const list = fields.filter((r) => r.f.group === g);
-			return { list, wrap: section(rest, g, g !== 'Motion details', list.map((r) => r.wrap)) };
+			return { list, wrap: section(rest, g, g !== 'Motion details' && g !== 'Own code', list.map((r) => r.wrap)) };
 		});
 
 		// ---- the recipe as text
@@ -421,7 +483,10 @@ export function registerWindow(api, rt) {
 		redraw = () => sync();
 		sync();
 		const off = api.flow.onChange(sync);
+		const codes = /** @type {any} */ (fields.find((r) => r.f.type === 'code'));
+		const watch = setInterval(() => picked && codes.look(), 400);
 		return () => {
+			clearInterval(watch);
 			off?.();
 			if (frame) cancelAnimationFrame(frame);
 			letGo();

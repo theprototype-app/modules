@@ -57,16 +57,20 @@ var FIELDS = [
   { key: "swirlTurns", group: "Motion details", label: "swirl turns", type: "number", min: -5, max: 5, step: 0.1, def: 0.5, only: { ...MOVES, motion: ["swirl"] }, doc: "Turns around the object, about. Below 0 is the other way round." },
   { key: "curve", group: "Motion details", label: "curve", type: "number", min: -3, max: 3, step: 0.1, def: 1, only: { ...MOVES, motion: ["fly in"] }, doc: "How bent the flight is. 0 is straight, below 0 bends the other way." },
   { key: "jump", group: "Motion details", label: "jump height", type: "number", min: 0, max: 4, step: 0.1, def: 1, only: { ...MOVES, motion: ["pile"] }, doc: "How high they jump from the pile." },
-  { key: "kick", group: "Motion details", label: "landing kick", type: "number", min: 0, max: 1, step: 0.05, def: 0, only: MOVES, doc: "Each one swells for a moment just before it locks." }
+  { key: "kick", group: "Motion details", label: "landing kick", type: "number", min: 0, max: 1, step: 0.05, def: 0, only: MOVES, doc: "Each one swells for a moment just before it locks." },
+  { key: "useCode", group: "Own code", label: "use own code", type: "switch", def: false, only: VOX, doc: "The code below moves the cubes. If it fails or is too slow, the motion above runs and a line says why." },
+  { key: "code", group: "Own code", label: "code", type: "code", def: "", only: VOX, doc: "Runs per cube. In: x y z (metres, y up) size r g b random order index count progress seconds. Out: out.x .y .z .rx .ry .rz .scale .r .g .b. Has Math, mix clamp smooth ease hash. Example: const k = ease(progress); out.y = y+(1-k)*6;" }
 ];
 var GROUPS = [...new Set(FIELDS.map((f) => f.group))];
 var FIELD = new Map(FIELDS.map((f) => [f.key, f]));
 var DEFAULTS = Object.freeze(Object.fromEntries(FIELDS.map((f) => [f.key, f.def])));
+var MOST_CODE = 4e3;
 var isHex = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
 var matters = (f, s) => !f.only || Object.entries(f.only).every(([k, list]) => list.includes(s?.[k] ?? DEFAULTS[k]) || k === "motion" && list.includes(s?.motionTop ?? DEFAULTS.motionTop));
 function allowed(f) {
   if (f.type === "choice") return "one of " + (f.options ?? []).map((o) => '"' + o + '"').join(", ");
   if (f.type === "switch") return "true or false";
+  if (f.type === "code") return "a text of up to " + MOST_CODE + " characters";
   if (f.type === "colour") return 'a colour like "#8a8a8a"';
   return (f.type === "whole" ? "a whole number" : "a number") + " from " + f.min + " to " + f.max;
 }
@@ -84,6 +88,7 @@ function fits(f, v) {
   if (f.type === "choice") return (f.options ?? []).includes(v);
   if (f.type === "switch") return typeof v === "boolean";
   if (f.type === "colour") return isHex(v);
+  if (f.type === "code") return typeof v === "string" && v.length <= MOST_CODE;
   return typeof v === "number" && Number.isFinite(v) && v >= /** @type {number} */
   f.min && v <= /** @type {number} */
   f.max && (f.type !== "whole" || Number.isInteger(v));
@@ -145,7 +150,7 @@ function checkRecipe(input) {
 }
 var docOf = (f, full) => f.doc + (f.unit === "s" ? " In seconds." : f.unit === "m" ? " In metres." : "") + (full ? " Takes " + allowed(f) + "." : "");
 function control(f) {
-  const kind = { choice: "select", number: "range", whole: "range", switch: "toggle", colour: "color" }[f.type];
+  const kind = { choice: "select", number: "range", whole: "range", switch: "toggle", colour: "color", code: "code" }[f.type];
   const row = { key: f.key, kind, group: f.group, doc: docOf(f) };
   const label = f.label + (f.unit ? " (" + f.unit + ")" : "");
   if (label !== f.key) row.label = label;
@@ -962,6 +967,156 @@ function evenRanks(ranks) {
   return out;
 }
 
+// modules/build-effects/src/own.js
+var MOST_CODE2 = 4e3;
+var LANDING = 0.12;
+var OUT = { x: "x", y: "y", z: "z", rx: 0, ry: 0, rz: 0, scale: 1, r: "r", g: "g", b: "b" };
+var ROW = Object.keys(OUT).length;
+var EXAMPLES = {
+  "Drop from the sky": `// Runs once for every cube, for every moment.
+// progress goes from 0 (start) to 1 (built). order is this cube's turn, 0 to 1.
+const mine = clamp(progress * 1.6 - order * 0.6);
+
+// 1 while it waits up there, 0 when it is home
+const left = 1 - ease(mine);
+
+// x, y, z is the cube's place, in metres. y is up.
+out.y = y + left * 6;
+
+// not there before its turn
+out.scale = clamp(mine * 8);`,
+  "Ribbon around it": `// The cubes come in on one long ribbon that winds round the object.
+const mine = clamp(progress * 1.5 - order * 0.5);
+const left = 1 - smooth(mine);
+
+// turn the place around the middle: three times round, wider at the start
+const turn = left * 6.283 * 3;
+const wide = 1 + left * 2;
+out.x = (x * Math.cos(turn) - z * Math.sin(turn)) * wide;
+out.z = (x * Math.sin(turn) + z * Math.cos(turn)) * wide;
+
+// up and down along the ribbon. random is this cube's own number, 0 to 1
+out.y = y + Math.sin(turn * 2 + random) * left;
+
+// rx, ry, rz turn the cube itself, in radians
+out.ry = -turn;
+out.scale = clamp(mine * 6);`,
+  "Wave of colour": `// All cubes stand from the start. A wave goes up, and behind it they get their colour.
+const front = progress * 1.4 - order;
+
+// how close the wave is to this cube: 1 in the middle of it
+const near = clamp(1 - Math.abs(front - 0.2) * 5);
+
+// it grows and lifts while the wave passes
+out.scale = 1 + near * 0.5;
+out.y = y + near * 0.15;
+
+// r, g, b is the cube's own colour, each 0 to 1. Start from a dark blue
+const seen = clamp(front * 4);
+out.r = mix(0.02, r, seen) + near * 0.4;
+out.g = mix(0.05, g, seen) + near * 0.4;
+out.b = mix(0.12, b, seen) + near * 0.4;`
+};
+var wantsOwn = (s) => s.style === "voxels" && s.useCode === true && s.code.trim() !== "";
+var givesColour = (code) => /\bout\s*\.\s*[rgb]\b/.test(code.replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, ""));
+var withOwn = (s) => wantsOwn(s) && s.colour !== "own colours" && givesColour(s.code) ? { ...s, colour: "own colours" } : s;
+var edgeOf = (cloud, i) => cloud.cell * (cloud.sizes ? Math.max(cloud.sizes[i * 3], cloud.sizes[i * 3 + 1], cloud.sizes[i * 3 + 2]) : 1);
+function openOwn(api, s, cloud, plan, ranks) {
+  const n = cloud.count;
+  let batch = null;
+  let gone = false;
+  const own = {
+    message: "",
+    waiting: true,
+    /** @param {number} progress @returns {Float32Array | null} */
+    rows(progress) {
+      if (!batch) return null;
+      let out = null;
+      try {
+        out = batch.run({ progress, seconds: progress * s.seconds });
+      } catch (error) {
+        own.message = String(
+          /** @type {any} */
+          error?.message ?? error
+        ).slice(0, 160);
+        own.waiting = false;
+        return null;
+      }
+      own.waiting = batch.state === "loading";
+      own.message = out ? "" : batch.state === "loading" ? "" : batch.reason || "it was stopped";
+      return out;
+    },
+    dispose() {
+      gone = true;
+      batch?.dispose();
+      batch = null;
+    }
+  };
+  const fail = (text) => {
+    own.waiting = false;
+    own.message = text;
+  };
+  if (!api.sandbox?.batch) {
+    fail("this version of the app cannot run own code yet");
+    return own;
+  }
+  const col = (f) => Float32Array.from({ length: n }, (_, i) => f(i));
+  Promise.resolve().then(
+    () => api.sandbox.batch({
+      code: s.code,
+      items: n,
+      input: {
+        x: plan.a,
+        y: plan.h,
+        z: plan.b,
+        size: col((i) => edgeOf(cloud, i)),
+        r: col((i) => cloud.colors[i * 3]),
+        g: col((i) => cloud.colors[i * 3 + 1]),
+        b: col((i) => cloud.colors[i * 3 + 2]),
+        random: col((i) => hash01(s.seed, i, 11)),
+        order: ranks
+      },
+      params: ["progress", "seconds"],
+      output: OUT
+    })
+  ).then(
+    (made) => {
+      if (gone) made.dispose();
+      else batch = made;
+    },
+    (error) => fail(String(error?.message ?? error).replace(/^sandbox\.batch: /, "").slice(0, 160))
+  );
+  return own;
+}
+var ownShare = (progress) => 1 - smooth(clamp01((progress - (1 - LANDING)) / LANDING));
+function putOwn(m, at, row, j, k, plan, i, sx, sy, sz) {
+  const { A, B, U, origin } = plan;
+  const px = plan.a[i] + (row[j] - plan.a[i]) * k;
+  const py = plan.h[i] + (row[j + 1] - plan.h[i]) * k;
+  const pz = plan.b[i] + (row[j + 2] - plan.b[i]) * k;
+  const size = Math.max(0, 1 + (Math.min(50, row[j + 6]) - 1) * k);
+  const cx = Math.cos(row[j + 3] * k);
+  const wx = Math.sin(row[j + 3] * k);
+  const cy = Math.cos(row[j + 4] * k);
+  const wy = Math.sin(row[j + 4] * k);
+  const cz = Math.cos(row[j + 5] * k);
+  const wz = Math.sin(row[j + 5] * k);
+  const R = [cy * cz, wx * wy * cz - cx * wz, cx * wy * cz + wx * wz, cy * wz, wx * wy * wz + cx * cz, cx * wy * wz - wx * cz, -wy, wx * cy, cx * cy];
+  const edge = [sx * size, sy * size, sz * size];
+  for (let c = 0; c < 3; c++) {
+    const e0 = A[c];
+    const e1 = U[c];
+    const e2 = B[c];
+    const t0 = R[0] * e0 + R[1] * e1 + R[2] * e2;
+    const t1 = R[3] * e0 + R[4] * e1 + R[5] * e2;
+    const t2 = R[6] * e0 + R[7] * e1 + R[8] * e2;
+    for (let r = 0; r < 3; r++) m[at + c * 4 + r] = (A[r] * t0 + U[r] * t1 + B[r] * t2) * edge[c];
+    m[at + c * 4 + 3] = 0;
+  }
+  for (let r = 0; r < 3; r++) m[at + 12 + r] = origin[r] + A[r] * px + B[r] * pz + U[r] * py;
+  m[at + 15] = 1;
+}
+
 // modules/build-effects/src/stage.js
 var isDrawable = (o) => !!(o?.isMesh || o?.isLine || o?.isPoints || o?.isSprite);
 function createStage(api) {
@@ -1325,7 +1480,8 @@ function hideAll(object) {
   return { poses: draws.map((o) => ({ object: o, matrix: null })), roots: hasLight(object) ? [] : [object] };
 }
 var NOTHING = { poses: [], roots: [] };
-function voxelView(THREE, parent, object, s, cloud, calm) {
+function voxelView(THREE, parent, object, s, cloud, calm, own = null) {
+  s = withOwn(s);
   const frame = frameMatrix(THREE, object, new THREE.Matrix4());
   const n = cloud.count;
   const plan = layOut(cloud.centers, n, localUp(THREE, frame), cloud.cell);
@@ -1367,11 +1523,11 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
   const breath = sinks ? s.breath : 0;
   const wait = breath ? s.breathLength * 0.55 : 0;
   const waved = breath > 0 || s.leaveWave !== 0.3 || s.leaveOrder !== "same";
-  const own = (steps.grey || sinks) && n ? Float32Array.from(mesh.instanceColor.array) : null;
-  const grey = steps.grey && own ? new Float32Array(n * 3) : null;
-  const tinted = own ? new Float64Array(n).fill(1) : null;
-  if (own) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
-  if (own && grey) {
+  const plainColour = (steps.grey || sinks || own && givesColour(s.code)) && n ? Float32Array.from(mesh.instanceColor.array) : null;
+  const grey = steps.grey && plainColour ? new Float32Array(n * 3) : null;
+  const tinted = plainColour ? new Float64Array(n).fill(1) : null;
+  if (plainColour) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  if (plainColour && grey) {
     const dark = new THREE.Color(s.greyFrom);
     const light = new THREE.Color(s.greyTo);
     dark.convertLinearToSRGB();
@@ -1384,9 +1540,17 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
   const share = shareOf(s, cubeShare(s.order));
   const o = { a: 0, b: 0, h: 0, angle: 0, s: 1 };
   let drawnAt = -1;
+  const paints = !!own && givesColour(s.code);
+  let rows2 = null;
   function place(built) {
     const phase = voxelPhase(built, s);
     const m = mesh.instanceMatrix.array;
+    if (rows2) {
+      const k = ownShare(phase.move);
+      for (let i = 0; i < n; i++) putOwn(m, i * 16, rows2, i * ROW, k, plan, i, cloud.cell * (sizes ? sizes[i * 3] : 1), cloud.cell * (sizes ? sizes[i * 3 + 1] : 1), cloud.cell * (sizes ? sizes[i * 3 + 2] : 1));
+      mesh.instanceMatrix.needsUpdate = true;
+      return;
+    }
     for (let i = 0; i < n; i++) {
       const u = calm ? 1 : unitProgress(phase.move, ranks[i], share);
       if (sizes) env.half = cloud.cell * sizes[i * 3 + tall] / 2;
@@ -1456,10 +1620,19 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     mesh.instanceMatrix.needsUpdate = true;
   }
   function tint(built) {
-    if (!own || !tinted) return;
+    if (!plainColour || !tinted) return;
     const { settle } = voxelPhase(built, s);
     const all = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
     const c = mesh.instanceColor.array;
+    if (rows2 && paints) {
+      const k = ownShare(voxelPhase(built, s).move);
+      for (let i = 0; i < n; i++) {
+        tinted[i] = NaN;
+        for (let e = 0; e < 3; e++) c[i * 3 + e] = plainColour[i * 3 + e] + (clamp01(rows2[i * ROW + 7 + e]) - plainColour[i * 3 + e]) * k;
+      }
+      mesh.instanceColor.needsUpdate = true;
+      return;
+    }
     let changed = false;
     for (let i = 0; i < n; i++) {
       const even = sinks && turns && waved && cloud.glow && settle > 0 ? Math.min(1, turnOf(settle, turns[i], s.leaveWave) / 0.5) : all;
@@ -1467,7 +1640,7 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
       if (k === tinted[i]) continue;
       tinted[i] = k;
       changed = true;
-      for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || !grey && !even ? own[j] : even && cloud.glow ? own[j] + (cloud.colors[j] * cloud.glow[i] - own[j]) * even : grey[j] + (own[j] - grey[j]) * k;
+      for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || !grey && !even ? plainColour[j] : even && cloud.glow ? plainColour[j] + (cloud.colors[j] * cloud.glow[i] - plainColour[j]) * even : grey[j] + (plainColour[j] - grey[j]) * k;
     }
     if (changed) mesh.instanceColor.needsUpdate = true;
   }
@@ -1477,7 +1650,10 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     show(built) {
       const phase = voxelPhase(built, s);
       if (!n) return built >= 0.5 ? NOTHING : hideAll(object);
-      mesh.visible = true;
+      const now = own && !calm && !phase.real ? own.rows(phase.move) : null;
+      if (!!now !== !!rows2) drawnAt = -1;
+      rows2 = now;
+      mesh.visible = !(own?.waiting && !calm && !phase.real && !rows2);
       frameMatrix(THREE, object, mesh.matrix);
       mesh.matrixWorldNeedsUpdate = true;
       if (calm) {
@@ -1863,7 +2039,7 @@ function createRuntime(api) {
   }
   function showOf(uuid) {
     let show = shows.get(uuid);
-    if (!show) shows.set(uuid, show = { sig: "", ask: "", checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: "" });
+    if (!show) shows.set(uuid, show = { sig: "", ask: "", checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: "", own: null, ownKey: "" });
     return show;
   }
   const askOf = (s, targets) => [s.size, cubeCap(s.cubes, targets, small()), s.mix, s.mix ? s.seed : 0, s.takeoverStyle].join("|");
@@ -1907,6 +2083,34 @@ function createRuntime(api) {
     show.viewKey = "";
     stats.sampledMs = job.ms;
     stats.samples++;
+  }
+  const said = /* @__PURE__ */ new Set();
+  function ownOf(show, object, s, calm) {
+    const wants = !calm && wantsOwn(s) && show.cloud?.count > 0;
+    const key = wants ? [show.sig, s.seed, s.order, s.uneven, s.seconds, s.code].join("|") : "";
+    if (key !== show.ownKey) {
+      show.own?.dispose();
+      show.own = null;
+      show.ownKey = key;
+      if (wants) {
+        const plan = layOut(show.cloud.centers, show.cloud.count, localUp(THREE, frameMatrix(THREE, object, new THREE.Matrix4())), show.cloud.cell);
+        show.own = openOwn(api, s, show.cloud, plan, ranksOf(s.order, plan, s.seed, s.uneven));
+      }
+    }
+    const own = show.own;
+    if (!own) return null;
+    if (!show.view && own.waiting) own.rows(0);
+    if (own.message && !said.has(own.message + s.code)) {
+      if (said.size > 200) said.clear();
+      said.add(own.message + s.code);
+      api.toast?.("Build effect: own code does not run (" + own.message + "). The set motion runs instead.");
+    }
+    return own;
+  }
+  function dropOwn(show) {
+    show.own?.dispose();
+    show.own = null;
+    show.ownKey = "";
   }
   function dropView(show) {
     show.view?.dispose();
@@ -1999,6 +2203,7 @@ function createRuntime(api) {
     for (const [uuid, show] of [...shows])
       if (!objects.has(uuid)) {
         dropView(show);
+        dropOwn(show);
         shows.delete(uuid);
       }
     for (const [uuid, object] of objects) {
@@ -2025,6 +2230,8 @@ function createRuntime(api) {
           }
         }
       }
+      const own = voxels ? ownOf(show, object, s, calm) : null;
+      if (!voxels) dropOwn(show);
       if (built === null) continue;
       stats.showing++;
       let look;
@@ -2032,6 +2239,7 @@ function createRuntime(api) {
       else if (voxels && (show.job || !show.cloud) && !show.view) look = s.direction === "build" ? hideAll(object) : null;
       else {
         const key = JSON.stringify(s) + calm;
+        if (show.view && show.viewOwn !== own) dropView(show);
         if (show.viewKey !== key) {
           dropView(show);
           if (!rooted) {
@@ -2039,7 +2247,8 @@ function createRuntime(api) {
             api.own(root);
             rooted = true;
           } else if (root.parent !== api.scene()) api.scene().add(root);
-          show.view = VIEWS[s.style](THREE, root, object, s, show.cloud, calm);
+          show.view = VIEWS[s.style](THREE, root, object, s, show.cloud, calm, own);
+          show.viewOwn = own;
           show.viewKey = key;
         }
         look = show.view.show(built);
@@ -2053,7 +2262,10 @@ function createRuntime(api) {
     stage.frame(poses, roots);
   }
   function clear() {
-    for (const show of shows.values()) dropView(show);
+    for (const show of shows.values()) {
+      dropView(show);
+      dropOwn(show);
+    }
     shows.clear();
     stage.frame([], []);
   }
@@ -2123,6 +2335,16 @@ function createRuntime(api) {
       if (stale) readGraph();
       return [...rows2.values()].filter((row) => row.plain.includes(uuid) || row.seen.has(uuid)).map((row) => row.node.id);
     },
+    /** how a node's own code is doing: '' while all is well @param {string} id */
+    ownSays(id) {
+      const row = rows2.get(id);
+      if (!row || !row.settings || !wantsOwn(row.settings)) return "";
+      for (const o of objectsOf(row)) {
+        const message = shows.get(o.uuid)?.own?.message;
+        if (message) return message;
+      }
+      return "";
+    },
     stopPreview(id) {
       const row = rows2.get(id);
       if (!row) return;
@@ -2146,7 +2368,7 @@ function createRuntime(api) {
       nodes: rows2.size,
       stage: stage.counts(),
       children: root.children.length,
-      clouds: [...shows].map(([uuid, v]) => ({ uuid, count: v.cloud?.count ?? 0, cell: v.cloud?.cell ?? 0, busy: !!v.job, view: !!v.view }))
+      clouds: [...shows].map(([uuid, v]) => ({ uuid, count: v.cloud?.count ?? 0, cell: v.cloud?.cell ?? 0, busy: !!v.job, view: !!v.view, own: v.own ? { waiting: v.own.waiting, message: v.own.message } : null }))
     })
   };
 }
@@ -2196,6 +2418,7 @@ var CSS = `
 .build-effects-window input[type=number]{width:66px;flex:0 0 auto}
 .build-effects-window input[type=color]{width:56px;height:var(--bfx-h);padding:2px;border-radius:6px;border:1px solid var(--border);background:var(--surface-inset)}
 .build-effects-window textarea{width:100%;min-height:96px;font-family:monospace;resize:vertical;user-select:text}
+.build-effects-window .bfx-code{min-height:180px;white-space:pre;overflow:auto;tab-size:2}
 .build-effects-window .bfx-field{display:grid;grid-template-columns:minmax(84px,34%) minmax(0,1fr);align-items:center;gap:0 6px}
 .build-effects-window .bfx-field>label{font-size:12px;overflow-wrap:anywhere}
 .build-effects-window .bfx-doc{grid-column:1/-1;font-size:11px;line-height:1.35;color:var(--text-muted);display:none}
@@ -2414,6 +2637,66 @@ function registerWindow(api, rt) {
       }
     };
   }
+  function codeRow(f, tell) {
+    const wrap2 = el("div", "");
+    wrap2.dataset.field = f.key;
+    wrap2.style.cssText = "display:flex;flex-direction:column;gap:6px;min-width:0";
+    const area = (
+      /** @type {HTMLTextAreaElement} */
+      el("textarea", "bfx-code")
+    );
+    area.setAttribute("aria-label", "Own code");
+    area.spellcheck = false;
+    area.wrap = "off";
+    area.maxLength = MOST_CODE2;
+    area.placeholder = "out.y = y + (1 - ease(progress)) * 6;";
+    const state = el("div", "bfx-say");
+    state.setAttribute("aria-live", "polite");
+    let shown2 = "";
+    let node = "";
+    const pick = chooser("Example", () => {
+    });
+    fill2(pick, Object.keys(EXAMPLES).map((k) => ({ value: k, text: k })), Object.keys(EXAMPLES)[0]);
+    const run = (code) => {
+      if (!code.trim()) return tell("Write some code first, or use an example.", true);
+      shown2 = code;
+      write({ code, useCode: true });
+      tell("");
+    };
+    const help = el("div", "bfx-say", f.doc);
+    wrap2.append(
+      line(
+        pick,
+        button("Use example", () => {
+          area.value = EXAMPLES[pick.value];
+          run(area.value);
+        })
+      ),
+      area,
+      line(button("Run this code", () => run(area.value), "tbx-primary"), button("Undo typing", () => area.value = shown2)),
+      state,
+      help
+    );
+    return {
+      f,
+      wrap: wrap2,
+      /** @param {any} s */
+      show(s) {
+        wrap2.hidden = !matters(f, s);
+        if (node !== picked || s.code !== shown2 && area.value === shown2) area.value = s.code;
+        node = picked;
+        shown2 = s.code;
+        this.look(s);
+      },
+      /** @param {any} [s] */
+      look(s = cleanSettings(nodeNow()?.data)) {
+        const why = rt.ownSays(picked);
+        const text = !s.useCode ? "Own code is off." : !s.code.trim() ? "There is no code yet." : why ? "It does not run: " + why + ". The set motion runs instead." : "It runs.";
+        if (state.textContent !== text) state.textContent = text;
+        state.classList.toggle("bfx-bad", !!why && s.useCode);
+      }
+    };
+  }
   function mount(host) {
     const style = document.createElement("style");
     style.textContent = CSS;
@@ -2531,10 +2814,10 @@ function registerWindow(api, rt) {
       write({ ...DEFAULTS });
       tell("All settings are as in a new effect.");
     })]);
-    const fields = FIELDS.map(fieldRow);
+    const fields = FIELDS.map((f) => f.type === "code" ? codeRow(f, tell) : fieldRow(f));
     const groups = GROUPS.map((g) => {
       const list = fields.filter((r) => r.f.group === g);
-      return { list, wrap: section(rest, g, g !== "Motion details", list.map((r) => r.wrap)) };
+      return { list, wrap: section(rest, g, g !== "Motion details" && g !== "Own code", list.map((r) => r.wrap)) };
     });
     const text = (
       /** @type {HTMLTextAreaElement} */
@@ -2593,7 +2876,13 @@ function registerWindow(api, rt) {
     redraw = () => sync();
     sync();
     const off = api.flow.onChange(sync);
+    const codes = (
+      /** @type {any} */
+      fields.find((r) => r.f.type === "code")
+    );
+    const watch = setInterval(() => picked && codes.look(), 400);
     return () => {
+      clearInterval(watch);
       off?.();
       if (frame) cancelAnimationFrame(frame);
       letGo();
@@ -2636,7 +2925,7 @@ function registerWindow(api, rt) {
 var index_default = {
   id: "build-effects",
   name: "Build effects",
-  version: "1.1.0",
+  version: "1.2.0",
   sdk: 2,
   provides: { nodes: rows },
   description: "An object or group builds itself from cubes of one or many sizes, grey first if you like, from its own parts or as a hologram, or comes apart, on a trigger.",

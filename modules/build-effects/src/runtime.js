@@ -2,9 +2,10 @@
 // moments in the trigger log (the same for everyone) and the shared clock, so nothing is sent.
 
 import * as core from './core.js';
+import { openOwn, wantsOwn } from './own.js';
 import { createStage } from './stage.js';
 import { trianglesOf, signatureOf } from './surface.js';
-import { VIEWS, frameMatrix, hideAll } from './views.js';
+import { VIEWS, frameMatrix, hideAll, localUp } from './views.js';
 import { newest, sinceCut, stateOf, winner } from './when.js';
 
 export const TYPE = 'buildeffect';
@@ -29,7 +30,7 @@ export function createRuntime(api) {
 	 * targets: string[], plain: string[], edge: {stamp: number} | null, high: boolean, running: string, preview: number | null, scrub: number | null, draft: any, draftEnds: number, wiredKeys: string[], shape: string}} Row */
 	/** @type {Map<string, Row>} */
 	const rows = new Map();
-	/** @typedef {{ sig: string, checked: number, reads: number, job: any, cloud: any, view: any, viewKey: string }} Show */
+	/** @typedef {{ sig: string, checked: number, reads: number, job: any, cloud: any, view: any, viewKey: string, own: any, ownKey: string, viewOwn?: any }} Show */
 	/** object uuid -> what is known and drawn for it @type {Map<string, Show>} */
 	const shows = new Map();
 	/** moments joined players told us about (only pulses the trigger log cannot explain) @type {Record<string, number>} */
@@ -175,7 +176,7 @@ export function createRuntime(api) {
 	/** @param {string} uuid @returns {Show} */
 	function showOf(uuid) {
 		let show = shows.get(uuid);
-		if (!show) shows.set(uuid, (show = { sig: '', ask: '', checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: '' }));
+		if (!show) shows.set(uuid, (show = { sig: '', ask: '', checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: '', own: null, ownKey: '' }));
 		return show;
 	}
 	/** what the cubes depend on, besides the object @param {any} s @param {number} targets */
@@ -224,6 +225,38 @@ export function createRuntime(api) {
 		show.viewKey = '';
 		stats.sampledMs = job.ms;
 		stats.samples++;
+	}
+	/** what somebody was told already: once per text and reason @type {Set<string>} */
+	const said = new Set();
+	/** The own code over this object's cubes: started ahead of time, so its first answer is there when the effect starts.
+	 * @param {Show} show @param {any} object @param {any} s @param {boolean} calm */
+	function ownOf(show, object, s, calm) {
+		const wants = !calm && wantsOwn(s) && show.cloud?.count > 0;
+		const key = wants ? [show.sig, s.seed, s.order, s.uneven, s.seconds, s.code].join('|') : '';
+		if (key !== show.ownKey) {
+			show.own?.dispose();
+			show.own = null;
+			show.ownKey = key;
+			if (wants) {
+				const plan = core.layOut(show.cloud.centers, show.cloud.count, localUp(THREE, frameMatrix(THREE, object, new THREE.Matrix4())), show.cloud.cell);
+				show.own = openOwn(api, s, show.cloud, plan, core.ranksOf(s.order, plan, s.seed, s.uneven));
+			}
+		}
+		const own = show.own;
+		if (!own) return null;
+		if (!show.view && own.waiting) own.rows(0);
+		if (own.message && !said.has(own.message + s.code)) {
+			if (said.size > 200) said.clear();
+			said.add(own.message + s.code);
+			api.toast?.('Build effect: own code does not run (' + own.message + '). The set motion runs instead.');
+		}
+		return own;
+	}
+	/** @param {Show} show */
+	function dropOwn(show) {
+		show.own?.dispose();
+		show.own = null;
+		show.ownKey = '';
 	}
 	/** @param {Show} show */
 	function dropView(show) {
@@ -327,6 +360,7 @@ export function createRuntime(api) {
 		for (const [uuid, show] of [...shows])
 			if (!objects.has(uuid)) {
 				dropView(show);
+				dropOwn(show);
 				shows.delete(uuid);
 			}
 		for (const [uuid, object] of objects) {
@@ -353,6 +387,8 @@ export function createRuntime(api) {
 					}
 				}
 			}
+			const own = voxels ? ownOf(show, object, s, calm) : null;
+			if (!voxels) dropOwn(show);
 			if (built === null) continue;
 			stats.showing++;
 			let look;
@@ -360,6 +396,7 @@ export function createRuntime(api) {
 			else if (voxels && (show.job || !show.cloud) && !show.view) look = s.direction === 'build' ? hideAll(object) : null; // still reading
 			else {
 				const key = JSON.stringify(s) + calm;
+				if (show.view && show.viewOwn !== own) dropView(show);
 				if (show.viewKey !== key) {
 					dropView(show);
 					if (!rooted) {
@@ -367,7 +404,8 @@ export function createRuntime(api) {
 						api.own(root);
 						rooted = true;
 					} else if (root.parent !== api.scene()) api.scene().add(root);
-					show.view = VIEWS[s.style](THREE, root, object, s, show.cloud, calm);
+					show.view = VIEWS[s.style](THREE, root, object, s, show.cloud, calm, own);
+					show.viewOwn = own;
 					show.viewKey = key;
 				}
 				look = show.view.show(built);
@@ -382,7 +420,10 @@ export function createRuntime(api) {
 	}
 
 	function clear() {
-		for (const show of shows.values()) dropView(show);
+		for (const show of shows.values()) {
+			dropView(show);
+			dropOwn(show);
+		}
 		shows.clear();
 		stage.frame([], []);
 	}
@@ -455,6 +496,16 @@ export function createRuntime(api) {
 			if (stale) readGraph();
 			return [...rows.values()].filter((row) => row.plain.includes(uuid) || row.seen.has(uuid)).map((row) => row.node.id);
 		},
+		/** how a node's own code is doing: '' while all is well @param {string} id */
+		ownSays(id) {
+			const row = rows.get(id);
+			if (!row || !row.settings || !wantsOwn(row.settings)) return '';
+			for (const o of objectsOf(row)) {
+				const message = shows.get(o.uuid)?.own?.message;
+				if (message) return message;
+			}
+			return '';
+		},
 		stopPreview(/** @type {string} */ id) {
 			const row = rows.get(id);
 			if (!row) return;
@@ -478,7 +529,7 @@ export function createRuntime(api) {
 			nodes: rows.size,
 			stage: stage.counts(),
 			children: root.children.length,
-			clouds: [...shows].map(([uuid, v]) => ({ uuid, count: v.cloud?.count ?? 0, cell: v.cloud?.cell ?? 0, busy: !!v.job, view: !!v.view }))
+			clouds: [...shows].map(([uuid, v]) => ({ uuid, count: v.cloud?.count ?? 0, cell: v.cloud?.cell ?? 0, busy: !!v.job, view: !!v.view, own: v.own ? { waiting: v.own.waiting, message: v.own.message } : null }))
 		})
 	};
 }
