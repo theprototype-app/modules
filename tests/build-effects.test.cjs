@@ -168,17 +168,24 @@ h.run(async () => {
 			tracks: [{ kind: 'prop', name: 'Helper', target: helper, path: 'position', type: 'vec3', keys: [{ t: 0, v: [4, 0.5, 0] }, { t: 10, v: [5, 0.5, 0] }] }]
 		});
 	}, ids);
-	const at = async (t) => {
-		await page.evaluate(({ seq, t }) => window.__tp.test.v1.sequencePlayer.scrubSequence(seq, t), { seq, t });
-		await page.waitForTimeout(600);
-		const cubes = await page.evaluate(() => {
-			let sc;
-			window.__tp.test.v1.objectsGroup.subscribe((v) => (sc = v.parent))();
-			const m = sc.getObjectByName('build-effects-cubes');
-			return m ? [...m.instanceMatrix.array.slice(0, 640)].map((v) => Math.round(v * 1e4)).join() : '';
-		});
-		return cubes;
-	};
+	// a background save puts Timeline-posed objects back for a frame or two (the app's park), so read until cubes show
+	const at = (t) =>
+		page.evaluate(
+			async ({ seq, t }) => {
+				const S = window.__tp.test.v1;
+				let sc;
+				S.objectsGroup.subscribe((v) => (sc = v))();
+				while (sc.parent) sc = sc.parent;
+				S.sequencePlayer.scrubSequence(seq, t);
+				for (let i = 0; i < 60; i++) {
+					await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+					const m = sc.getObjectByName('build-effects-cubes');
+					if (m && i > 1) return [...m.instanceMatrix.array.slice(0, 640)].map((v) => Math.round(v * 1e4)).join();
+				}
+				return '';
+			},
+			{ seq, t }
+		);
 	const five = await at(5);
 	h.check(five.length > 0, 'the playhead alone puts the build half way');
 	h.check((await at(7)) !== five, 'another moment is another picture');
@@ -234,7 +241,8 @@ h.run(async () => {
 	await page.waitForTimeout(500);
 	const left = await page.evaluate(() => {
 		let sc;
-		window.__tp.test.v1.objectsGroup.subscribe((v) => (sc = v.parent))();
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (sc = v))();
+		while (sc.parent) sc = sc.parent;
 		return { group: !!sc.getObjectByName('build-effects'), debug: typeof window.__buildEffects };
 	});
 	const end = await look(page);
