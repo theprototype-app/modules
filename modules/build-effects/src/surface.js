@@ -139,6 +139,8 @@ export function trianglesOf(THREE, root, toLocal) {
 			to: total + each * copies,
 			world: new THREE.Matrix4().multiplyMatrices(toLocal, mesh.matrixWorld),
 			paints: materials.map(paintOf),
+			// a mirrored object turns its triangles round; a material may show only their back
+			turned: (mesh.matrixWorld.determinant() < 0 ? -1 : 1) * (materials[0]?.side === THREE.BackSide ? -1 : 1),
 			groups: Array.isArray(mesh.material) ? mesh.geometry.groups : null,
 			bends: !!(mesh.isSkinnedMesh || (mesh.morphTargetInfluences?.length && mesh.geometry.morphAttributes?.position)),
 			colors: mesh.geometry.attributes.color ?? null,
@@ -203,6 +205,7 @@ export function trianglesOf(THREE, root, toLocal) {
 		roughness: seen ? Math.max(0.25, rough / seen) : 0.7,
 		metalness: seen ? metal / seen : 0,
 		shadow,
+		side: (i) => partOf(i)?.turned ?? 1,
 		tri(i, out) {
 			const p = partOf(i);
 			if (!p) return false;

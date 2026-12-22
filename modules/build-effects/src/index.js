@@ -16,7 +16,7 @@ import { registerWindow } from './window.js';
 export default {
 	id: 'build-effects',
 	name: 'Build effects',
-	version: '1.0.0',
+	version: '1.1.0',
 	sdk: 2,
 	provides: { nodes: rows },
 	description: 'An object or group builds itself from flying cubes, its own parts or a hologram, or comes apart, on a trigger.',

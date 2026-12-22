@@ -2,28 +2,10 @@
 // No three, no DOM, no clock, no Math.random: the same numbers in give the same picture out, on every
 // device and for every frame of an exported video.
 
-export const STYLES = ['voxels', 'pieces', 'hologram'];
-export const MOTIONS = ['fly in', 'rain down', 'rise', 'swirl', 'layers', 'pile', 'grow'];
-export const DIRECTIONS = ['build', 'break apart'];
-export const ORDERS = ['bottom up', 'top down', 'from the middle', 'left to right', 'random', 'all at once'];
-export const EASINGS = ['soft landing', 'smooth', 'snap', 'bounce', 'even'];
+import { HARD_CAP } from './recipe.js';
+import { mergeCells } from './blocks.js';
+export * from './recipe.js';
 
-/** the node's settings and their defaults (a saved mix is these keys) */
-export const DEFAULTS = {
-	style: 'voxels',
-	motion: 'fly in',
-	direction: 'build',
-	order: 'bottom up',
-	seconds: 3,
-	easing: 'soft landing',
-	size: 0.12,
-	cubes: 2000,
-	seed: 1,
-	hideFirst: false
-};
-
-/** cubes one object may use, whatever the node says */
-export const HARD_CAP = 6000;
 /** the same on a phone or a headset */
 export const SMALL_DEVICE_CAP = 1500;
 /** cubes all objects of ONE node share */
@@ -36,30 +18,6 @@ export const PIECE_CAP = 300;
 export const clamp01 = (/** @type {number} */ v) => (v < 0 ? 0 : v > 1 ? 1 : v);
 const smooth = (/** @type {number} */ v) => v * v * (3 - 2 * v);
 const lerp = (/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ t) => a + (b - a) * t;
-/** @param {any} v @param {number} lo @param {number} hi @param {number} fallback */
-function ranged(v, lo, hi, fallback) {
-	const n = typeof v === 'number' || (typeof v === 'string' && v.trim()) ? Number(v) : NaN;
-	return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
-}
-const oneOf = (/** @type {string[]} */ list, /** @type {any} */ v, /** @type {string} */ fallback) => (list.includes(v) ? v : fallback);
-
-/** Any node data (a peer's, a saved file's, the assistant's) -> settings that are safe to run. @param {any} data */
-export function cleanSettings(data) {
-	const d = data && typeof data === 'object' ? data : {};
-	return {
-		style: oneOf(STYLES, d.style, DEFAULTS.style),
-		motion: oneOf(MOTIONS, d.motion, DEFAULTS.motion),
-		direction: oneOf(DIRECTIONS, d.direction, DEFAULTS.direction),
-		order: oneOf(ORDERS, d.order, DEFAULTS.order),
-		seconds: ranged(d.seconds, 0.1, 60, DEFAULTS.seconds),
-		easing: oneOf(EASINGS, d.easing, DEFAULTS.easing),
-		size: ranged(d.size, 0.01, 5, DEFAULTS.size),
-		cubes: Math.round(ranged(d.cubes, 50, HARD_CAP, DEFAULTS.cubes)),
-		seed: Math.round(ranged(d.seed, 0, 1e6, DEFAULTS.seed)),
-		hideFirst: d.hideFirst === true
-	};
-}
-
 /** cubes one of `targets` objects may use @param {number} wanted @param {number} targets @param {boolean} small */
 export function cubeCap(wanted, targets, small) {
 	return Math.max(50, Math.min(wanted, HARD_CAP, small ? SMALL_DEVICE_CAP : HARD_CAP, Math.floor(NODE_CAP / Math.max(1, targets))));
@@ -111,8 +69,14 @@ export function ease(name, u) {
 	}
 }
 
-/** the share of the time in which the real object stands and the cubes shrink away on it @param {number} seconds */
-export const handover = (seconds) => Math.min(0.2, Math.max(0.05, 0.35 / seconds));
+/**
+ * The share of the time in which the real object stands and the cubes shrink away on it.
+ * @param {number} seconds @param {number} [takeover] seconds it should take
+ */
+export function handover(seconds, takeover = 0.35) {
+	const most = 0.2 + Math.max(0, takeover - 0.35) * 0.4;
+	return Math.min(most, Math.max(takeover < 0.35 ? 0.02 : 0.05, takeover / seconds), 0.6);
+}
 
 /**
  * Where a build stands. `built` runs 0 (nothing there) to 1 (the real object); breaking apart is the same
@@ -124,17 +88,49 @@ export function builtAt(elapsed, s) {
 	return s.direction === 'build' ? t : 1 - t;
 }
 
-/** `built` for the cubes: `move` 0..1 while they travel, then `settle` 0..1 on the real object @param {number} built @param {number} seconds */
-export function voxelPhase(built, seconds) {
-	const h = handover(seconds);
-	const at = 1 - h;
-	return built < at ? { move: built / at, settle: 0, real: false } : { move: 1, settle: clamp01((built - at) / h), real: true };
+/**
+ * The plan of a whole build along `built`: cubes travel until `moved`, colour may go on until `coloured`, at `ready` the
+ * real object stands and the cubes shrink away on it. Every cube has its own colour before `ready`, so nothing
+ * grey is ever uncovered.
+ * @param {any} s settings
+ */
+export function planOf(s) {
+	const ready = 1 - handover(s.seconds, s.takeover);
+	const grey = s.colour === 'grey to colour';
+	// all colour is there a moment before the real object, so the last cube to turn is seen turning
+	const coloured = grey ? ready - Math.min(0.1 / s.seconds, 0.03) : ready;
+	const wave = grey && s.colourMoment === 'wave after the build' ? s.waveTime * coloured : 0;
+	// a fade longer than the time there is takes the time there is
+	const fade = grey ? Math.min((s.fade ?? 0) / s.seconds, wave || coloured * 0.4) : 0;
+	return { ready, coloured, moved: coloured - (wave || fade), wave, fade, grey };
+}
+
+/**
+ * `built` for the cubes: `move` 0..1 while they travel, then `settle` 0..1 on the real object
+ * @param {number} built @param {any} s settings
+ */
+export function voxelPhase(built, s) {
+	const { ready, moved } = planOf(s);
+	return built < ready ? { move: built < moved ? built / moved : 1, settle: 0, real: false } : { move: 1, settle: clamp01((built - ready) / (1 - ready)), real: true };
+}
+
+/**
+ * How much of its own colour a cube has, 0 grey .. 1 its own. @param {number} built @param {ReturnType<typeof planOf>} plan
+ * @param {number} rank its turn to land 0..1 @param {number} share @param {number} waveRank its turn in the wave 0..1
+ */
+export function colourAt(built, plan, rank, share, waveRank) {
+	if (!plan.grey) return 1;
+	const from = plan.wave ? plan.moved + waveRank * (plan.wave - plan.fade) : (rank * (1 - share) + share) * plan.moved;
+	if (built >= plan.coloured) return 1;
+	return plan.fade > 1e-9 ? smooth(clamp01((built - from) / plan.fade)) : built >= from ? 1 : 0;
 }
 
 /** the share of the time one part needs, so neighbours overlap @param {string} order @param {number} n parts */
 export const partShare = (order, n) => (order === 'all at once' ? 1 : Math.min(1, Math.max(0.2, 1.6 / Math.max(1, n))));
 /** the same for a cube in the crowd @param {string} order */
 export const cubeShare = (order) => (order === 'all at once' ? 1 : 0.4);
+/** the person's own overlap wins; 0 = let the effect choose @param {any} s settings @param {number} auto */
+export const shareOf = (s, auto) => (s.order === 'all at once' ? 1 : s.overlap > 0 ? Math.max(0.05, s.overlap) : auto);
 
 /** how far one unit is, 0 waiting .. 1 locked @param {number} move @param {number} rank 0..1 @param {number} share */
 export const unitProgress = (move, rank, share) => clamp01((move - rank * (1 - share)) / share);
@@ -175,15 +171,19 @@ export function ranksOf(order, at, seed, jitter = 0.08) {
 
 // ---- motion ---------------------------------------------------------------------------------
 
+/** the details as 1.0.0 had them */
+const PLAIN = { distance: 1, turn: 1, swirlTurns: 0.5, curve: 1, jump: 1, kick: 0 };
+
 /**
  * One cube or part on its way. `o` = {a, b, h: its place, angle: turn left to do, s: size 0..1}.
  * @param {any} o written @param {string} motion @param {string} easing
  * @param {number} u its own progress 0..1 @param {number} move the whole build's progress 0..1
- * @param {number} a @param {number} b @param {number} h home @param {{r: number, tall: number, unit: number}} env the object's radius
- * and height, one unit's size
+ * @param {number} a @param {number} b @param {number} h home @param {{r: number, tall: number, unit: number, half?: number, look?: any}} env the object's radius
+ * and height, one unit's size, half of this one's height; `look` = the settings under Motion details
  * @param {number} r1 @param {number} r2 @param {number} r3 @param {number} r4 the unit's own four numbers 0..1
  */
 export function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r4) {
+	const { distance: D, turn: T, swirlTurns, curve: C, jump: J, kick } = env.look ?? PLAIN;
 	o.a = a;
 	o.b = b;
 	o.h = h;
@@ -198,23 +198,23 @@ export function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r
 	const turn = r1 * Math.PI * 2;
 	switch (motion) {
 		case 'rain down':
-			o.h += f * (env.tall * 0.8 + env.r * 1.2) * (1 + 0.6 * r2);
-			o.a += f * Math.cos(turn) * env.r * 0.12;
-			o.b += f * Math.sin(turn) * env.r * 0.12;
-			o.angle = f * (1 + 2 * r3);
+			o.h += f * (env.tall * 0.8 + env.r * 1.2) * (1 + 0.6 * r2) * D;
+			o.a += f * Math.cos(turn) * env.r * 0.12 * D;
+			o.b += f * Math.sin(turn) * env.r * 0.12 * D;
+			o.angle = f * (1 + 2 * r3) * T;
 			break;
 		case 'rise':
 			o.h -= f * (h + env.unit);
-			o.a += f * Math.cos(turn) * env.r * 0.5 * r2;
-			o.b += f * Math.sin(turn) * env.r * 0.5 * r2;
-			o.angle = f * (0.5 + 1.5 * r3);
+			o.a += f * Math.cos(turn) * env.r * 0.5 * r2 * D;
+			o.b += f * Math.sin(turn) * env.r * 0.5 * r2 * D;
+			o.angle = f * (0.5 + 1.5 * r3) * T;
 			break;
 		case 'swirl': {
-			const by = f * (2.4 + 1.2 * r2);
+			const by = f * (2.4 + 1.2 * r2) * (swirlTurns / 0.5);
 			const c = Math.cos(by);
 			const s = Math.sin(by);
-			const wide = 1 + f * (0.9 + 0.6 * r3);
-			const out = f * env.r * 0.5;
+			const wide = 1 + f * (0.9 + 0.6 * r3) * D;
+			const out = f * env.r * 0.5 * D;
 			o.a = (a * c - b * s) * wide + Math.cos(turn) * out;
 			o.b = (a * s + b * c) * wide + Math.sin(turn) * out;
 			o.h += f * env.tall * 0.4 * (r4 - 0.2);
@@ -224,19 +224,19 @@ export function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r
 		case 'layers': {
 			// a whole layer comes from one side, the next one from another
 			const side = Math.floor(h / Math.max(1e-6, env.unit) + 0.5) * 2.39996;
-			o.a += f * Math.cos(side) * env.r * 1.6;
-			o.b += f * Math.sin(side) * env.r * 1.6;
+			o.a += f * Math.cos(side) * env.r * 1.6 * D;
+			o.b += f * Math.sin(side) * env.r * 1.6 * D;
 			break;
 		}
 		case 'pile': {
 			// it lies on the ground around the object and jumps to its place
-			const far = env.r * (0.7 + 0.9 * Math.sqrt(r2));
+			const far = env.r * (0.7 + 0.9 * Math.sqrt(r2)) * D;
 			const pa = a * 0.4 + Math.cos(turn) * far;
 			const pb = b * 0.4 + Math.sin(turn) * far;
 			o.a = lerp(pa, a, e);
 			o.b = lerp(pb, b, e);
-			o.h = lerp(env.unit / 2, h, e) + 4 * clamp01(e) * (1 - clamp01(e)) * (env.tall * 0.3 + env.r * 0.4) * (0.6 + 0.8 * r3);
-			o.angle = f * (2 + 4 * r4);
+			o.h = lerp(env.half ?? env.unit / 2, h, e) + 4 * clamp01(e) * (1 - clamp01(e)) * (env.tall * 0.3 + env.r * 0.4) * (0.6 + 0.8 * r3) * J;
+			o.angle = f * (2 + 4 * r4) * T;
 			o.s = smooth(clamp01(move / 0.1)); // the pile is there first
 			break;
 		}
@@ -246,14 +246,15 @@ export function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r
 		default: {
 			const up = r2 * 1.5 - 0.4;
 			const flat = Math.sqrt(Math.max(0, 1 - Math.min(1, up * up)));
-			const far = env.r * (1.2 + 1.4 * r3);
-			const curve = Math.sin(Math.PI * clamp01(e)) * far * 0.25;
+			const far = env.r * (1.2 + 1.4 * r3) * D;
+			const curve = Math.sin(Math.PI * clamp01(e)) * far * 0.25 * C;
 			o.a += f * Math.cos(turn) * flat * far - Math.sin(turn) * curve;
 			o.b += f * Math.sin(turn) * flat * far + Math.cos(turn) * curve;
 			o.h += f * up * far;
-			o.angle = f * (2 + 4 * r4);
+			o.angle = f * (2 + 4 * r4) * T;
 		}
 	}
+	if (kick && u > 0.75) o.s *= 1 + kick * 0.6 * Math.sin((Math.PI * (u - 0.75)) / 0.25);
 	return o;
 }
 
@@ -318,18 +319,23 @@ export function layOut(xyz, n, up, unit) {
  * @typedef {object} Triangles
  * @property {number} count
  * @property {(i: number, out: Float64Array) => boolean} tri nine numbers of triangle i; false = skip it
+ * @property {(i: number) => number} [side] -1 when the front of triangle i is its other side
  * @property {(i: number, w0: number, w1: number, w2: number, out: number[]) => boolean} colour linear r g b at a point of
  * triangle i; false = nothing is drawn there
  */
-/** @typedef {{count: number, cell: number, centers: Float32Array, colors: Float32Array, read: number, tries: number}} Cubes */
+/**
+ * `sizes`: how many grid cells a cube is long, wide and high (absent = every cube is one cell).
+ * @typedef {{count: number, cell: number, centers: Float32Array, colors: Float32Array, sizes: Uint8Array | null, read: number, tries: number, cells: number, grid?: any}} Cubes
+ */
 
 const YIELD_EVERY = 400;
 
 /**
  * The cubes a surface fills, in small steps: `yield` between them lets the caller spread the work over frames.
  * The grid is centred on the object and always reaches past it, so no cube face lies in the object's own face.
- * More cubes than `cap`: the cubes grow until they fit.
- * @param {Triangles} src @param {{size: number, cap: number, triangles?: number}} opts @returns {Generator<void, Cubes, void>}
+ * More cubes than `cap`: the cubes grow until they fit. With a `mix` whole blocks of cells become one larger
+ * cube (blocks.js), so the grid may be finer than the cap and only what comes out is counted.
+ * @param {Triangles} src @param {{size: number, cap: number, triangles?: number, mix?: number, seed?: number, keepGrid?: boolean}} opts @returns {Generator<void, Cubes, void>}
  */
 export function* voxelize(src, opts) {
 	const cap = Math.max(1, opts.cap);
@@ -351,14 +357,20 @@ export function* voxelize(src, opts) {
 		}
 	}
 	/** @type {Cubes} */
-	const none = { count: 0, cell: opts.size, centers: new Float32Array(0), colors: new Float32Array(0), read, tries: 0 };
+	const none = { count: 0, cell: opts.size, centers: new Float32Array(0), colors: new Float32Array(0), sizes: null, read, tries: 0, cells: 0 };
 	if (!(hi[0] >= lo[0])) return none;
 	area *= stride;
 	const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-4);
-	let cell = Math.max(opts.size, span / 400, Math.sqrt(area / cap));
+	const mix = opts.mix ?? 0;
+	const most = Math.round(cap * (1 + 2 * mix));
+	let cell = Math.max(opts.size, span / 400, Math.sqrt(area / most));
 	for (let tries = 1; tries <= 40; tries++) {
-		const got = yield* fill(src, t, lo, hi, cell, cap, stride);
-		if (got) return { ...got, cell, read, tries };
+		const got = yield* fill(src, t, lo, hi, cell, most, stride, mix > 0);
+		if (got) {
+			const cells = got.count;
+			const out = mix > 0 ? yield* mergeCells(got, cell, mix, opts.seed ?? 0) : got;
+			if (out.count <= cap) return { count: out.count, centers: out.centers, colors: out.colors, sizes: out.sizes ?? null, cell, read, tries, cells, ...(opts.keepGrid ? { grid: got.grid } : {}) };
+		}
 		cell *= 1.12;
 	}
 	return none;
@@ -375,8 +387,8 @@ function areaOf(t) {
 	return 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
 }
 
-/** @param {Triangles} src @param {Float64Array} t @param {number[]} lo @param {number[]} hi @param {number} cell @param {number} cap @param {number} stride */
-function* fill(src, t, lo, hi, cell, cap, stride) {
+/** @param {Triangles} src @param {Float64Array} t @param {number[]} lo @param {number[]} hi @param {number} cell @param {number} cap @param {number} stride @param {boolean} feel also note which way the surface faces in each cell */
+function* fill(src, t, lo, hi, cell, cap, stride, feel) {
 	const n = [0, 1, 2].map((k) => Math.floor((hi[k] - lo[k]) / cell + 1e-6) + 1);
 	const org = [0, 1, 2].map((k) => (lo[k] + hi[k] - n[k] * cell) / 2);
 	/** @type {Map<number, number>} */
@@ -384,6 +396,9 @@ function* fill(src, t, lo, hi, cell, cap, stride) {
 	/** @type {number[]} */ const keys = [];
 	/** @type {number[]} */ const sum = [];
 	const rgb = [0, 0, 0];
+	/** per cell: the facing summed, the same with every facing turned to the first one's side, how many @type {number[]} */
+	const face = [];
+	const f = [0, 0, 0];
 	const step = cell * 0.5;
 	let work = 0;
 	for (let i = 0; i < src.count; i += stride) {
@@ -392,6 +407,19 @@ function* fill(src, t, lo, hi, cell, cap, stride) {
 			yield;
 		}
 		if (!src.tri(i, t)) continue;
+		if (feel) {
+			const ux = t[3] - t[0];
+			const uy = t[4] - t[1];
+			const uz = t[5] - t[2];
+			const vx = t[6] - t[0];
+			const vy = t[7] - t[1];
+			const vz = t[8] - t[2];
+			f[0] = uy * vz - uz * vy;
+			f[1] = uz * vx - ux * vz;
+			f[2] = ux * vy - uy * vx;
+			const l = (Math.hypot(f[0], f[1], f[2]) || 1) * (src.side?.(i) ?? 1);
+			for (let k = 0; k < 3; k++) f[k] /= l;
+		}
 		// walk from the corner between the two shorter edges
 		const e01 = Math.hypot(t[3] - t[0], t[4] - t[1], t[5] - t[2]);
 		const e12 = Math.hypot(t[6] - t[3], t[7] - t[4], t[8] - t[5]);
@@ -427,11 +455,20 @@ function* fill(src, t, lo, hi, cell, cap, stride) {
 					at.set(key, slot);
 					keys.push(key);
 					sum.push(0, 0, 0, 0);
+					if (feel) face.push(0, 0, 0, 0, 0, 0);
 				}
 				sum[slot * 4] += rgb[0];
 				sum[slot * 4 + 1] += rgb[1];
 				sum[slot * 4 + 2] += rgb[2];
 				sum[slot * 4 + 3]++;
+				if (feel) {
+					const at6 = slot * 6;
+					const turned = face[at6 + 3] * f[0] + face[at6 + 4] * f[1] + face[at6 + 5] * f[2] < 0 ? -1 : 1;
+					for (let k = 0; k < 3; k++) {
+						face[at6 + k] += f[k];
+						face[at6 + 3 + k] += f[k] * turned;
+					}
+				}
 			}
 			work += left / 32;
 		}
@@ -450,7 +487,20 @@ function* fill(src, t, lo, hi, cell, cap, stride) {
 		centers[i * 3 + 2] = org[2] + (iz + 0.5) * cell;
 		for (let k = 0; k < 3; k++) colors[i * 3 + k] = sum[slot * 4 + k] / sum[slot * 4 + 3];
 	});
-	return { count: sorted.length, centers, colors };
+	if (!feel) return { count: sorted.length, centers, colors, sizes: null, grid: null };
+	const faces = new Float32Array(sorted.length * 3);
+	const flat = new Uint8Array(sorted.length);
+	const where = new Int32Array(sorted.length * 3);
+	sorted.forEach(({ key, slot }, i) => {
+		const count = sum[slot * 4 + 3];
+		for (let k = 0; k < 3; k++) faces[i * 3 + k] = face[slot * 6 + k] / count;
+		// an edge or a small detail has surfaces facing several ways in one cell
+		flat[i] = Math.hypot(face[slot * 6 + 3], face[slot * 6 + 4], face[slot * 6 + 5]) / count > 0.9 ? 1 : 0;
+		where[i * 3] = key % n[0];
+		where[i * 3 + 1] = Math.floor(key / n[0]) % n[1];
+		where[i * 3 + 2] = Math.floor(key / n[0] / n[1]);
+	});
+	return { count: sorted.length, centers, colors, sizes: null, grid: { n, org, where, faces, flat } };
 }
 
 /** Run steps for about `ms`; true when done (the answer is in `job.value`). @param {{steps: Generator<any, any, any>, value: any, done: boolean}} job @param {number} ms @param {() => number} now */
@@ -521,34 +571,5 @@ export function evenRanks(ranks) {
 	const order = [...ranks.keys()].sort((x, y) => ranks[x] - ranks[y] || x - y);
 	const out = new Float32Array(n);
 	if (n > 1 && order.some((i) => ranks[i] !== ranks[0])) order.forEach((i, k) => (out[i] = k / (n - 1)));
-	return out;
-}
-
-// ---- mixes ----------------------------------------------------------------------------------
-
-/** the settings a mix keeps */
-export const MIX_KEYS = Object.keys(DEFAULTS);
-/** ready mixes, always in the window's list @type {Record<string, any>} */
-export const READY_MIXES = {
-	'Voxel storm': { ...DEFAULTS, motion: 'swirl', order: 'random', seconds: 4 },
-	'Brick by brick': { ...DEFAULTS, motion: 'layers', order: 'bottom up', seconds: 5, size: 0.2 },
-	'Out of the rubble': { ...DEFAULTS, motion: 'pile', easing: 'smooth', order: 'random', seconds: 4 },
-	Crumble: { ...DEFAULTS, motion: 'pile', direction: 'break apart', order: 'bottom up', easing: 'smooth', seconds: 2.5 },
-	'Drop in': { ...DEFAULTS, style: 'pieces', motion: 'rain down', easing: 'bounce', seconds: 4 },
-	Blueprint: { ...DEFAULTS, style: 'hologram', seconds: 5, easing: 'even' }
-};
-
-/** one node's settings as a mix @param {any} data */
-export const mixOf = (data) => cleanSettings(data);
-
-/** what storage held -> a list that is safe to show and use @param {any} raw @returns {Record<string, any>} */
-export function cleanMixes(raw) {
-	/** @type {Record<string, any>} */
-	const out = {};
-	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
-	for (const [name, mix] of Object.entries(raw).slice(0, 50)) {
-		const key = String(name).trim().slice(0, 40);
-		if (key && key !== '__proto__') out[key] = cleanSettings(mix);
-	}
 	return out;
 }

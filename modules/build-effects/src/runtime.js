@@ -26,7 +26,7 @@ export function createRuntime(api) {
 	let rooted = false;
 
 	/** @typedef {{node: any, settings: any, params: any, inputs: any, seen: Set<string>, sources: string[], byEvent: any[], wired: boolean, driven: boolean,
-	 * targets: string[], plain: string[], edge: {stamp: number} | null, high: boolean, running: string, preview: number | null, shape: string}} Row */
+	 * targets: string[], plain: string[], edge: {stamp: number} | null, high: boolean, running: string, preview: number | null, scrub: number | null, draft: any, draftEnds: number, wiredKeys: string[], shape: string}} Row */
 	/** @type {Map<string, Row>} */
 	const rows = new Map();
 	/** @typedef {{ sig: string, checked: number, reads: number, job: any, cloud: any, view: any, viewKey: string }} Show */
@@ -65,16 +65,18 @@ export function createRuntime(api) {
 			live.add(node.id);
 			let row = rows.get(node.id);
 			if (!row) {
-				row = { node, settings: core.cleanSettings(node.data), params: null, inputs: {}, seen: new Set(), sources: [], byEvent: [], wired: false, driven: false, targets: [], plain: [], edge: null, high: false, running: '', preview: null, shape: '' };
+				row = { node, settings: core.cleanSettings(node.data), params: null, inputs: {}, seen: new Set(), sources: [], byEvent: [], wired: false, driven: false, targets: [], plain: [], edge: null, high: false, running: '', preview: null, scrub: null, draft: null, draftEnds: 0, wiredKeys: [], shape: '' };
 				rows.set(node.id, row);
 			}
 			row.node = node;
+			if (row.draftEnds) endDraft(row);
 			const into = edges.filter((/** @type {any} */ e) => e.target === node.id);
 			const triggers = into.filter((/** @type {any} */ e) => e.targetHandle === 'trigger');
 			row.sources = triggers.map((/** @type {any} */ e) => e.source);
 			row.byEvent = row.sources.map((id) => byId.get(id)).filter((n) => n?.type === 'onseqevent');
 			row.wired = triggers.length > 0;
 			row.driven = into.some((/** @type {any} */ e) => e.targetHandle === 'progress');
+			row.wiredKeys = into.map((/** @type {any} */ e) => e.targetHandle).filter((/** @type {any} */ h) => core.FIELD.has(h));
 			row.plain = [];
 			let selectors = '';
 			for (const edge of edges) {
@@ -123,6 +125,19 @@ export function createRuntime(api) {
 		return out;
 	}
 
+	/** The node's settings; a wired one reads what the wire last brought. @param {Row} row */
+	function settingsOf(row) {
+		if (row.draftEnds && clock() > row.draftEnds) endDraft(row);
+		const data = { ...row.node.data, ...row.draft };
+		for (const key of row.wiredKeys) if (row.params?.[key] !== undefined) data[key] = row.params[key];
+		return core.cleanSettings(data);
+	}
+	/** @param {Row} row */
+	function endDraft(row) {
+		row.draft = null;
+		row.draftEnds = 0;
+	}
+
 	/** @param {Row} row @param {number} now */
 	function momentOf(row, now) {
 		const moments = [];
@@ -160,7 +175,7 @@ export function createRuntime(api) {
 	/** @param {string} uuid @returns {Show} */
 	function showOf(uuid) {
 		let show = shows.get(uuid);
-		if (!show) shows.set(uuid, (show = { sig: '', checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: '' }));
+		if (!show) shows.set(uuid, (show = { sig: '', ask: '', checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: '' }));
 		return show;
 	}
 	/** Make sure the object's cubes are read, or being read. @param {any} object @param {any} s @param {number} targets @param {boolean} fresh look again now */
@@ -168,16 +183,20 @@ export function createRuntime(api) {
 		const show = showOf(object.uuid);
 		const t = clock();
 		// an object that keeps changing (its parts turn) is read again less and less often
-		if (show.job || (!fresh && t - show.checked < 1500 * 2 ** Math.min(4, show.reads))) return show;
-		show.checked = t;
+		if (show.job) return show;
 		const cap = core.cubeCap(s.cubes, targets, small());
+		const ask = [s.size, cap, s.mix, s.mix ? s.seed : 0].join('|');
+		if (ask !== show.ask) show.reads = 0; // other settings are asked for: read at once
+		else if (!fresh && t - show.checked < 1500 * 2 ** Math.min(4, show.reads)) return show;
+		show.ask = ask;
+		show.checked = t;
 		object.updateWorldMatrix(true, true);
-		const sig = [s.size, cap, signatureOf(object)].join('|');
+		const sig = ask + '|' + signatureOf(object);
 		if (sig === show.sig) return show;
 		show.sig = sig;
 		show.reads++;
 		const src = trianglesOf(THREE, object, frameMatrix(THREE, object, new THREE.Matrix4()).invert());
-		show.job = { steps: core.voxelize(src, { size: s.size, cap }), done: false, value: null, ms: 0, src };
+		show.job = { steps: core.voxelize(src, { size: s.size, cap, mix: s.mix, seed: s.seed }), done: false, value: null, ms: 0, src };
 		return show;
 	}
 	/** @param {Show} show @param {number} ms */
@@ -192,7 +211,7 @@ export function createRuntime(api) {
 			// a broken mesh must not stop the frame: it gets no cubes
 			console.warn('build-effects: could not read an object', error);
 			failed = true;
-			job.value = { count: 0, cell: 1, centers: new Float32Array(0), colors: new Float32Array(0), read: 0, tries: 0 };
+			job.value = { count: 0, cell: 1, centers: new Float32Array(0), colors: new Float32Array(0), sizes: null, read: 0, tries: 0 };
 		}
 		const spent = clock() - t;
 		job.ms += spent;
@@ -251,10 +270,14 @@ export function createRuntime(api) {
 		/** @type {Map<string, any>} */
 		const objects = new Map();
 		for (const row of rows.values()) {
-			const s = (row.settings = core.cleanSettings(row.params ? { ...row.node.data, ...row.params } : row.node.data));
+			const s = (row.settings = settingsOf(row));
 			const list = objectsOf(row);
 			let state;
-			if (row.preview !== null) {
+			if (row.scrub !== null) {
+				// the window's time bar: this device only
+				const built = core.builtAt(row.scrub * s.seconds, s);
+				state = { elapsed: -3, built: built >= 1 ? null : built, running: false };
+			} else if (row.preview !== null) {
 				const elapsed = (clock() - row.preview) / 1000;
 				state = stateOf({ age: elapsed }, s, { playing: false, since: null, wired: true });
 				if (elapsed > s.seconds + 1.2) row.preview = null;
@@ -387,12 +410,51 @@ export function createRuntime(api) {
 		/** play a node on this device only @param {string} id */
 		preview(id) {
 			const row = rows.get(id);
-			if (row) row.preview = clock();
-			return !!row;
+			if (!row) return false;
+			row.scrub = null;
+			row.preview = clock();
+			return true;
+		},
+		/** hold a node at a share of its time on this device only; null lets go @param {string} id @param {number | null} at */
+		scrub(id, at) {
+			const row = rows.get(id);
+			if (!row) return false;
+			row.preview = null;
+			row.scrub = at === null ? null : core.clamp01(at);
+			return true;
+		},
+		/** settings a slider is being dragged through: shown here, sent to nobody; null when done @param {string} id @param {any} patch */
+		draft(id, patch) {
+			const row = rows.get(id);
+			if (!row) return false;
+			row.draft = patch;
+			row.draftEnds = 0;
+			return true;
+		},
+		/** the drag is over and its value was written: show the draft until the graph brings it @param {string} id */
+		settle(id) {
+			const row = rows.get(id);
+			if (row?.draft) row.draftEnds = clock() + 500;
+		},
+		/** where the preview stands, 0..1; null = none runs @param {string} id */
+		previewAt(id) {
+			const row = rows.get(id);
+			if (!row) return null;
+			if (row.scrub !== null) return row.scrub;
+			return row.preview === null ? null : Math.min(1, (clock() - row.preview) / 1000 / row.settings.seconds);
+		},
+		/** the settings in force @param {string} id */
+		settings: (id) => rows.get(id)?.settings ?? null,
+		/** the nodes that name an object @param {string} uuid @returns {string[]} */
+		nodesFor(uuid) {
+			if (stale) readGraph();
+			return [...rows.values()].filter((row) => row.plain.includes(uuid) || row.seen.has(uuid)).map((row) => row.node.id);
 		},
 		stopPreview(/** @type {string} */ id) {
 			const row = rows.get(id);
-			if (row) row.preview = null;
+			if (!row) return;
+			row.preview = null;
+			row.scrub = null;
 		},
 		targets: (/** @type {string} */ id) => {
 			const row = rows.get(id);

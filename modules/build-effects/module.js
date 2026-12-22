@@ -1,22 +1,306 @@
-// modules/build-effects/src/core.js
+// modules/build-effects/src/recipe.js
 var STYLES = ["voxels", "pieces", "hologram"];
 var MOTIONS = ["fly in", "rain down", "rise", "swirl", "layers", "pile", "grow"];
 var DIRECTIONS = ["build", "break apart"];
 var ORDERS = ["bottom up", "top down", "from the middle", "left to right", "random", "all at once"];
 var EASINGS = ["soft landing", "smooth", "snap", "bounce", "even"];
-var DEFAULTS = {
-  style: "voxels",
-  motion: "fly in",
-  direction: "build",
-  order: "bottom up",
-  seconds: 3,
-  easing: "soft landing",
-  size: 0.12,
-  cubes: 2e3,
-  seed: 1,
-  hideFirst: false
-};
+var COLOURS = ["own colours", "grey to colour"];
+var MOMENTS = ["when it lands", "wave after the build"];
 var HARD_CAP = 6e3;
+var RECIPE_NAME = "build-effects";
+var RECIPE_VERSION = 1;
+var VOX = { style: ["voxels"] };
+var MOVES = { style: ["voxels", "pieces"] };
+var GREY = { style: ["voxels"], colour: ["grey to colour"] };
+var WAVE = { ...GREY, colourMoment: ["wave after the build"] };
+var FAR = { ...MOVES, motion: ["fly in", "rain down", "rise", "swirl", "layers", "pile"] };
+var TURNS = { ...MOVES, motion: ["fly in", "rain down", "rise", "pile"] };
+var FIELDS = [
+  { key: "style", group: "Effect", label: "style", type: "choice", options: STYLES, def: "voxels", card: true, doc: "What it is built from: small cubes, its own parts, or see-through blocks." },
+  { key: "direction", group: "Effect", label: "direction", type: "choice", options: DIRECTIONS, def: "build", card: true, doc: "Build it, or the exact same backwards." },
+  { key: "motion", group: "Effect", label: "motion", type: "choice", options: MOTIONS, def: "fly in", only: MOVES, card: true, doc: "How cubes or parts reach their place." },
+  { key: "order", group: "Effect", label: "order", type: "choice", options: ORDERS, def: "bottom up", card: true, doc: "What comes first." },
+  { key: "seed", group: "Effect", label: "seed", type: "whole", min: 0, max: 1e6, to: 100, step: 1, def: 1, card: true, doc: "Another number, another shuffle." },
+  { key: "hideFirst", group: "Effect", label: "hidden until built", type: "switch", def: false, only: { direction: ["build"] }, card: true, doc: "In Play the object is not shown until the trigger fires." },
+  { key: "seconds", group: "Timing", label: "seconds", type: "number", min: 0.1, max: 60, from: 0.5, to: 20, step: 0.1, unit: "s", def: 3, card: true, doc: "How long the whole effect takes." },
+  { key: "easing", group: "Timing", label: "easing", type: "choice", options: EASINGS, def: "soft landing", card: true, doc: "How each one slows down or springs." },
+  { key: "overlap", group: "Timing", label: "overlap", type: "number", min: 0, max: 1, step: 0.05, def: 0, doc: "How many move at the same time: low is one by one, 1 is all together, 0 lets the effect choose." },
+  { key: "uneven", group: "Timing", label: "uneven start", type: "number", min: 0, max: 1, step: 0.02, def: 0.08, only: VOX, doc: "How ragged the front of the build is. The layers motion keeps it straight." },
+  { key: "takeover", group: "Timing", label: "take over", type: "number", min: 0.1, max: 3, step: 0.05, unit: "s", def: 0.35, only: VOX, doc: "How long the cubes take to shrink away on the real object at the end." },
+  { key: "size", group: "Cubes", label: "cube size", type: "number", min: 0.01, max: 5, from: 0.02, to: 1, step: 0.01, unit: "m", def: 0.12, only: VOX, card: true, doc: "Edge of a cube. With a size mix it is the smallest cube; the larger ones are 2, 3 and 4 times as big." },
+  { key: "mix", group: "Cubes", label: "size mix", type: "number", min: 0, max: 1, step: 0.05, def: 0, only: VOX, card: true, doc: "0: all cubes the same. 1: large ones fill flat areas, small ones keep edges and details." },
+  { key: "cubes", group: "Cubes", label: "most cubes", type: "whole", min: 50, max: HARD_CAP, from: 100, step: 100, def: 2e3, only: VOX, card: true, doc: "The limit for one object. With too many cubes for it they grow until they fit." },
+  { key: "flying", group: "Cubes", label: "size in flight", type: "number", min: 0.2, max: 1.5, step: 0.02, def: 0.94, only: VOX, doc: "Size on the way, 1 is the size they land with." },
+  { key: "colour", group: "Colour", label: "colour", type: "choice", options: COLOURS, def: "own colours", only: VOX, card: true, doc: "Cubes in the colours of the object, or grey first." },
+  { key: "colourMoment", group: "Colour", label: "colour moment", type: "choice", options: MOMENTS, def: "when it lands", only: GREY, card: true, doc: "Each cube as it locks, or the whole thing stands grey and colour spreads over it." },
+  { key: "greyFrom", group: "Colour", label: "darkest grey", type: "colour", def: "#6b6b6b", only: GREY, doc: "Cubes start between this and the lightest grey. Any colour works." },
+  { key: "greyTo", group: "Colour", label: "lightest grey", type: "colour", def: "#9c9c9c", only: GREY, doc: "The other end of the greys." },
+  { key: "fade", group: "Colour", label: "colour fade", type: "number", min: 0, max: 5, step: 0.05, unit: "s", def: 0.4, only: GREY, doc: "How long one cube takes from grey to its colour, inside the seconds." },
+  { key: "waveTime", group: "Colour", label: "wave time", type: "number", min: 0.05, max: 0.8, step: 0.05, def: 0.35, only: WAVE, doc: "The share of the seconds kept for the colour wave." },
+  { key: "waveOrder", group: "Colour", label: "wave order", type: "choice", options: ORDERS, def: "bottom up", only: WAVE, doc: "Where the colour starts." },
+  { key: "blockColour", group: "Colour", label: "block colour", type: "colour", def: "#3aa0ff", only: { style: ["hologram"] }, doc: "The see-through outline blocks." },
+  { key: "fillColour", group: "Colour", label: "fill colour", type: "colour", def: "#9fdcff", only: { style: ["hologram"] }, doc: "What rises inside the blocks." },
+  { key: "distance", group: "Motion details", label: "distance", type: "number", min: 0, max: 5, step: 0.05, def: 1, only: FAR, doc: "How far away they start. 1 is about the size of the object." },
+  { key: "turn", group: "Motion details", label: "tumble", type: "number", min: 0, max: 5, step: 0.05, def: 1, only: TURNS, doc: "How much each one turns on its way. 0 is not at all." },
+  { key: "swirlTurns", group: "Motion details", label: "swirl turns", type: "number", min: -5, max: 5, step: 0.1, def: 0.5, only: { ...MOVES, motion: ["swirl"] }, doc: "Turns around the object, about. Below 0 is the other way round." },
+  { key: "curve", group: "Motion details", label: "curve", type: "number", min: -3, max: 3, step: 0.1, def: 1, only: { ...MOVES, motion: ["fly in"] }, doc: "How bent the flight is. 0 is straight, below 0 bends the other way." },
+  { key: "jump", group: "Motion details", label: "jump height", type: "number", min: 0, max: 4, step: 0.1, def: 1, only: { ...MOVES, motion: ["pile"] }, doc: "How high they jump from the pile." },
+  { key: "kick", group: "Motion details", label: "landing kick", type: "number", min: 0, max: 1, step: 0.05, def: 0, only: MOVES, doc: "Each one swells for a moment just before it locks." }
+];
+var GROUPS = [...new Set(FIELDS.map((f) => f.group))];
+var FIELD = new Map(FIELDS.map((f) => [f.key, f]));
+var DEFAULTS = Object.freeze(Object.fromEntries(FIELDS.map((f) => [f.key, f.def])));
+var isHex = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
+var matters = (f, s) => !f.only || Object.entries(f.only).every(([k, list]) => list.includes(s?.[k] ?? DEFAULTS[k]));
+function allowed(f) {
+  if (f.type === "choice") return "one of " + (f.options ?? []).map((o) => '"' + o + '"').join(", ");
+  if (f.type === "switch") return "true or false";
+  if (f.type === "colour") return 'a colour like "#8a8a8a"';
+  return (f.type === "whole" ? "a whole number" : "a number") + " from " + f.min + " to " + f.max;
+}
+function shown(v) {
+  let text;
+  try {
+    text = JSON.stringify(v);
+  } catch {
+    text = void 0;
+  }
+  text ??= String(v);
+  return text.length > 40 ? text.slice(0, 37) + "..." : text;
+}
+function fits(f, v) {
+  if (f.type === "choice") return (f.options ?? []).includes(v);
+  if (f.type === "switch") return typeof v === "boolean";
+  if (f.type === "colour") return isHex(v);
+  return typeof v === "number" && Number.isFinite(v) && v >= /** @type {number} */
+  f.min && v <= /** @type {number} */
+  f.max && (f.type !== "whole" || Number.isInteger(v));
+}
+function cleanSettings(data) {
+  const d = data && typeof data === "object" ? data : {};
+  const out = {};
+  for (const f of FIELDS) {
+    let v = d[f.key];
+    if (f.type === "number" || f.type === "whole") {
+      const n = typeof v === "number" || typeof v === "string" && v.trim() ? Number(v) : NaN;
+      v = Number.isFinite(n) ? Math.min(
+        /** @type {number} */
+        f.max,
+        Math.max(
+          /** @type {number} */
+          f.min,
+          n
+        )
+      ) : f.def;
+      if (f.type === "whole") v = Math.round(v);
+    }
+    out[f.key] = fits(f, v) ? f.type === "colour" ? v.toLowerCase() : v : f.def;
+  }
+  return out;
+}
+var recipeOf = (data) => ({ recipe: RECIPE_NAME, version: RECIPE_VERSION, ...cleanSettings(data) });
+var recipeText = (data) => JSON.stringify(recipeOf(data), null, 2);
+function checkRecipe(input) {
+  let r = input;
+  if (typeof input === "string") {
+    if (input.length > 2e4) return { ok: false, reasons: ["The text is too long for a recipe."] };
+    try {
+      r = JSON.parse(input);
+    } catch {
+      return { ok: false, reasons: ["This is not a recipe: the text is not complete JSON."] };
+    }
+  }
+  if (!r || typeof r !== "object" || Array.isArray(r)) return { ok: false, reasons: ["A recipe is one JSON object, given: " + shown(r) + "."] };
+  const reasons = [];
+  if (r.recipe !== RECIPE_NAME) reasons.push("recipe: given " + shown(r.recipe) + ', allowed is "' + RECIPE_NAME + '".');
+  if (r.version !== RECIPE_VERSION) reasons.push("version: given " + shown(r.version) + ", allowed is " + RECIPE_VERSION + ".");
+  for (const key of Object.keys(r)) {
+    if (key === "recipe" || key === "version") continue;
+    const f = FIELD.get(key);
+    if (!f) {
+      const near = FIELDS.find((x) => x.key.toLowerCase() === key.toLowerCase() || x.label.replace(/ /g, "") === key.toLowerCase().replace(/[ _-]/g, ""));
+      reasons.push(shown(key) + " is not a setting." + (near ? ' Did you mean "' + near.key + '"?' : ""));
+    } else if (!fits(f, r[key])) reasons.push(key + ": given " + shown(r[key]) + ", allowed is " + allowed(f) + ".");
+  }
+  return reasons.length ? { ok: false, reasons } : { ok: true, settings: cleanSettings(r) };
+}
+var docOf = (f, full) => f.doc + (f.unit === "s" ? " In seconds." : f.unit === "m" ? " In metres." : "") + (full ? " Takes " + allowed(f) + "." : "");
+function control(f) {
+  const kind = { choice: "select", number: "range", whole: "range", switch: "toggle", colour: "color" }[f.type];
+  const row = { key: f.key, kind, group: f.group, doc: docOf(f) };
+  const label = f.label + (f.unit ? " (" + f.unit + ")" : "");
+  if (label !== f.key) row.label = label;
+  if (f.options) row.options = f.options;
+  if (kind === "range") Object.assign(row, { min: f.from ?? f.min, max: f.to ?? f.max, step: f.step });
+  if (f.only) row.showIf = f.only;
+  return row;
+}
+var cardControls = () => FIELDS.filter((f) => f.card).map(control);
+function detailControls(data) {
+  const rest = FIELDS.filter((f) => !f.card);
+  const row = (f, group) => ({ ...control(f), group, value: data?.[f.key] ?? f.def, live: true, write: (v) => ({ [f.key]: v }) });
+  return [...rest.filter((f) => matters(f, data)).map((f) => row(f, f.group)), ...rest.filter((f) => !matters(f, data)).map((f) => row(f, "Not used by this style"))];
+}
+var detailDocs = () => Object.fromEntries(FIELDS.filter((f) => !f.card).map((f) => [f.key, docOf(f, true)]));
+var READY_MIXES = Object.fromEntries(
+  Object.entries({
+    "Voxel storm": { motion: "swirl", order: "random", seconds: 4 },
+    "Brick by brick": { motion: "layers", order: "bottom up", seconds: 5, size: 0.2 },
+    "Out of the rubble": { motion: "pile", easing: "smooth", order: "random", seconds: 4 },
+    Crumble: { motion: "pile", direction: "break apart", order: "bottom up", easing: "smooth", seconds: 2.5 },
+    "Drop in": { style: "pieces", motion: "rain down", easing: "bounce", seconds: 4 },
+    Blueprint: { style: "hologram", seconds: 5, easing: "even" },
+    "Big and small": { motion: "fly in", mix: 1, size: 0.08, cubes: 3e3, seconds: 5, kick: 0.4 },
+    "Clay to colour": { motion: "rise", mix: 0.7, size: 0.08, cubes: 3e3, seconds: 6, colour: "grey to colour", colourMoment: "wave after the build", fade: 0.8, waveTime: 0.4 },
+    "Colour on touch": { motion: "rain down", easing: "bounce", order: "random", seconds: 5, colour: "grey to colour", fade: 0.5 },
+    "Slow orbit": { motion: "swirl", swirlTurns: 2, distance: 1.6, order: "from the middle", overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, colour: "grey to colour", fade: 0.8 },
+    "Turn to stone": { motion: "pile", direction: "break apart", seconds: 5, mix: 0.6, easing: "smooth", colour: "grey to colour", colourMoment: "wave after the build", waveOrder: "top down", waveTime: 0.4 },
+    "Red alert": { style: "hologram", blockColour: "#ff4a3a", fillColour: "#ffb39f", order: "from the middle", seconds: 4 }
+  }).map(([name, mix]) => [name, cleanSettings(mix)])
+);
+function cleanMixes(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [name, mix] of Object.entries(raw).slice(0, 50)) {
+    const key = String(name).trim().slice(0, 40);
+    if (key && key !== "__proto__") out[key] = cleanSettings(mix);
+  }
+  return out;
+}
+
+// modules/build-effects/src/blocks.js
+var GRID_CAP = 4e6;
+var COLOUR_STEP = 0.1;
+var SHARES = [
+  [4, 0.45],
+  [3, 0.2],
+  [2, 0.2]
+];
+var OUTSIDE = 1;
+var SURFACE = 2;
+var USED = 4;
+function* flood(state, m) {
+  const steps = [1, -1, m[0], -m[0], m[0] * m[1], -m[0] * m[1]];
+  let stack = [0];
+  state[0] |= OUTSIDE;
+  let work = 0;
+  while (stack.length) {
+    const at = (
+      /** @type {number} */
+      stack.pop()
+    );
+    if (++work % 2e4 === 0) yield;
+    for (const d of steps) {
+      const to = at + d;
+      if (to < 0 || to >= state.length || state[to]) continue;
+      state[to] |= OUTSIDE;
+      stack.push(to);
+    }
+  }
+}
+function* mergeCells(got, cell, mix, seed) {
+  const { n, org, where, faces, flat } = got.grid;
+  const m = [n[0] + 2, n[1] + 2, n[2] + 2];
+  if (m[0] * m[1] * m[2] > GRID_CAP) return { ...got, sizes: new Uint8Array(got.count * 3).fill(1) };
+  const state = new Uint8Array(m[0] * m[1] * m[2]);
+  const index = (x, y, z) => x + 1 + m[0] * (y + 1 + m[1] * (z + 1));
+  const slotAt = /* @__PURE__ */ new Map();
+  let flats = 0;
+  const seen = new Float32Array(got.count * 3);
+  for (let i = 0; i < got.count; i++) {
+    const at = index(where[i * 3], where[i * 3 + 1], where[i * 3 + 2]);
+    state[at] |= SURFACE;
+    slotAt.set(at, i);
+    flats += flat[i];
+    for (let k = 0; k < 3; k++) seen[i * 3 + k] = Math.sqrt(Math.max(0, got.colors[i * 3 + k]));
+  }
+  yield;
+  yield* flood(state, m);
+  const blocks = [];
+  const lo = [0, 0, 0];
+  const tryBlock = (size) => {
+    for (let k = 0; k < 3; k++) if (lo[k] < 0 || lo[k] + size[k] > n[k]) return null;
+    const slots = [];
+    for (let z = 0; z < size[2]; z++)
+      for (let y = 0; y < size[1]; y++)
+        for (let x = 0; x < size[0]; x++) {
+          const at = index(lo[0] + x, lo[1] + y, lo[2] + z);
+          const s = state[at];
+          if (s & (USED | OUTSIDE)) return null;
+          if (!(s & SURFACE)) continue;
+          const slot = (
+            /** @type {number} */
+            slotAt.get(at)
+          );
+          if (!flat[slot]) return null;
+          slots.push(slot);
+        }
+    if (!slots.length) return null;
+    const mean = [0, 0, 0];
+    for (const slot of slots) for (let k = 0; k < 3; k++) mean[k] += seen[slot * 3 + k] / slots.length;
+    for (const slot of slots) for (let k = 0; k < 3; k++) if (Math.abs(seen[slot * 3 + k] - mean[k]) > COLOUR_STEP) return null;
+    for (const slot of slots)
+      for (let k = 0; k < 3; k++)
+        for (const d of [-1, 1]) {
+          const c = [where[slot * 3], where[slot * 3 + 1], where[slot * 3 + 2]];
+          c[k] += d;
+          if (c[k] < lo[k] || c[k] >= lo[k] + size[k]) continue;
+          if (state[index(c[0], c[1], c[2])] & SURFACE) continue;
+          const f = [faces[slot * 3], faces[slot * 3 + 1], faces[slot * 3 + 2]];
+          if (Math.hypot(f[0], f[1], f[2]) < 0.5 || f[k] * d > 0.35) return null;
+        }
+    return slots;
+  };
+  for (const [edge, share] of SHARES) {
+    let left = Math.round(flats * share * mix);
+    if (left < edge * edge) continue;
+    const turns = [...Array(got.count).keys()].filter((i) => flat[i]).map((i) => ({ i, r: hash01(seed, i, 20 + edge) }));
+    turns.sort((x, y) => x.r - y.r || x.i - y.i);
+    let work = 0;
+    for (const { i } of turns) {
+      if (left < edge * edge) break;
+      if (++work % 60 === 0) yield;
+      const c = [where[i * 3], where[i * 3 + 1], where[i * 3 + 2]];
+      if (state[index(c[0], c[1], c[2])] & USED) continue;
+      let found = null;
+      for (let thick = edge; thick >= 1 && !found; thick--)
+        for (let axis = 0; axis < (thick === edge ? 1 : 3) && !found; axis++) {
+          const size = [edge, edge, edge];
+          size[axis] = thick;
+          for (let corner = 0; corner < 8 && !found; corner++) {
+            const turn = corner ^ Math.floor(hash01(seed, i, 30) * 8);
+            for (let k = 0; k < 3; k++) lo[k] = c[k] - (turn & 1 << k ? size[k] - 1 : 0);
+            const slots = tryBlock(size);
+            if (slots && slots.length >= edge * edge) found = { at: [...lo], size, slots };
+          }
+        }
+      if (!found) continue;
+      blocks.push(found);
+      left -= found.slots.length;
+      for (let z = 0; z < found.size[2]; z++)
+        for (let y = 0; y < found.size[1]; y++)
+          for (let x = 0; x < found.size[0]; x++) state[index(found.at[0] + x, found.at[1] + y, found.at[2] + z)] |= USED;
+    }
+  }
+  for (let i = 0; i < got.count; i++) {
+    const c = [where[i * 3], where[i * 3 + 1], where[i * 3 + 2]];
+    if (!(state[index(c[0], c[1], c[2])] & USED)) blocks.push({ at: c, size: [1, 1, 1], slots: [i] });
+  }
+  blocks.sort((x, y) => x.at[2] - y.at[2] || x.at[1] - y.at[1] || x.at[0] - y.at[0]);
+  const centers = new Float32Array(blocks.length * 3);
+  const colors = new Float32Array(blocks.length * 3);
+  const sizes = new Uint8Array(blocks.length * 3);
+  blocks.forEach(({ at, size, slots }, i) => {
+    for (let k = 0; k < 3; k++) {
+      centers[i * 3 + k] = org[k] + (at[k] + size[k] / 2) * cell;
+      sizes[i * 3 + k] = size[k];
+      for (const slot of slots) colors[i * 3 + k] += got.colors[slot * 3 + k] / slots.length;
+    }
+  });
+  return { ...got, count: blocks.length, centers, colors, sizes };
+}
+
+// modules/build-effects/src/core.js
 var SMALL_DEVICE_CAP = 1500;
 var NODE_CAP = 8e3;
 var TRIANGLE_CAP = 6e4;
@@ -24,26 +308,6 @@ var PIECE_CAP = 300;
 var clamp01 = (v) => v < 0 ? 0 : v > 1 ? 1 : v;
 var smooth = (v) => v * v * (3 - 2 * v);
 var lerp = (a, b, t) => a + (b - a) * t;
-function ranged(v, lo, hi, fallback) {
-  const n = typeof v === "number" || typeof v === "string" && v.trim() ? Number(v) : NaN;
-  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : fallback;
-}
-var oneOf = (list, v, fallback) => list.includes(v) ? v : fallback;
-function cleanSettings(data) {
-  const d = data && typeof data === "object" ? data : {};
-  return {
-    style: oneOf(STYLES, d.style, DEFAULTS.style),
-    motion: oneOf(MOTIONS, d.motion, DEFAULTS.motion),
-    direction: oneOf(DIRECTIONS, d.direction, DEFAULTS.direction),
-    order: oneOf(ORDERS, d.order, DEFAULTS.order),
-    seconds: ranged(d.seconds, 0.1, 60, DEFAULTS.seconds),
-    easing: oneOf(EASINGS, d.easing, DEFAULTS.easing),
-    size: ranged(d.size, 0.01, 5, DEFAULTS.size),
-    cubes: Math.round(ranged(d.cubes, 50, HARD_CAP, DEFAULTS.cubes)),
-    seed: Math.round(ranged(d.seed, 0, 1e6, DEFAULTS.seed)),
-    hideFirst: d.hideFirst === true
-  };
-}
 function cubeCap(wanted, targets, small) {
   return Math.max(50, Math.min(wanted, HARD_CAP, small ? SMALL_DEVICE_CAP : HARD_CAP, Math.floor(NODE_CAP / Math.max(1, targets))));
 }
@@ -84,18 +348,35 @@ function ease(name, u) {
     }
   }
 }
-var handover = (seconds) => Math.min(0.2, Math.max(0.05, 0.35 / seconds));
+function handover(seconds, takeover = 0.35) {
+  const most = 0.2 + Math.max(0, takeover - 0.35) * 0.4;
+  return Math.min(most, Math.max(takeover < 0.35 ? 0.02 : 0.05, takeover / seconds), 0.6);
+}
 function builtAt(elapsed, s) {
   const t = clamp01(elapsed / s.seconds);
   return s.direction === "build" ? t : 1 - t;
 }
-function voxelPhase(built, seconds) {
-  const h = handover(seconds);
-  const at = 1 - h;
-  return built < at ? { move: built / at, settle: 0, real: false } : { move: 1, settle: clamp01((built - at) / h), real: true };
+function planOf(s) {
+  const ready = 1 - handover(s.seconds, s.takeover);
+  const grey = s.colour === "grey to colour";
+  const coloured = grey ? ready - Math.min(0.1 / s.seconds, 0.03) : ready;
+  const wave = grey && s.colourMoment === "wave after the build" ? s.waveTime * coloured : 0;
+  const fade = grey ? Math.min((s.fade ?? 0) / s.seconds, wave || coloured * 0.4) : 0;
+  return { ready, coloured, moved: coloured - (wave || fade), wave, fade, grey };
+}
+function voxelPhase(built, s) {
+  const { ready, moved } = planOf(s);
+  return built < ready ? { move: built < moved ? built / moved : 1, settle: 0, real: false } : { move: 1, settle: clamp01((built - ready) / (1 - ready)), real: true };
+}
+function colourAt(built, plan, rank, share, waveRank) {
+  if (!plan.grey) return 1;
+  const from = plan.wave ? plan.moved + waveRank * (plan.wave - plan.fade) : (rank * (1 - share) + share) * plan.moved;
+  if (built >= plan.coloured) return 1;
+  return plan.fade > 1e-9 ? smooth(clamp01((built - from) / plan.fade)) : built >= from ? 1 : 0;
 }
 var partShare = (order, n) => order === "all at once" ? 1 : Math.min(1, Math.max(0.2, 1.6 / Math.max(1, n)));
 var cubeShare = (order) => order === "all at once" ? 1 : 0.4;
+var shareOf = (s, auto) => s.order === "all at once" ? 1 : s.overlap > 0 ? Math.max(0.05, s.overlap) : auto;
 var unitProgress = (move, rank, share) => clamp01((move - rank * (1 - share)) / share);
 function ranksOf(order, at, seed, jitter = 0.08) {
   const n = at.count;
@@ -118,7 +399,9 @@ function ranksOf(order, at, seed, jitter = 0.08) {
   }
   return out;
 }
+var PLAIN = { distance: 1, turn: 1, swirlTurns: 0.5, curve: 1, jump: 1, kick: 0 };
 function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r4) {
+  const { distance: D, turn: T, swirlTurns, curve: C, jump: J, kick } = env.look ?? PLAIN;
   o.a = a;
   o.b = b;
   o.h = h;
@@ -133,23 +416,23 @@ function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r4) {
   const turn = r1 * Math.PI * 2;
   switch (motion) {
     case "rain down":
-      o.h += f * (env.tall * 0.8 + env.r * 1.2) * (1 + 0.6 * r2);
-      o.a += f * Math.cos(turn) * env.r * 0.12;
-      o.b += f * Math.sin(turn) * env.r * 0.12;
-      o.angle = f * (1 + 2 * r3);
+      o.h += f * (env.tall * 0.8 + env.r * 1.2) * (1 + 0.6 * r2) * D;
+      o.a += f * Math.cos(turn) * env.r * 0.12 * D;
+      o.b += f * Math.sin(turn) * env.r * 0.12 * D;
+      o.angle = f * (1 + 2 * r3) * T;
       break;
     case "rise":
       o.h -= f * (h + env.unit);
-      o.a += f * Math.cos(turn) * env.r * 0.5 * r2;
-      o.b += f * Math.sin(turn) * env.r * 0.5 * r2;
-      o.angle = f * (0.5 + 1.5 * r3);
+      o.a += f * Math.cos(turn) * env.r * 0.5 * r2 * D;
+      o.b += f * Math.sin(turn) * env.r * 0.5 * r2 * D;
+      o.angle = f * (0.5 + 1.5 * r3) * T;
       break;
     case "swirl": {
-      const by = f * (2.4 + 1.2 * r2);
+      const by = f * (2.4 + 1.2 * r2) * (swirlTurns / 0.5);
       const c = Math.cos(by);
       const s = Math.sin(by);
-      const wide = 1 + f * (0.9 + 0.6 * r3);
-      const out = f * env.r * 0.5;
+      const wide = 1 + f * (0.9 + 0.6 * r3) * D;
+      const out = f * env.r * 0.5 * D;
       o.a = (a * c - b * s) * wide + Math.cos(turn) * out;
       o.b = (a * s + b * c) * wide + Math.sin(turn) * out;
       o.h += f * env.tall * 0.4 * (r4 - 0.2);
@@ -158,18 +441,18 @@ function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r4) {
     }
     case "layers": {
       const side = Math.floor(h / Math.max(1e-6, env.unit) + 0.5) * 2.39996;
-      o.a += f * Math.cos(side) * env.r * 1.6;
-      o.b += f * Math.sin(side) * env.r * 1.6;
+      o.a += f * Math.cos(side) * env.r * 1.6 * D;
+      o.b += f * Math.sin(side) * env.r * 1.6 * D;
       break;
     }
     case "pile": {
-      const far = env.r * (0.7 + 0.9 * Math.sqrt(r2));
+      const far = env.r * (0.7 + 0.9 * Math.sqrt(r2)) * D;
       const pa = a * 0.4 + Math.cos(turn) * far;
       const pb = b * 0.4 + Math.sin(turn) * far;
       o.a = lerp(pa, a, e);
       o.b = lerp(pb, b, e);
-      o.h = lerp(env.unit / 2, h, e) + 4 * clamp01(e) * (1 - clamp01(e)) * (env.tall * 0.3 + env.r * 0.4) * (0.6 + 0.8 * r3);
-      o.angle = f * (2 + 4 * r4);
+      o.h = lerp(env.half ?? env.unit / 2, h, e) + 4 * clamp01(e) * (1 - clamp01(e)) * (env.tall * 0.3 + env.r * 0.4) * (0.6 + 0.8 * r3) * J;
+      o.angle = f * (2 + 4 * r4) * T;
       o.s = smooth(clamp01(move / 0.1));
       break;
     }
@@ -179,14 +462,15 @@ function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r4) {
     default: {
       const up = r2 * 1.5 - 0.4;
       const flat = Math.sqrt(Math.max(0, 1 - Math.min(1, up * up)));
-      const far = env.r * (1.2 + 1.4 * r3);
-      const curve = Math.sin(Math.PI * clamp01(e)) * far * 0.25;
+      const far = env.r * (1.2 + 1.4 * r3) * D;
+      const curve = Math.sin(Math.PI * clamp01(e)) * far * 0.25 * C;
       o.a += f * Math.cos(turn) * flat * far - Math.sin(turn) * curve;
       o.b += f * Math.sin(turn) * flat * far + Math.cos(turn) * curve;
       o.h += f * up * far;
-      o.angle = f * (2 + 4 * r4);
+      o.angle = f * (2 + 4 * r4) * T;
     }
   }
+  if (kick && u > 0.75) o.s *= 1 + kick * 0.6 * Math.sin(Math.PI * (u - 0.75) / 0.25);
   return o;
 }
 var settleSize = (settle, r) => 1 - smooth(clamp01((settle - 0.4 * r) / 0.6));
@@ -255,14 +539,20 @@ function* voxelize(src, opts) {
       if (t[k] > hi[k % 3]) hi[k % 3] = t[k];
     }
   }
-  const none = { count: 0, cell: opts.size, centers: new Float32Array(0), colors: new Float32Array(0), read, tries: 0 };
+  const none = { count: 0, cell: opts.size, centers: new Float32Array(0), colors: new Float32Array(0), sizes: null, read, tries: 0, cells: 0 };
   if (!(hi[0] >= lo[0])) return none;
   area *= stride;
   const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-4);
-  let cell = Math.max(opts.size, span / 400, Math.sqrt(area / cap));
+  const mix = opts.mix ?? 0;
+  const most = Math.round(cap * (1 + 2 * mix));
+  let cell = Math.max(opts.size, span / 400, Math.sqrt(area / most));
   for (let tries = 1; tries <= 40; tries++) {
-    const got = yield* fill(src, t, lo, hi, cell, cap, stride);
-    if (got) return { ...got, cell, read, tries };
+    const got = yield* fill(src, t, lo, hi, cell, most, stride, mix > 0);
+    if (got) {
+      const cells = got.count;
+      const out = mix > 0 ? yield* mergeCells(got, cell, mix, opts.seed ?? 0) : got;
+      if (out.count <= cap) return { count: out.count, centers: out.centers, colors: out.colors, sizes: out.sizes ?? null, cell, read, tries, cells, ...opts.keepGrid ? { grid: got.grid } : {} };
+    }
     cell *= 1.12;
   }
   return none;
@@ -276,13 +566,15 @@ function areaOf(t) {
   const vz = t[8] - t[2];
   return 0.5 * Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
 }
-function* fill(src, t, lo, hi, cell, cap, stride) {
+function* fill(src, t, lo, hi, cell, cap, stride, feel) {
   const n = [0, 1, 2].map((k) => Math.floor((hi[k] - lo[k]) / cell + 1e-6) + 1);
   const org = [0, 1, 2].map((k) => (lo[k] + hi[k] - n[k] * cell) / 2);
   const at = /* @__PURE__ */ new Map();
   const keys = [];
   const sum = [];
   const rgb = [0, 0, 0];
+  const face = [];
+  const f = [0, 0, 0];
   const step = cell * 0.5;
   let work = 0;
   for (let i = 0; i < src.count; i += stride) {
@@ -291,6 +583,19 @@ function* fill(src, t, lo, hi, cell, cap, stride) {
       yield;
     }
     if (!src.tri(i, t)) continue;
+    if (feel) {
+      const ux = t[3] - t[0];
+      const uy = t[4] - t[1];
+      const uz = t[5] - t[2];
+      const vx = t[6] - t[0];
+      const vy = t[7] - t[1];
+      const vz = t[8] - t[2];
+      f[0] = uy * vz - uz * vy;
+      f[1] = uz * vx - ux * vz;
+      f[2] = ux * vy - uy * vx;
+      const l = (Math.hypot(f[0], f[1], f[2]) || 1) * (src.side?.(i) ?? 1);
+      for (let k = 0; k < 3; k++) f[k] /= l;
+    }
     const e01 = Math.hypot(t[3] - t[0], t[4] - t[1], t[5] - t[2]);
     const e12 = Math.hypot(t[6] - t[3], t[7] - t[4], t[8] - t[5]);
     const e20 = Math.hypot(t[0] - t[6], t[1] - t[7], t[2] - t[8]);
@@ -325,11 +630,20 @@ function* fill(src, t, lo, hi, cell, cap, stride) {
           at.set(key, slot);
           keys.push(key);
           sum.push(0, 0, 0, 0);
+          if (feel) face.push(0, 0, 0, 0, 0, 0);
         }
         sum[slot * 4] += rgb[0];
         sum[slot * 4 + 1] += rgb[1];
         sum[slot * 4 + 2] += rgb[2];
         sum[slot * 4 + 3]++;
+        if (feel) {
+          const at6 = slot * 6;
+          const turned = face[at6 + 3] * f[0] + face[at6 + 4] * f[1] + face[at6 + 5] * f[2] < 0 ? -1 : 1;
+          for (let k = 0; k < 3; k++) {
+            face[at6 + k] += f[k];
+            face[at6 + 3 + k] += f[k] * turned;
+          }
+        }
       }
       work += left / 32;
     }
@@ -347,7 +661,19 @@ function* fill(src, t, lo, hi, cell, cap, stride) {
     centers[i * 3 + 2] = org[2] + (iz + 0.5) * cell;
     for (let k = 0; k < 3; k++) colors[i * 3 + k] = sum[slot * 4 + k] / sum[slot * 4 + 3];
   });
-  return { count: sorted.length, centers, colors };
+  if (!feel) return { count: sorted.length, centers, colors, sizes: null, grid: null };
+  const faces = new Float32Array(sorted.length * 3);
+  const flat = new Uint8Array(sorted.length);
+  const where = new Int32Array(sorted.length * 3);
+  sorted.forEach(({ key, slot }, i) => {
+    const count = sum[slot * 4 + 3];
+    for (let k = 0; k < 3; k++) faces[i * 3 + k] = face[slot * 6 + k] / count;
+    flat[i] = Math.hypot(face[slot * 6 + 3], face[slot * 6 + 4], face[slot * 6 + 5]) / count > 0.9 ? 1 : 0;
+    where[i * 3] = key % n[0];
+    where[i * 3 + 1] = Math.floor(key / n[0]) % n[1];
+    where[i * 3 + 2] = Math.floor(key / n[0] / n[1]);
+  });
+  return { count: sorted.length, centers, colors, sizes: null, grid: { n, org, where, faces, flat } };
 }
 function advance(job, ms, now) {
   const until = now() + ms;
@@ -395,25 +721,6 @@ function evenRanks(ranks) {
   const order = [...ranks.keys()].sort((x, y) => ranks[x] - ranks[y] || x - y);
   const out = new Float32Array(n);
   if (n > 1 && order.some((i) => ranks[i] !== ranks[0])) order.forEach((i, k) => out[i] = k / (n - 1));
-  return out;
-}
-var MIX_KEYS = Object.keys(DEFAULTS);
-var READY_MIXES = {
-  "Voxel storm": { ...DEFAULTS, motion: "swirl", order: "random", seconds: 4 },
-  "Brick by brick": { ...DEFAULTS, motion: "layers", order: "bottom up", seconds: 5, size: 0.2 },
-  "Out of the rubble": { ...DEFAULTS, motion: "pile", easing: "smooth", order: "random", seconds: 4 },
-  Crumble: { ...DEFAULTS, motion: "pile", direction: "break apart", order: "bottom up", easing: "smooth", seconds: 2.5 },
-  "Drop in": { ...DEFAULTS, style: "pieces", motion: "rain down", easing: "bounce", seconds: 4 },
-  Blueprint: { ...DEFAULTS, style: "hologram", seconds: 5, easing: "even" }
-};
-var mixOf = (data) => cleanSettings(data);
-function cleanMixes(raw) {
-  const out = {};
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
-  for (const [name, mix] of Object.entries(raw).slice(0, 50)) {
-    const key = String(name).trim().slice(0, 40);
-    if (key && key !== "__proto__") out[key] = cleanSettings(mix);
-  }
   return out;
 }
 
@@ -518,7 +825,7 @@ function createStage(api) {
 
 // modules/build-effects/src/surface.js
 var TEXTURE_SIZE = 256;
-var GREY = [0.6, 0.6, 0.62];
+var GREY2 = [0.6, 0.6, 0.62];
 var linear = (c) => c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 var pixelCache = /* @__PURE__ */ new WeakMap();
 function readTexture(texture) {
@@ -565,7 +872,7 @@ function wrap(v, mode) {
 }
 function paintOf(material) {
   const m = material ?? {};
-  const base = m.color?.isColor ? [m.color.r, m.color.g, m.color.b] : [...GREY];
+  const base = m.color?.isColor ? [m.color.r, m.color.g, m.color.b] : [...GREY2];
   const k = m.emissive?.isColor && !m.emissiveMap ? m.emissiveIntensity ?? 1 : 0;
   const glow = k ? [m.emissive.r * k, m.emissive.g * k, m.emissive.b * k] : null;
   const map = m.map?.isTexture ? m.map : null;
@@ -636,6 +943,8 @@ function trianglesOf(THREE, root, toLocal) {
       to: total + each * copies,
       world: new THREE.Matrix4().multiplyMatrices(toLocal, mesh.matrixWorld),
       paints: materials.map(paintOf),
+      // a mirrored object turns its triangles round; a material may show only their back
+      turned: (mesh.matrixWorld.determinant() < 0 ? -1 : 1) * (materials[0]?.side === THREE.BackSide ? -1 : 1),
       groups: Array.isArray(mesh.material) ? mesh.geometry.groups : null,
       bends: !!(mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length && mesh.geometry.morphAttributes?.position),
       colors: mesh.geometry.attributes.color ?? null,
@@ -695,6 +1004,7 @@ function trianglesOf(THREE, root, toLocal) {
     roughness: seen ? Math.max(0.25, rough / seen) : 0.7,
     metalness: seen ? metal / seen : 0,
     shadow,
+    side: (i) => partOf(i)?.turned ?? 1,
     tri(i, out) {
       const p = partOf(i);
       if (!p) return false;
@@ -783,7 +1093,12 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
   const plan = layOut(cloud.centers, n, localUp(THREE, frame), cloud.cell);
   const { a, b, h, env, A, B, U, origin } = plan;
   const layered = s.motion === "layers" && s.order !== "random";
-  const ranks = ranksOf(s.order, plan, s.seed, layered ? 0 : 0.08);
+  const ranks = ranksOf(s.order, plan, s.seed, layered ? 0 : s.uneven);
+  const steps = planOf(s);
+  const waveRanks = steps.wave ? ranksOf(s.waveOrder, plan, s.seed, 0.06) : ranks;
+  const { sizes } = cloud;
+  const tall = [0, 1, 2].reduce((best, k) => Math.abs(U[k]) > Math.abs(U[best]) ? k : best, 0);
+  env.look = s;
   const rnd = new Float32Array(n * 4);
   const axes = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
@@ -808,24 +1123,40 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     const k = 0.93 + 0.14 * hash01(s.seed, i, 7);
     mesh.setColorAt(i, color.setRGB(cloud.colors[i * 3] * k, cloud.colors[i * 3 + 1] * k, cloud.colors[i * 3 + 2] * k));
   }
+  const own = steps.grey && n ? Float32Array.from(mesh.instanceColor.array) : null;
+  const grey = own ? new Float32Array(n * 3) : null;
+  const tinted = own ? new Float64Array(n).fill(1) : null;
+  if (own && grey) {
+    const dark = new THREE.Color(s.greyFrom);
+    const light = new THREE.Color(s.greyTo);
+    dark.convertLinearToSRGB();
+    light.convertLinearToSRGB();
+    for (let i = 0; i < n; i++) color.copy(dark).lerp(light, hash01(s.seed, i, 10)).convertSRGBToLinear().toArray(grey, i * 3);
+    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  }
+  mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.visible = false;
   parent.add(mesh);
-  const share = cubeShare(s.order);
+  const share = shareOf(s, cubeShare(s.order));
   const o = { a: 0, b: 0, h: 0, angle: 0, s: 1 };
   let drawnAt = -1;
   function place(built) {
-    const phase = voxelPhase(built, s.seconds);
+    const phase = voxelPhase(built, s);
     const m = mesh.instanceMatrix.array;
     for (let i = 0; i < n; i++) {
       const u = calm ? 1 : unitProgress(phase.move, ranks[i], share);
+      if (sizes) env.half = cloud.cell * sizes[i * 3 + tall] / 2;
       moveUnit(o, s.motion, s.easing, u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
       let size = o.s;
       if (phase.settle > 0 && !calm) size *= settleSize(phase.settle, rnd[i * 4]);
-      size *= cloud.cell * (u < 1 ? 0.94 : 1);
+      size *= cloud.cell * (u < 1 ? s.flying : 1);
       const x = origin[0] + A[0] * o.a + B[0] * o.b + U[0] * o.h;
       const y = origin[1] + A[1] * o.a + B[1] * o.b + U[1] * o.h;
       const z = origin[2] + A[2] * o.a + B[2] * o.b + U[2] * o.h;
       const at = i * 16;
+      const sx = sizes ? size * sizes[i * 3] : size;
+      const sy = sizes ? size * sizes[i * 3 + 1] : size;
+      const sz = sizes ? size * sizes[i * 3 + 2] : size;
       if (o.angle) {
         const ax = axes[i * 3];
         const ay = axes[i * 3 + 1];
@@ -833,17 +1164,19 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
         const c = Math.cos(o.angle);
         const sn = Math.sin(o.angle);
         const t = 1 - c;
-        m[at] = (t * ax * ax + c) * size;
-        m[at + 1] = (t * ax * ay + sn * az) * size;
-        m[at + 2] = (t * ax * az - sn * ay) * size;
-        m[at + 4] = (t * ax * ay - sn * az) * size;
-        m[at + 5] = (t * ay * ay + c) * size;
-        m[at + 6] = (t * ay * az + sn * ax) * size;
-        m[at + 8] = (t * ax * az + sn * ay) * size;
-        m[at + 9] = (t * ay * az - sn * ax) * size;
-        m[at + 10] = (t * az * az + c) * size;
+        m[at] = (t * ax * ax + c) * sx;
+        m[at + 1] = (t * ax * ay + sn * az) * sx;
+        m[at + 2] = (t * ax * az - sn * ay) * sx;
+        m[at + 4] = (t * ax * ay - sn * az) * sy;
+        m[at + 5] = (t * ay * ay + c) * sy;
+        m[at + 6] = (t * ay * az + sn * ax) * sy;
+        m[at + 8] = (t * ax * az + sn * ay) * sz;
+        m[at + 9] = (t * ay * az - sn * ax) * sz;
+        m[at + 10] = (t * az * az + c) * sz;
       } else {
-        m[at] = m[at + 5] = m[at + 10] = size;
+        m[at] = sx;
+        m[at + 5] = sy;
+        m[at + 10] = sz;
         m[at + 1] = m[at + 2] = m[at + 4] = m[at + 6] = m[at + 8] = m[at + 9] = 0;
       }
       m[at + 3] = m[at + 7] = m[at + 11] = 0;
@@ -854,11 +1187,24 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     }
     mesh.instanceMatrix.needsUpdate = true;
   }
+  function tint(built) {
+    if (!own || !grey || !tinted) return;
+    const c = mesh.instanceColor.array;
+    let changed = false;
+    for (let i = 0; i < n; i++) {
+      const k = colourAt(built, steps, ranks[i], share, waveRanks[i]);
+      if (k === tinted[i]) continue;
+      tinted[i] = k;
+      changed = true;
+      for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 ? own[j] : grey[j] + (own[j] - grey[j]) * k;
+    }
+    if (changed) mesh.instanceColor.needsUpdate = true;
+  }
   return {
     cubes: n,
     calls: 1,
     show(built) {
-      const phase = voxelPhase(built, s.seconds);
+      const phase = voxelPhase(built, s);
       if (!n) return built >= 0.5 ? NOTHING : hideAll(object);
       mesh.visible = true;
       frameMatrix(THREE, object, mesh.matrix);
@@ -867,6 +1213,7 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
         if (drawnAt < 0) place(0);
         material.opacity = phase.real ? 1 - phase.settle : phase.move;
       } else if (drawnAt !== built) place(built);
+      if (drawnAt !== built) tint(built);
       drawnAt = built;
       return phase.real ? NOTHING : hideAll(object);
     },
@@ -939,12 +1286,13 @@ function partPlan(THREE, object, s) {
     parts: parts.map((p) => ({ box: p.box, refs: p.parts.flatMap((n) => refsOf(n, [])) })),
     plan,
     ranks: evenRanks(ranksOf(s.order, plan, s.seed, 0)),
-    share: partShare(s.order, parts.length)
+    share: shareOf(s, partShare(s.order, parts.length))
   };
 }
 function pieceView(THREE, _parent, object, s, _cloud, calm) {
   const { parts, plan, ranks, share } = partPlan(THREE, object, s);
   const { a, b, h, env, A, B, U, origin } = plan;
+  env.look = s;
   const frame = new THREE.Matrix4();
   const back = new THREE.Matrix4();
   const move = new THREE.Matrix4();
@@ -1016,8 +1364,8 @@ function hologramView(THREE, parent, object, s) {
   mesh.raycast = () => {
   };
   mesh.renderOrder = 5;
-  const shell = new THREE.Color(3842303);
-  const fill2 = new THREE.Color(10476799);
+  const shell = new THREE.Color(s.blockColour);
+  const fill2 = new THREE.Color(s.fillColour);
   for (let i = 0; i < n; i++) {
     mesh.setColorAt(i * 2, shell);
     mesh.setColorAt(i * 2 + 1, fill2);
@@ -1149,16 +1497,18 @@ function createRuntime(api) {
       live2.add(node.id);
       let row = rows2.get(node.id);
       if (!row) {
-        row = { node, settings: cleanSettings(node.data), params: null, inputs: {}, seen: /* @__PURE__ */ new Set(), sources: [], byEvent: [], wired: false, driven: false, targets: [], plain: [], edge: null, high: false, running: "", preview: null, shape: "" };
+        row = { node, settings: cleanSettings(node.data), params: null, inputs: {}, seen: /* @__PURE__ */ new Set(), sources: [], byEvent: [], wired: false, driven: false, targets: [], plain: [], edge: null, high: false, running: "", preview: null, scrub: null, draft: null, draftEnds: 0, wiredKeys: [], shape: "" };
         rows2.set(node.id, row);
       }
       row.node = node;
+      if (row.draftEnds) endDraft(row);
       const into = edges.filter((e) => e.target === node.id);
       const triggers = into.filter((e) => e.targetHandle === "trigger");
       row.sources = triggers.map((e) => e.source);
       row.byEvent = row.sources.map((id) => byId.get(id)).filter((n) => n?.type === "onseqevent");
       row.wired = triggers.length > 0;
       row.driven = into.some((e) => e.targetHandle === "progress");
+      row.wiredKeys = into.map((e) => e.targetHandle).filter((h) => FIELD.has(h));
       row.plain = [];
       let selectors = "";
       for (const edge of edges) {
@@ -1202,6 +1552,16 @@ function createRuntime(api) {
     }
     return out;
   }
+  function settingsOf(row) {
+    if (row.draftEnds && clock() > row.draftEnds) endDraft(row);
+    const data = { ...row.node.data, ...row.draft };
+    for (const key of row.wiredKeys) if (row.params?.[key] !== void 0) data[key] = row.params[key];
+    return cleanSettings(data);
+  }
+  function endDraft(row) {
+    row.draft = null;
+    row.draftEnds = 0;
+  }
   function momentOf(row, now) {
     const moments = [];
     for (const id of row.sources) {
@@ -1232,22 +1592,26 @@ function createRuntime(api) {
   }
   function showOf(uuid) {
     let show = shows.get(uuid);
-    if (!show) shows.set(uuid, show = { sig: "", checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: "" });
+    if (!show) shows.set(uuid, show = { sig: "", ask: "", checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: "" });
     return show;
   }
   function prepare(object, s, targets, fresh) {
     const show = showOf(object.uuid);
     const t = clock();
-    if (show.job || !fresh && t - show.checked < 1500 * 2 ** Math.min(4, show.reads)) return show;
-    show.checked = t;
+    if (show.job) return show;
     const cap = cubeCap(s.cubes, targets, small());
+    const ask = [s.size, cap, s.mix, s.mix ? s.seed : 0].join("|");
+    if (ask !== show.ask) show.reads = 0;
+    else if (!fresh && t - show.checked < 1500 * 2 ** Math.min(4, show.reads)) return show;
+    show.ask = ask;
+    show.checked = t;
     object.updateWorldMatrix(true, true);
-    const sig = [s.size, cap, signatureOf(object)].join("|");
+    const sig = ask + "|" + signatureOf(object);
     if (sig === show.sig) return show;
     show.sig = sig;
     show.reads++;
     const src = trianglesOf(THREE, object, frameMatrix(THREE, object, new THREE.Matrix4()).invert());
-    show.job = { steps: voxelize(src, { size: s.size, cap }), done: false, value: null, ms: 0, src };
+    show.job = { steps: voxelize(src, { size: s.size, cap, mix: s.mix, seed: s.seed }), done: false, value: null, ms: 0, src };
     return show;
   }
   function work(show, ms) {
@@ -1260,7 +1624,7 @@ function createRuntime(api) {
     } catch (error) {
       console.warn("build-effects: could not read an object", error);
       failed = true;
-      job.value = { count: 0, cell: 1, centers: new Float32Array(0), colors: new Float32Array(0), read: 0, tries: 0 };
+      job.value = { count: 0, cell: 1, centers: new Float32Array(0), colors: new Float32Array(0), sizes: null, read: 0, tries: 0 };
     }
     const spent = clock() - t;
     job.ms += spent;
@@ -1313,10 +1677,13 @@ function createRuntime(api) {
     const claims = /* @__PURE__ */ new Map();
     const objects = /* @__PURE__ */ new Map();
     for (const row of rows2.values()) {
-      const s = row.settings = cleanSettings(row.params ? { ...row.node.data, ...row.params } : row.node.data);
+      const s = row.settings = settingsOf(row);
       const list = objectsOf(row);
       let state;
-      if (row.preview !== null) {
+      if (row.scrub !== null) {
+        const built = builtAt(row.scrub * s.seconds, s);
+        state = { elapsed: -3, built: built >= 1 ? null : built, running: false };
+      } else if (row.preview !== null) {
         const elapsed = (clock() - row.preview) / 1e3;
         state = stateOf({ age: elapsed }, s, { playing: false, since: null, wired: true });
         if (elapsed > s.seconds + 1.2) row.preview = null;
@@ -1442,12 +1809,51 @@ function createRuntime(api) {
     /** play a node on this device only @param {string} id */
     preview(id) {
       const row = rows2.get(id);
-      if (row) row.preview = clock();
-      return !!row;
+      if (!row) return false;
+      row.scrub = null;
+      row.preview = clock();
+      return true;
+    },
+    /** hold a node at a share of its time on this device only; null lets go @param {string} id @param {number | null} at */
+    scrub(id, at) {
+      const row = rows2.get(id);
+      if (!row) return false;
+      row.preview = null;
+      row.scrub = at === null ? null : clamp01(at);
+      return true;
+    },
+    /** settings a slider is being dragged through: shown here, sent to nobody; null when done @param {string} id @param {any} patch */
+    draft(id, patch) {
+      const row = rows2.get(id);
+      if (!row) return false;
+      row.draft = patch;
+      row.draftEnds = 0;
+      return true;
+    },
+    /** the drag is over and its value was written: show the draft until the graph brings it @param {string} id */
+    settle(id) {
+      const row = rows2.get(id);
+      if (row?.draft) row.draftEnds = clock() + 500;
+    },
+    /** where the preview stands, 0..1; null = none runs @param {string} id */
+    previewAt(id) {
+      const row = rows2.get(id);
+      if (!row) return null;
+      if (row.scrub !== null) return row.scrub;
+      return row.preview === null ? null : Math.min(1, (clock() - row.preview) / 1e3 / row.settings.seconds);
+    },
+    /** the settings in force @param {string} id */
+    settings: (id) => rows2.get(id)?.settings ?? null,
+    /** the nodes that name an object @param {string} uuid @returns {string[]} */
+    nodesFor(uuid) {
+      if (stale) readGraph();
+      return [...rows2.values()].filter((row) => row.plain.includes(uuid) || row.seen.has(uuid)).map((row) => row.node.id);
     },
     stopPreview(id) {
       const row = rows2.get(id);
-      if (row) row.preview = null;
+      if (!row) return;
+      row.preview = null;
+      row.scrub = null;
     },
     targets: (id) => {
       const row = rows2.get(id);
@@ -1478,6 +1884,11 @@ var rows = [
     type: TYPE,
     group: "Effects",
     label: "Build effect",
+    // named sockets, so each one sits beside its own row whatever rows are hidden
+    inputs: ["trigger", "progress"],
+    inputLabels: { trigger: "Trigger", progress: "Progress (0 to 1)" },
+    note: "Preview, presets and all settings: right-click the object, Build effect.",
+    dataDocs: detailDocs(),
     def: {
       doc: "Makes an object build itself or come apart when Trigger fires: flying cubes, its own parts, or a hologram. Wire it into an Object Selector. Progress (0 to 1) sets the moment by hand, for videos. Done fires at the end. The object itself never changes.",
       inputs: {
@@ -1486,18 +1897,8 @@ var rows = [
       },
       outputs: { done: { id: "done", type: "event" } },
       params: { ...DEFAULTS },
-      controls: [
-        { key: "style", kind: "select", options: STYLES },
-        { key: "direction", kind: "select", options: DIRECTIONS },
-        { key: "motion", kind: "select", options: MOTIONS },
-        { key: "order", kind: "select", options: ORDERS },
-        { key: "seconds", label: "seconds", kind: "range", min: 0.5, max: 20, step: 0.1 },
-        { key: "easing", kind: "select", options: EASINGS },
-        { key: "size", label: "cube size (m)", kind: "range", min: 0.02, max: 1, step: 0.01 },
-        { key: "cubes", label: "most cubes", kind: "range", min: 100, max: HARD_CAP, step: 100 },
-        { key: "seed", kind: "range", min: 0, max: 100, step: 1 },
-        { key: "hideFirst", label: "hidden until built", kind: "toggle" }
-      ],
+      controls: cardControls(),
+      controlsFor: detailControls,
       run: (inputs, params, ctx) => live.rt?.run(inputs, params, ctx),
       eval: (_inputs, _params, ctx) => ({ done: live.rt?.done(ctx?.trigger) ?? 0 })
     }
@@ -1506,19 +1907,68 @@ var rows = [
 
 // modules/build-effects/src/window.js
 var STORE = "mixes";
-var FIELD = "flex:1 1 auto;min-width:0;max-width:100%;padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid var(--border);background:var(--surface-inset);color:var(--text-2);color-scheme:dark light";
+var OPEN = "sections";
+var CSS = `
+.build-effects-window{grid-column:1/-1;display:flex;flex-direction:column;gap:8px;min-width:0;--bfx-h:32px}
+.build-effects-window [hidden]{display:none!important}
+.build-effects-window .bfx-line{display:flex;align-items:center;gap:6px;min-width:0}
+.build-effects-window .bfx-line>*{min-width:0}
+.build-effects-window .bfx-grow{flex:1 1 auto}
+.build-effects-window button:not(.tbx-sec-head){min-height:var(--bfx-h);min-width:var(--bfx-h);padding-inline:10px;font-size:12px}
+.build-effects-window .tbx-sec-head{min-height:var(--bfx-h);width:100%;margin:0}
+.build-effects-window select,.build-effects-window input[type=text],.build-effects-window input[type=number],.build-effects-window textarea{min-height:var(--bfx-h);padding:4px 6px;font-size:12px;border-radius:6px;border:1px solid var(--border);background:var(--surface-inset);color:var(--text-2);color-scheme:dark light;max-width:100%;box-sizing:border-box}
+.build-effects-window input[type=range]{min-height:var(--bfx-h);accent-color:var(--accent);width:100%;margin:0;touch-action:pan-y}
+.build-effects-window input[type=number]{width:66px;flex:0 0 auto}
+.build-effects-window input[type=color]{width:56px;height:var(--bfx-h);padding:2px;border-radius:6px;border:1px solid var(--border);background:var(--surface-inset)}
+.build-effects-window textarea{width:100%;min-height:96px;font-family:monospace;resize:vertical;user-select:text}
+.build-effects-window .bfx-field{display:grid;grid-template-columns:minmax(84px,34%) minmax(0,1fr);align-items:center;gap:0 6px}
+.build-effects-window .bfx-field>label{font-size:12px;overflow-wrap:anywhere}
+.build-effects-window .bfx-doc{grid-column:1/-1;font-size:11px;line-height:1.35;color:var(--text-muted);display:none}
+.build-effects-window .bfx-field:focus-within .bfx-doc{display:block}
+.build-effects-window .bfx-check{display:flex;align-items:center;min-height:var(--bfx-h);min-width:var(--bfx-h)}
+.build-effects-window .bfx-check .tbx-check{width:18px;height:18px}
+.build-effects-window .bfx-say{font-size:12px;line-height:1.4;overflow-wrap:anywhere;user-select:text}
+.build-effects-window .bfx-bad{color:var(--icon-danger)}
+.build-effects-window :is(select,input,textarea):focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+@media (max-width:640px),(pointer:coarse){.build-effects-window{--bfx-h:44px}.build-effects-window select,.build-effects-window input[type=text],.build-effects-window input[type=number],.build-effects-window textarea{font-size:16px}}
+`;
 function registerWindow(api, rt) {
   let picked = "";
+  let wanted = "";
+  let held = false;
   let redraw = null;
   const mine = () => cleanMixes(api.storage?.get?.(STORE));
   const effects = () => api.flow.nodes().filter((n) => n.type === TYPE);
-  function addToSelection() {
-    const uuids = (api.selectedUuids?.() ?? [api.selectedUuid?.()]).filter(Boolean).slice(0, 8);
-    if (!uuids.length) return api.toast("Select an object first");
-    const at = api.flow.freeRegion?.({ w: 760, h: 200 * uuids.length }) ?? { x: 0, y: 0 };
+  const picks = () => (api.selectedUuids?.() ?? [api.selectedUuid?.()]).filter(Boolean);
+  function choose(id2) {
+    if (id2 === picked) return;
+    letGo();
+    picked = id2;
+  }
+  function letGo() {
+    held = false;
+    rt.draft(picked, null);
+    rt.stopPreview(picked);
+  }
+  const nodeNow = () => effects().find((n) => n.id === picked);
+  function write(patch) {
+    const data = nodeNow()?.data;
+    if (!data) return;
+    const now = cleanSettings(data);
+    if (Object.keys(patch).every((k) => now[k] === patch[k])) rt.draft(picked, null);
+    else {
+      api.flow.setNodeData(picked, patch);
+      rt.settle(picked);
+    }
+    if (!held) rt.preview(picked);
+  }
+  function addTo(uuids) {
+    const list = uuids.slice(0, 8);
+    if (!list.length) return api.toast("Select an object first");
+    const at = api.flow.freeRegion?.({ w: 760, h: 200 * list.length }) ?? { x: 0, y: 0 };
     const nodes = [{ type: "onclick", x: at.x, y: at.y }, { type: TYPE, x: at.x + 230, y: at.y }];
     const edges = [{ from: 0, to: 1, handle: "trigger" }];
-    uuids.forEach((uuid, i) => {
+    list.forEach((uuid, i) => {
       nodes.push(
         /** @type {any} */
         { type: "objectselector", x: at.x + 520, y: at.y + i * 200, data: { selected: uuid } }
@@ -1527,7 +1977,7 @@ function registerWindow(api, rt) {
     });
     const made = api.flow.addNodes({ nodes, edges });
     if (made.length) {
-      picked = made[1];
+      choose(made[1]);
       api.toast("Build effect added: click the object in Play or Interact to run it");
     }
     redraw?.();
@@ -1538,7 +1988,7 @@ function registerWindow(api, rt) {
     if (text) node.textContent = text;
     return node;
   };
-  const button = (text, act, cls = "tbx-btn") => {
+  const button = (text, act, cls = "tbx-cmd") => {
     const b = (
       /** @type {HTMLButtonElement} */
       el("button", cls, text)
@@ -1547,123 +1997,371 @@ function registerWindow(api, rt) {
     b.addEventListener("click", act);
     return b;
   };
-  const chooser = (label, options, value, act) => {
-    const select = (
-      /** @type {HTMLSelectElement} */
-      el("select", "")
-    );
-    select.style.cssText = FIELD;
-    select.setAttribute("aria-label", label);
-    for (const o of options) {
-      const option = document.createElement("option");
-      option.value = o.value;
-      option.textContent = o.text;
-      select.append(option);
-    }
-    select.value = value;
-    select.addEventListener("change", () => act(select.value));
-    return select;
-  };
-  const row = (...kids) => {
-    const r = el("div", "tbx-row");
+  const line = (...kids) => {
+    const r = el("div", "bfx-line");
     r.append(...kids);
     return r;
   };
-  let mix = "Voxel storm";
+  const fill2 = (select, options, value) => {
+    select.replaceChildren(
+      ...options.map((o) => {
+        const option = document.createElement("option");
+        option.value = o.value;
+        option.textContent = o.text;
+        return option;
+      })
+    );
+    select.value = value;
+  };
+  const chooser = (label, act) => {
+    const select = (
+      /** @type {HTMLSelectElement} */
+      el("select", "bfx-grow")
+    );
+    select.setAttribute("aria-label", label);
+    select.addEventListener("change", () => act(select.value));
+    return select;
+  };
+  function section(box, title, open, kids) {
+    const saved = api.storage?.get?.(OPEN) ?? {};
+    const isOpen = typeof saved?.[title] === "boolean" ? saved[title] : open;
+    const head = (
+      /** @type {HTMLButtonElement} */
+      el("button", "tbx-sec-head")
+    );
+    head.type = "button";
+    const arrow = el("span", "tbx-sec-chev", "\u203A");
+    arrow.setAttribute("aria-hidden", "true");
+    head.append(arrow, document.createTextNode(title));
+    const body = el("div", "");
+    body.style.cssText = "display:flex;flex-direction:column;gap:6px;min-width:0";
+    body.append(...kids);
+    const set = (v) => {
+      head.setAttribute("aria-expanded", String(v));
+      body.hidden = !v;
+    };
+    set(isOpen);
+    head.addEventListener("click", () => {
+      const v = body.hidden;
+      set(v);
+      api.storage?.set?.(OPEN, { ...api.storage?.get?.(OPEN) ?? {}, [title]: v });
+    });
+    const wrap2 = el("div", "");
+    wrap2.append(head, body);
+    box.append(wrap2);
+    return wrap2;
+  }
+  let serial = 0;
+  function fieldRow(f) {
+    const id2 = "bfx-" + ++serial;
+    const wrap2 = el("div", "bfx-field");
+    wrap2.dataset.field = f.key;
+    const label = (
+      /** @type {HTMLLabelElement} */
+      el("label", "", f.label + (f.unit ? " (" + f.unit + ")" : ""))
+    );
+    label.htmlFor = id2;
+    const doc = el("div", "bfx-doc", f.doc);
+    doc.id = id2 + "-doc";
+    const inputs = [];
+    const make = (type) => {
+      const input = (
+        /** @type {HTMLInputElement} */
+        el("input", "")
+      );
+      input.type = type;
+      inputs.push(input);
+      return input;
+    };
+    let put;
+    let where;
+    if (f.type === "choice") {
+      const select = (
+        /** @type {HTMLSelectElement} */
+        el("select", "")
+      );
+      fill2(select, (f.options ?? []).map((o) => ({ value: o, text: o })), f.def);
+      select.addEventListener("change", () => write({ [f.key]: select.value }));
+      inputs.push(select);
+      put = (v) => select.value = v;
+      where = select;
+    } else if (f.type === "switch") {
+      const input = make("checkbox");
+      input.className = "tbx-check";
+      input.addEventListener("change", () => write({ [f.key]: input.checked }));
+      put = (v) => input.checked = v;
+      where = el("label", "bfx-check");
+      where.append(input);
+    } else if (f.type === "colour") {
+      const input = make("color");
+      input.addEventListener("input", () => rt.draft(picked, { [f.key]: input.value }));
+      input.addEventListener("change", () => write({ [f.key]: input.value }));
+      put = (v) => input.value = v;
+      where = input;
+    } else {
+      const range = make("range");
+      const exact = make("number");
+      range.min = String(f.from ?? f.min);
+      range.max = String(f.to ?? f.max);
+      range.step = String(f.step);
+      exact.min = String(f.min);
+      exact.max = String(f.max);
+      exact.step = f.type === "whole" ? "1" : "any";
+      exact.setAttribute("aria-label", f.label + ", exact value");
+      range.addEventListener("input", () => {
+        exact.value = range.value;
+        rt.draft(picked, { [f.key]: Number(range.value) });
+      });
+      range.addEventListener("change", () => write({ [f.key]: Number(range.value) }));
+      exact.addEventListener("change", () => {
+        const v = cleanSettings({ [f.key]: exact.value })[f.key];
+        put(v);
+        write({ [f.key]: v });
+      });
+      put = (v) => {
+        range.value = String(v);
+        exact.value = String(v);
+      };
+      where = line(range, exact);
+    }
+    inputs[0].id = id2;
+    for (const input of inputs) input.setAttribute("aria-describedby", doc.id);
+    wrap2.append(label, where, doc);
+    return {
+      f,
+      wrap: wrap2,
+      /** @param {any} s */
+      show(s) {
+        const useful = matters(f, s);
+        wrap2.hidden = !useful;
+        if (useful && !inputs.includes(document.activeElement)) put(s[f.key]);
+        else if (useful && f.type !== "number" && f.type !== "whole") put(s[f.key]);
+      }
+    };
+  }
+  function mount(host) {
+    const style = document.createElement("style");
+    style.textContent = CSS;
+    const box = el("div", "build-effects-window");
+    host.append(style, box);
+    const say = el("div", "bfx-say");
+    say.setAttribute("role", "status");
+    const tell = (text2, bad = false) => {
+      say.textContent = text2;
+      say.classList.toggle("bfx-bad", bad);
+    };
+    const add = button("Add to the selected object", () => {
+      const list = picks();
+      addTo(wanted && !list.includes(wanted) ? [wanted] : list);
+      wanted = "";
+    }, "tbx-primary");
+    const none = el("div", "bfx-say", "No Build effect in this scene yet. Select an object and add one.");
+    const which = chooser("Effect", (v) => {
+      choose(v);
+      bar.value = "0";
+      sync();
+    });
+    const rest = el("div", "");
+    rest.style.cssText = "display:flex;flex-direction:column;gap:8px;min-width:0";
+    box.append(add, none, which, rest);
+    const play = button("Play", () => {
+      held = false;
+      rt.preview(picked);
+      follow();
+    }, "tbx-primary");
+    const stop = button("Stop", () => release());
+    const bar = (
+      /** @type {HTMLInputElement} */
+      el("input", "bfx-grow")
+    );
+    bar.type = "range";
+    bar.min = "0";
+    bar.max = "1";
+    bar.step = "0.005";
+    bar.value = "0";
+    bar.setAttribute("aria-label", "Moment of the effect");
+    const clock = el("span", "bfx-say");
+    clock.style.minWidth = "44px";
+    const stamp = () => {
+      const s = rt.settings(picked)?.seconds ?? 0;
+      clock.textContent = (Number(bar.value) * s).toFixed(1) + " s";
+      bar.setAttribute("aria-valuetext", clock.textContent);
+    };
+    bar.addEventListener("input", () => {
+      held = true;
+      rt.scrub(picked, Number(bar.value));
+      stamp();
+    });
+    rest.append(line(play, stop, bar, clock));
+    function release() {
+      held = false;
+      rt.stopPreview(picked);
+      bar.value = "0";
+      stamp();
+    }
+    let frame = 0;
+    function follow() {
+      if (frame) return;
+      const step = () => {
+        frame = 0;
+        const at = rt.previewAt(picked);
+        if (at === null || held) {
+          if (!held) bar.value = "0";
+          return stamp();
+        }
+        bar.value = String(at);
+        stamp();
+        frame = requestAnimationFrame(step);
+      };
+      frame = requestAnimationFrame(step);
+    }
+    let preset = "Voxel storm";
+    const presets = chooser("Preset", (v) => {
+      preset = v;
+      sync();
+    });
+    const use = button("Use", () => {
+      const all = { ...READY_MIXES, ...mine() };
+      if (!all[preset]) return;
+      write({ ...all[preset] });
+      tell('"' + preset + '" is on the effect.');
+      follow();
+    }, "tbx-primary");
+    const remove = button("Delete", () => {
+      const next = mine();
+      delete next[preset];
+      api.storage.set(STORE, next);
+      tell('"' + preset + '" is deleted.');
+      sync();
+    }, "tbx-cmd tbx-danger");
+    const name = (
+      /** @type {HTMLInputElement} */
+      el("input", "bfx-grow")
+    );
+    name.type = "text";
+    name.placeholder = "Name of your preset";
+    name.maxLength = 40;
+    name.setAttribute("aria-label", "Name of your preset");
+    const save = button("Save", () => {
+      const key = name.value.trim();
+      const node = nodeNow();
+      if (!key) return tell("Give your preset a name first.", true);
+      if (!node) return;
+      if (api.storage.set(STORE, cleanMixes({ ...mine(), [key]: node.data })) === false) return tell("This device has no room left for presets.", true);
+      preset = key;
+      tell('"' + key + '" is saved on this device.');
+      sync();
+    });
+    section(rest, "Presets", true, [line(presets, use, remove), line(name, save), button("Reset all settings", () => {
+      write({ ...DEFAULTS });
+      tell("All settings are as in a new effect.");
+    })]);
+    const fields = FIELDS.map(fieldRow);
+    const groups = GROUPS.map((g) => {
+      const list = fields.filter((r) => r.f.group === g);
+      return { list, wrap: section(rest, g, g !== "Motion details", list.map((r) => r.wrap)) };
+    });
+    const text = (
+      /** @type {HTMLTextAreaElement} */
+      el("textarea", "")
+    );
+    text.setAttribute("aria-label", "Recipe as text");
+    text.placeholder = "Paste a recipe here, then press Use this text";
+    text.spellcheck = false;
+    section(rest, "Recipe as text", false, [
+      text,
+      line(
+        button("Copy", async () => {
+          const node = nodeNow();
+          if (!node) return;
+          text.value = recipeText(node.data);
+          try {
+            await navigator.clipboard.writeText(text.value);
+            tell("The recipe is copied.");
+          } catch {
+            text.focus();
+            text.select();
+            tell("The recipe is in the field above, ready to copy.");
+          }
+        }),
+        button("Use this text", () => {
+          const r = checkRecipe(text.value);
+          if (!r.ok) return tell(r.reasons.slice(0, 6).join("\n") + (r.reasons.length > 6 ? "\nand " + (r.reasons.length - 6) + " more." : ""), true);
+          write(r.settings);
+          tell("The recipe is on the effect.");
+          follow();
+        }, "tbx-primary")
+      )
+    ]);
+    say.style.whiteSpace = "pre-line";
+    rest.append(say);
+    function sync() {
+      const list = effects();
+      if (!list.some((n) => n.id === picked)) choose(list[0]?.id ?? "");
+      none.hidden = !!picked && !wanted;
+      none.textContent = wanted ? "This object has no Build effect yet. Press the button to add one." : "No Build effect in this scene yet. Select an object and add one.";
+      rest.hidden = !picked;
+      which.hidden = list.length < 2;
+      if (!picked) return;
+      fill2(which, list.map((n, i) => ({ value: n.id, text: i + 1 + ". " + (rt.targets(n.id).join(", ") || "no object yet") })), picked);
+      const own = mine();
+      const names = [...Object.keys(READY_MIXES).filter((k) => !own[k]), ...Object.keys(own)];
+      if (!names.includes(preset)) preset = names[0];
+      fill2(presets, names.map((k) => ({ value: k, text: own[k] ? k + " (yours)" : k })), preset);
+      remove.hidden = !own[preset];
+      const s = cleanSettings(nodeNow()?.data);
+      for (const r of fields) r.show(s);
+      for (const g of groups) g.wrap.hidden = g.list.every((r) => r.wrap.hidden);
+      stamp();
+      follow();
+    }
+    redraw = () => sync();
+    sync();
+    const off = api.flow.onChange(sync);
+    return () => {
+      off?.();
+      if (frame) cancelAnimationFrame(frame);
+      letGo();
+      redraw = null;
+    };
+  }
   const id = api.registerToolbox({
     id: "mixes",
     title: "Build effects",
-    width: 280,
+    width: 340,
+    minW: 280,
     sidebar: false,
-    onOpen: () => redraw?.(),
-    mount(host) {
-      const box = el("div", "build-effects-window");
-      host.append(box);
-      const render = () => {
-        box.replaceChildren();
-        box.append(button("Add to the selected object", addToSelection, "tbx-btn tbx-primary"));
-        const list = effects();
-        if (!list.some((n) => n.id === picked)) picked = list[0]?.id ?? "";
-        if (!picked) {
-          box.append(el("div", "tbx-label", "No Build effect node in this scene yet."));
-          return;
-        }
-        box.append(
-          el("div", "tbx-label", "Effect"),
-          chooser(
-            "Effect",
-            list.map((n, i) => ({ value: n.id, text: i + 1 + ". " + (rt.targets(n.id).join(", ") || "no object yet") })),
-            picked,
-            (v) => picked = v
-          ),
-          row(button("Play here", () => rt.preview(picked)), button("Stop", () => rt.stopPreview(picked)))
-        );
-        const own = mine();
-        const all = { ...READY_MIXES, ...own };
-        if (!all[mix]) mix = Object.keys(all)[0];
-        box.append(
-          el("div", "tbx-label", "Mix"),
-          chooser("Mix", [...Object.keys(READY_MIXES).filter((k) => !own[k]).map((k) => ({ value: k, text: k })), ...Object.keys(own).map((k) => ({ value: k, text: k + " (yours)" }))], mix, (v) => {
-            mix = v;
-            render();
-          }),
-          row(
-            button("Use", () => {
-              api.flow.setNodeData(picked, Object.fromEntries(MIX_KEYS.map((k) => [k, all[mix][k]])));
-              rt.preview(picked);
-            }),
-            ...own[mix] ? [
-              button("Delete", () => {
-                const next = mine();
-                delete next[mix];
-                api.storage.set(STORE, next);
-                render();
-              })
-            ] : []
-          )
-        );
-        const name = (
-          /** @type {HTMLInputElement} */
-          el("input", "")
-        );
-        name.style.cssText = FIELD;
-        name.placeholder = "Name of your mix";
-        name.maxLength = 40;
-        name.setAttribute("aria-label", "Name of your mix");
-        box.append(
-          row(
-            name,
-            button("Save", () => {
-              const key = name.value.trim();
-              const node = effects().find((n) => n.id === picked);
-              if (!key || !node) return api.toast("Give your mix a name first");
-              api.storage.set(STORE, cleanMixes({ ...mine(), [key]: mixOf(node.data) }));
-              mix = key;
-              render();
-            })
-          ),
-          el("div", "tbx-label", "Your mixes stay on this device. A node carries its settings with the scene.")
-        );
-      };
-      redraw = render;
-      render();
-      const off = api.flow.onChange(() => {
-        if (!box.contains(document.activeElement) || document.activeElement?.tagName === "BUTTON") render();
-      });
-      return () => {
-        off?.();
-        redraw = null;
-      };
-    }
+    onOpen: () => {
+      const own = picks().flatMap((u) => rt.nodesFor(u));
+      if (own.length && !own.includes(picked)) choose(own[0]);
+      redraw?.();
+    },
+    onClose: letGo,
+    mount
   });
   api.registerMenu("Build effects", () => api.openToolbox(id));
+  api.registerObjectAction?.({
+    id: "open",
+    label: "Build effect",
+    icon: "box",
+    tooltip: "Let this object build itself or come apart",
+    where: "both",
+    open: (target) => {
+      const uuid = typeof target === "string" ? target : target?.uuid;
+      const own = uuid ? rt.nodesFor(uuid) : [];
+      if (own.length) choose(own[0]);
+      api.openToolbox(id);
+      wanted = own.length ? "" : uuid ?? "";
+      redraw?.();
+    }
+  });
 }
 
 // modules/build-effects/src/index.js
 var index_default = {
   id: "build-effects",
   name: "Build effects",
-  version: "1.0.0",
+  version: "1.1.0",
   sdk: 2,
   provides: { nodes: rows },
   description: "An object or group builds itself from flying cubes, its own parts or a hologram, or comes apart, on a trigger.",

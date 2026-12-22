@@ -39,7 +39,13 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 	const plan = core.layOut(cloud.centers, n, localUp(THREE, frame), cloud.cell);
 	const { a, b, h, env, A, B, U, origin } = plan;
 	const layered = s.motion === 'layers' && s.order !== 'random';
-	const ranks = core.ranksOf(s.order, plan, s.seed, layered ? 0 : 0.08);
+	const ranks = core.ranksOf(s.order, plan, s.seed, layered ? 0 : s.uneven);
+	const steps = core.planOf(s);
+	const waveRanks = steps.wave ? core.ranksOf(s.waveOrder, plan, s.seed, 0.06) : ranks;
+	const { sizes } = cloud;
+	/** the cube's height, for one that starts on the ground */
+	const tall = [0, 1, 2].reduce((best, k) => (Math.abs(U[k]) > Math.abs(U[best]) ? k : best), 0);
+	env.look = s;
 	const rnd = new Float32Array(n * 4);
 	const axes = new Float32Array(n * 3);
 	for (let i = 0; i < n; i++) {
@@ -64,26 +70,44 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 		const k = 0.93 + 0.14 * core.hash01(s.seed, i, 7);
 		mesh.setColorAt(i, color.setRGB(cloud.colors[i * 3] * k, cloud.colors[i * 3 + 1] * k, cloud.colors[i * 3 + 2] * k));
 	}
+	// grey to colour: both ends per cube, and how far each one was drawn last
+	const own = steps.grey && n ? Float32Array.from(mesh.instanceColor.array) : null;
+	const grey = own ? new Float32Array(n * 3) : null;
+	const tinted = own ? new Float64Array(n).fill(1) : null;
+	if (own && grey) {
+		const dark = new THREE.Color(s.greyFrom);
+		const light = new THREE.Color(s.greyTo);
+		// even steps for the eye, so mixed before they are made linear
+		dark.convertLinearToSRGB();
+		light.convertLinearToSRGB();
+		for (let i = 0; i < n; i++) color.copy(dark).lerp(light, core.hash01(s.seed, i, 10)).convertSRGBToLinear().toArray(grey, i * 3);
+		mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
+	}
+	mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 	mesh.visible = false;
 	parent.add(mesh);
-	const share = core.cubeShare(s.order);
+	const share = core.shareOf(s, core.cubeShare(s.order));
 	const o = { a: 0, b: 0, h: 0, angle: 0, s: 1 };
 	let drawnAt = -1;
 
 	/** @param {number} built */
 	function place(built) {
-		const phase = core.voxelPhase(built, s.seconds);
+		const phase = core.voxelPhase(built, s);
 		const m = mesh.instanceMatrix.array;
 		for (let i = 0; i < n; i++) {
 			const u = calm ? 1 : core.unitProgress(phase.move, ranks[i], share);
+			if (sizes) env.half = (cloud.cell * sizes[i * 3 + tall]) / 2;
 			core.moveUnit(o, s.motion, s.easing, u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
 			let size = o.s;
 			if (phase.settle > 0 && !calm) size *= core.settleSize(phase.settle, rnd[i * 4]);
-			size *= cloud.cell * (u < 1 ? 0.94 : 1);
+			size *= cloud.cell * (u < 1 ? s.flying : 1);
 			const x = origin[0] + A[0] * o.a + B[0] * o.b + U[0] * o.h;
 			const y = origin[1] + A[1] * o.a + B[1] * o.b + U[1] * o.h;
 			const z = origin[2] + A[2] * o.a + B[2] * o.b + U[2] * o.h;
 			const at = i * 16;
+			const sx = sizes ? size * sizes[i * 3] : size;
+			const sy = sizes ? size * sizes[i * 3 + 1] : size;
+			const sz = sizes ? size * sizes[i * 3 + 2] : size;
 			if (o.angle) {
 				const ax = axes[i * 3];
 				const ay = axes[i * 3 + 1];
@@ -91,17 +115,19 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 				const c = Math.cos(o.angle);
 				const sn = Math.sin(o.angle);
 				const t = 1 - c;
-				m[at] = (t * ax * ax + c) * size;
-				m[at + 1] = (t * ax * ay + sn * az) * size;
-				m[at + 2] = (t * ax * az - sn * ay) * size;
-				m[at + 4] = (t * ax * ay - sn * az) * size;
-				m[at + 5] = (t * ay * ay + c) * size;
-				m[at + 6] = (t * ay * az + sn * ax) * size;
-				m[at + 8] = (t * ax * az + sn * ay) * size;
-				m[at + 9] = (t * ay * az - sn * ax) * size;
-				m[at + 10] = (t * az * az + c) * size;
+				m[at] = (t * ax * ax + c) * sx;
+				m[at + 1] = (t * ax * ay + sn * az) * sx;
+				m[at + 2] = (t * ax * az - sn * ay) * sx;
+				m[at + 4] = (t * ax * ay - sn * az) * sy;
+				m[at + 5] = (t * ay * ay + c) * sy;
+				m[at + 6] = (t * ay * az + sn * ax) * sy;
+				m[at + 8] = (t * ax * az + sn * ay) * sz;
+				m[at + 9] = (t * ay * az - sn * ax) * sz;
+				m[at + 10] = (t * az * az + c) * sz;
 			} else {
-				m[at] = m[at + 5] = m[at + 10] = size;
+				m[at] = sx;
+				m[at + 5] = sy;
+				m[at + 10] = sz;
 				m[at + 1] = m[at + 2] = m[at + 4] = m[at + 6] = m[at + 8] = m[at + 9] = 0;
 			}
 			m[at + 3] = m[at + 7] = m[at + 11] = 0;
@@ -112,12 +138,26 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 		}
 		mesh.instanceMatrix.needsUpdate = true;
 	}
+	/** only cubes whose colour moved are written, and nothing is sent when none did @param {number} built */
+	function tint(built) {
+		if (!own || !grey || !tinted) return;
+		const c = mesh.instanceColor.array;
+		let changed = false;
+		for (let i = 0; i < n; i++) {
+			const k = core.colourAt(built, steps, ranks[i], share, waveRanks[i]);
+			if (k === tinted[i]) continue;
+			tinted[i] = k;
+			changed = true;
+			for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 ? own[j] : grey[j] + (own[j] - grey[j]) * k;
+		}
+		if (changed) mesh.instanceColor.needsUpdate = true;
+	}
 
 	return {
 		cubes: n,
 		calls: 1,
 		show(/** @type {number} */ built) {
-			const phase = core.voxelPhase(built, s.seconds);
+			const phase = core.voxelPhase(built, s);
 			// nothing to make cubes of (a line, a sprite): it is simply there from half way
 			if (!n) return built >= 0.5 ? NOTHING : hideAll(object);
 			mesh.visible = true;
@@ -127,6 +167,7 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 				if (drawnAt < 0) place(0);
 				material.opacity = phase.real ? 1 - phase.settle : phase.move;
 			} else if (drawnAt !== built) place(built);
+			if (drawnAt !== built) tint(built);
 			drawnAt = built;
 			return phase.real ? NOTHING : hideAll(object);
 		},
@@ -203,7 +244,7 @@ function partPlan(THREE, object, s) {
 		parts: parts.map((p) => ({ box: p.box, refs: p.parts.flatMap((n) => refsOf(n, [])) })),
 		plan,
 		ranks: core.evenRanks(core.ranksOf(s.order, plan, s.seed, 0)),
-		share: core.partShare(s.order, parts.length)
+		share: core.shareOf(s, core.partShare(s.order, parts.length))
 	};
 }
 
@@ -211,6 +252,7 @@ function partPlan(THREE, object, s) {
 export function pieceView(THREE, _parent, object, s, _cloud, calm) {
 	const { parts, plan, ranks, share } = partPlan(THREE, object, s);
 	const { a, b, h, env, A, B, U, origin } = plan;
+	env.look = s;
 	const frame = new THREE.Matrix4();
 	const back = new THREE.Matrix4();
 	const move = new THREE.Matrix4();
@@ -287,8 +329,8 @@ export function hologramView(THREE, parent, object, s) {
 	mesh.frustumCulled = false;
 	mesh.raycast = () => {};
 	mesh.renderOrder = 5;
-	const shell = new THREE.Color(0x3aa0ff);
-	const fill = new THREE.Color(0x9fdcff);
+	const shell = new THREE.Color(s.blockColour);
+	const fill = new THREE.Color(s.fillColour);
 	for (let i = 0; i < n; i++) {
 		mesh.setColorAt(i * 2, shell);
 		mesh.setColorAt(i * 2 + 1, fill);

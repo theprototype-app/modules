@@ -1,6 +1,8 @@
 // The palette row. The app reads it before register() runs, so it calls through to `live`.
+// Every setting comes from the one table in recipe.js: the main ones as rows on the node, the others as rows in
+// its Properties and as described defaults (an assistant sees and sets them all).
 
-import { DEFAULTS, DIRECTIONS, EASINGS, HARD_CAP, MOTIONS, ORDERS, STYLES } from './core.js';
+import { DEFAULTS, cardControls, detailControls, detailDocs } from './recipe.js';
 import { TYPE } from './runtime.js';
 
 /** @type {{ rt: ReturnType<import('./runtime.js').createRuntime> | null }} */
@@ -11,6 +13,11 @@ export const rows = [
 		type: TYPE,
 		group: 'Effects',
 		label: 'Build effect',
+		// named sockets, so each one sits beside its own row whatever rows are hidden
+		inputs: ['trigger', 'progress'],
+		inputLabels: { trigger: 'Trigger', progress: 'Progress (0 to 1)' },
+		note: 'Preview, presets and all settings: right-click the object, Build effect.',
+		dataDocs: detailDocs(),
 		def: {
 			doc: 'Makes an object build itself or come apart when Trigger fires: flying cubes, its own parts, or a hologram. Wire it into an Object Selector. Progress (0 to 1) sets the moment by hand, for videos. Done fires at the end. The object itself never changes.',
 			inputs: {
@@ -19,18 +26,8 @@ export const rows = [
 			},
 			outputs: { done: { id: 'done', type: 'event' } },
 			params: { ...DEFAULTS },
-			controls: [
-				{ key: 'style', kind: 'select', options: STYLES },
-				{ key: 'direction', kind: 'select', options: DIRECTIONS },
-				{ key: 'motion', kind: 'select', options: MOTIONS },
-				{ key: 'order', kind: 'select', options: ORDERS },
-				{ key: 'seconds', label: 'seconds', kind: 'range', min: 0.5, max: 20, step: 0.1 },
-				{ key: 'easing', kind: 'select', options: EASINGS },
-				{ key: 'size', label: 'cube size (m)', kind: 'range', min: 0.02, max: 1, step: 0.01 },
-				{ key: 'cubes', label: 'most cubes', kind: 'range', min: 100, max: HARD_CAP, step: 100 },
-				{ key: 'seed', kind: 'range', min: 0, max: 100, step: 1 },
-				{ key: 'hideFirst', label: 'hidden until built', kind: 'toggle' }
-			],
+			controls: cardControls(),
+			controlsFor: detailControls,
 			run: (/** @type {any} */ inputs, /** @type {any} */ params, /** @type {any} */ ctx) => live.rt?.run(inputs, params, ctx),
 			eval: (/** @type {any} */ _inputs, /** @type {any} */ _params, /** @type {any} */ ctx) => ({ done: live.rt?.done(ctx?.trigger) ?? 0 })
 		}
