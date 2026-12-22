@@ -2364,7 +2364,7 @@ var index_default = {
   version: "1.1.0",
   sdk: 2,
   provides: { nodes: rows },
-  description: "An object or group builds itself from flying cubes, its own parts or a hologram, or comes apart, on a trigger.",
+  description: "An object or group builds itself from cubes of one or many sizes, grey first if you like, from its own parts or as a hologram, or comes apart, on a trigger.",
   /** @param {any} api the module SDK */
   register(api) {
     const rt = createRuntime(api);
