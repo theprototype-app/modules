@@ -1,0 +1,9 @@
+{
+	"id": "build-effects",
+	"name": "Build effects",
+	"version": "1.0.0",
+	"format": 1,
+	"description": "An object or group builds itself from flying cubes, its own parts or a hologram, or comes apart, on a trigger.",
+	"entry": "module.js",
+	"files": ["module.js"]
+}

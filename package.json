@@ -31,6 +31,8 @@
 		"test:mesh-booleans": "node modules/mesh-booleans/test/run.mjs",
 		"build:parametric-modelling": "esbuild modules/parametric-modelling/src/worker.js --bundle --format=iife --minify --outfile=modules/parametric-modelling/assets/parametric-worker.js && node -e \"require('fs').copyFileSync('node_modules/sculta-3d/wasm/sculta.wasm','modules/parametric-modelling/assets/sculta.wasm')\" && esbuild modules/parametric-modelling/src/index.js --bundle --format=esm --outfile=modules/parametric-modelling/module.js",
 		"test:parametric-modelling": "node modules/parametric-modelling/test/run.mjs",
+		"build:build-effects": "esbuild modules/build-effects/src/index.js --bundle --format=esm --outfile=modules/build-effects/module.js",
+		"test:build-effects": "node modules/build-effects/test/run.mjs",
 		"test:captions": "node modules/captions/test/run.mjs"
 	},
 	"devDependencies": {
