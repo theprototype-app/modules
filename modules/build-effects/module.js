@@ -190,7 +190,7 @@ var READY_MIXES = Object.fromEntries(
     "Big and small": { motion: "fly in", mix: 1, size: 0.08, ...SINK, cubes: 3e3, seconds: 5, kick: 0.4 },
     "Clay to colour": { motion: "rise", mix: 0.7, size: 0.08, ...SINK, cubes: 3e3, seconds: 6, colour: "grey to colour", colourMoment: "wave after the build", fade: 0.8, waveTime: 0.4 },
     "Colour on touch": { motion: "rain down", easing: "bounce", order: "random", seconds: 5, ...SINK, colour: "grey to colour", fade: 0.5 },
-    "Swirl and fly": { motion: "swirl", motionTop: "fly in", changeAt: 0.45, changeSoft: 0.5, seconds: 6, mix: 1, size: 0.08, cubes: 6e3, ...SINK, ...BREATH, colour: "grey to colour" },
+    "Swirl and fly": { motion: "swirl", motionTop: "fly in", changeAt: 0.45, changeSoft: 0.5, seconds: 6.5, mix: 1, size: 0.08, cubes: 6e3, ...SINK, ...BREATH, takeover: 2.4, leaveOrder: "top down", colour: "grey to colour" },
     "Slow orbit": { motion: "swirl", swirlTurns: 2, distance: 1.6, order: "from the middle", overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, ...SINK, colour: "grey to colour", fade: 0.8 },
     "Turn to stone": { motion: "pile", direction: "break apart", seconds: 5, mix: 0.6, ...SINK, easing: "smooth", colour: "grey to colour", colourMoment: "wave after the build", waveOrder: "top down", waveTime: 0.4 },
     "Red alert": { style: "hologram", blockColour: "#ff4a3a", fillColour: "#ffb39f", order: "from the middle", seconds: 4 }
