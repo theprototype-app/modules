@@ -7,13 +7,30 @@
 //   5. a Timeline playhead moves a helper object, its distance feeds Progress: the same moment, the same cubes
 //   6. a second person who joins in the middle sees the same moment and the same end
 //   7. the window: add to a selected object, save a mix, use it
-//   8. unloading the module in the middle leaves nothing behind
+//   8. unloading the module in the middle leaves nothing behind (always runs last)
+//   9. mixed cube sizes, half way and at the end
+//  10. grey, then colour as each cube lands
+//  11. grey until it stands, then the wave from bottom to top
+//  12. a second person sees the same cubes in the same colours
+//  13. the window: the time bar, a drag is one undo step, a bad and a good recipe
+//  14. the window on a phone, 390 px wide
+//  15. a node saved by 1.0.0 (without the new settings) looks the same as one with their defaults
 //
 //   npm run pack -- build-effects
 //   APP_URL=https://localhost:5188/ npm test -- build-effects
+//   ONLY=9,10 APP_URL=... npm test -- build-effects        some parts only; each sets up what it needs
 const h = require('./helpers.cjs');
 
 const BOX = 'mod-build-effects-mixes';
+const ONLY = (process.env.ONLY || '').split(',').map(Number).filter(Boolean);
+/** @param {number} n @param {string} title @param {() => Promise<void>} run */
+async function part(n, title, run) {
+	if (ONLY.length && !ONLY.includes(n)) return;
+	console.log(`\n=== ${n}. ${title} ===`);
+	await run();
+}
+/** what a part starts from */
+const BASE = { style: 'voxels', motion: 'fly in', direction: 'build', order: 'bottom up', seconds: 16, easing: 'smooth', size: 0.15, cubes: 2000, seed: 3, hideFirst: false, mix: 0, colour: 'own colours', colourMoment: 'when it lands', fade: 0.4, waveTime: 0.35 };
 const now = () => (Date.now() % 86400000) / 1000;
 
 /** what is drawn (the renderer calls onBeforeRender on exactly what it draws), and the objects' own state @param {any} page */
@@ -61,6 +78,49 @@ const counted = (page) =>
 		window.__tp.test.v1.flowTriggers.subscribe((v) => (t = v))();
 		return t.count?.count ?? 0;
 	});
+/** hold the effect at a share of its time on this page only and read its cubes; null lets go @param {any} page @param {number | null} share */
+const cubesAt = (page, share) =>
+	page.evaluate(async (share) => {
+		const rt = window.__buildEffects;
+		let sc;
+		window.__tp.test.v1.objectsGroup.subscribe((v) => (sc = v))();
+		while (sc.parent) sc = sc.parent;
+		if (share === null) return void rt.stopPreview('fx');
+		rt.scrub('fx', share);
+		let last = '';
+		for (let i = 0; i < 120; i++) {
+			await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+			const m = sc.getObjectByName('build-effects-cubes');
+			if (!m || rt.debug().clouds.some((c) => c.busy)) continue;
+			const c = m.instanceColor.array;
+			const x = m.instanceMatrix.array;
+			const key = m.count + ':' + Array.from(c.slice(0, m.count * 3)).map((v) => Math.round(v * 1e4)).join() + '|' + Array.from(x.slice(0, m.count * 16)).map((v) => Math.round(v * 1e4)).join();
+			if (i < 3 || key !== last) {
+				last = key; // the new settings may still be on their way
+				continue;
+			}
+			const kinds = new Set();
+			const y = [];
+			let grey = 0;
+			for (let k = 0; k < m.count; k++) {
+				kinds.add(Math.round((Math.max(Math.hypot(x[k * 16], x[k * 16 + 1], x[k * 16 + 2]), Math.hypot(x[k * 16 + 4], x[k * 16 + 5], x[k * 16 + 6]), Math.hypot(x[k * 16 + 8], x[k * 16 + 9], x[k * 16 + 10])) / rt.settings('fx').size) * 10) / 10);
+				const isGrey = Math.abs(c[k * 3] - c[k * 3 + 2]) < 0.004;
+				if (isGrey) grey++;
+				y.push([x[k * 16 + 13], isGrey]);
+			}
+			y.sort((a, b) => a[0] - b[0]);
+			const fifth = Math.ceil(y.length / 5);
+			const share5 = (l) => l.filter((v) => v[1]).length / l.length;
+			return { count: m.count, grey: grey / m.count, low: share5(y.slice(0, fifth)), high: share5(y.slice(-fifth)), kinds: [...kinds].sort((a, b) => a - b), key };
+		}
+		return { count: 0, grey: 0, low: 0, high: 0, kinds: [], key: 'none' };
+	}, share);
+const undoDepth = (page) =>
+	page.evaluate(() => {
+		let u;
+		window.__tp.test.v1.history.undoStack.subscribe((v) => (u = v.length))();
+		return u;
+	});
 const idle = (r) => r.drawn === 4 && r.cubes === 0 && r.showing === 0 && r.children === 0;
 
 /** four boxes in a group, and go -> Build effect -> the group, Done -> a counter @param {any} page */
@@ -75,6 +135,7 @@ const buildScene = (page) =>
 			const o = g.children.find((c) => !had.has(c.uuid));
 			o.name = name;
 			o.position.set(x, y, 0);
+			o.material.color.set(0xe04a1a); // no grey, so grey cubes can be told from landed ones
 			o.updateMatrixWorld(true);
 			return o.uuid;
 		};
@@ -111,142 +172,290 @@ h.run(async () => {
 	const ids = await buildScene(page);
 	await h.eventually(() => look(page), (r) => r.ready && idle(r), 'premise: four boxes drawn, the cubes are read ahead of time', 20000);
 
-	console.log('\n=== 1. voxels ===');
-	const before = await saved(page);
-	await fire(page);
-	/** @type {any} */ let mid;
-	await h.eventually(async () => (mid = await look(page)), (r) => r.drawn === 0 && r.cubes > 100, 'half way only cubes are drawn', 12000);
-	h.check(mid.untouched, 'between frames every box is visible on its own layer');
-	h.check((await saved(page)) === before, 'a save in the middle writes the same scene, undo has no new step');
-	await h.eventually(() => look(page), idle, 'at the end the four boxes are back and no cube is left', 30000);
-	h.check((await saved(page)) === before, 'the scene is exactly as before');
-	await h.eventually(() => counted(page), (n) => n === 1, 'Done counted once', 4000);
-
-	console.log('\n=== 2. deleted in the middle, then undone ===');
-	await fire(page);
-	await h.eventually(() => look(page), (r) => r.cubes > 100, 'premise: it runs again', 10000);
-	await page.evaluate((u) => window.__tp.test.v1.objectActions.deleteObjectsByUuid([u]), ids.group);
-	await h.eventually(() => page.evaluate(() => window.__buildEffects.debug().children), (n) => n === 0, 'the cubes go with the object', 5000);
-	await page.evaluate(() => window.__tp.test.v1.history.undo());
-	await h.eventually(() => look(page), (r) => r.untouched, 'undo brings it back whole and visible', 10000);
-	await h.eventually(() => look(page), idle, 'and the effect runs out', 30000);
-
-	console.log('\n=== 3. pieces and hologram ===');
-	await setNode(page, { style: 'pieces', motion: 'rain down', seconds: 12 });
-	await fire(page);
-	await h.eventually(async () => (mid = await look(page)), (r) => r.first && !r.last, 'pieces: the lowest stands while the highest waits', 12000);
-	h.check(mid.untouched && mid.children === 0, 'pieces: nothing extra in the scene');
-	await h.eventually(() => look(page), idle, 'pieces: all four stand', 30000);
-	await setNode(page, { style: 'hologram' });
-	await fire(page);
-	await h.eventually(() => look(page), (r) => r.children === 1 && r.first && !r.last && r.untouched, 'hologram: blocks stand in for the upper boxes', 12000);
-	await h.eventually(() => look(page), idle, 'hologram: all four stand', 30000);
-
-	console.log('\n=== 4. breaking apart in Play ===');
-	await setNode(page, { style: 'voxels', motion: 'pile', direction: 'break apart', seconds: 4 });
-	await setPlay(page, true);
-	await page.waitForTimeout(1500);
-	const whole = await saved(page);
-	await fire(page);
-	await page.waitForTimeout(7000);
-	const gone = await look(page);
-	h.check(gone.drawn === 0 && gone.cubes === 0 && gone.untouched, 'broken: nothing is drawn, the object is still itself ' + JSON.stringify(gone));
-	h.check((await saved(page)) === whole, 'and it is saved whole');
-	await setPlay(page, false);
-	await setPlay(page, null);
-	await h.eventually(() => look(page), idle, 'leaving Play brings it back', 6000);
-
-	console.log('\n=== 5. a Timeline playhead ===');
-	await setNode(page, { motion: 'swirl', direction: 'build', seconds: 5 });
-	const seq = await page.evaluate(({ helper }) => {
-		const S = window.__tp.test.v1;
-		const wire = { id: 'e-far-fx.progress', source: 'far', target: 'fx', targetHandle: 'progress' };
-		S.flowEdges.update((list) => [...list, wire]);
-		S.flowGraphs.update((all) => ({ ...all, scene: { ...all.scene, edges: [...all.scene.edges.filter((e) => e.id !== wire.id), wire] } }));
-		return S.sequences.createSequence('Reveal', {
-			duration: 10,
-			tracks: [{ kind: 'prop', name: 'Helper', target: helper, path: 'position', type: 'vec3', keys: [{ t: 0, v: [4, 0.5, 0] }, { t: 10, v: [5, 0.5, 0] }] }]
-		});
-	}, ids);
-	// a background save puts Timeline-posed objects back for a frame or two (the app's park), so read until cubes show
-	const at = (t) =>
-		page.evaluate(
-			async ({ seq, t }) => {
-				const S = window.__tp.test.v1;
-				let sc;
-				S.objectsGroup.subscribe((v) => (sc = v))();
-				while (sc.parent) sc = sc.parent;
-				S.sequencePlayer.scrubSequence(seq, t);
-				for (let i = 0; i < 60; i++) {
-					await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
-					const m = sc.getObjectByName('build-effects-cubes');
-					if (m && i > 1) return [...m.instanceMatrix.array.slice(0, 640)].map((v) => Math.round(v * 1e4)).join();
-				}
-				return '';
-			},
-			{ seq, t }
-		);
-	const five = await at(5);
-	h.check(five.length > 0, 'the playhead alone puts the build half way');
-	h.check((await at(7)) !== five, 'another moment is another picture');
-	h.check((await at(5)) === five, 'the same moment is the same picture');
-	await page.evaluate(() => window.__tp.test.v1.sequencePlayer.releaseScrub());
-	await page.evaluate(() => {
-		const S = window.__tp.test.v1;
-		const keep = (list) => list.filter((e) => e.id !== 'e-far-fx.progress');
-		S.flowEdges.update(keep);
-		S.flowGraphs.update((all) => ({ ...all, scene: { ...all.scene, edges: keep(all.scene.edges) } }));
-	});
-	await h.eventually(() => look(page), idle, 'without the wire everything is back', 6000);
-
-	console.log('\n=== 6. a second person, joining in the middle ===');
-	await setNode(page, { motion: 'fly in', seconds: 60 });
-	const B = await h.setupPage(browser, 'B', { context: { viewport: { width: 1280, height: 720 } } });
-	B.page.on('pageerror', (e) => errors.push(String(e)));
-	await h.installModule(B, 'build-effects');
-	await h.sceneCommand(B.page, '/clear all');
-	await fire(page);
-	await h.connect(B, A);
-	await h.eventually(() => look(B.page), (r) => r.cubes > 100 && r.drawn === 0 && r.untouched, 'B sees the build that started before B came', 30000);
-	const [a, b] = await Promise.all([look(page), look(B.page)]);
-	h.check(a.cubes === b.cubes && a.cubes > 0, `with the same cubes (${a.cubes} and ${b.cubes})`);
-	await h.eventually(() => look(B.page), idle, 'B ends with the four boxes', 90000);
-	await h.eventually(() => look(page), idle, 'and so does A', 15000);
-
-	console.log('\n=== 7. the window ===');
-	await page.evaluate((u) => window.__tp.test.v1.objectActions.applySelectionSet([u]), ids.anchor);
-	await page.evaluate((id) => window.__tp.test.v1.moduleToolboxes.openModuleToolbox(id), BOX);
-	const panel = page.locator('.build-effects-window');
-	await panel.waitFor({ state: 'visible', timeout: 10000 });
-	await panel.getByRole('button', { name: 'Add to the selected object' }).click();
 	const effects = () =>
 		page.evaluate(() => {
 			let g;
 			window.__tp.test.v1.flowGraphs.subscribe((v) => (g = v))();
 			return g.scene.nodes.filter((n) => n.type === 'buildeffect').map((n) => n.data);
 		});
-	await h.eventually(effects, (l) => l.length === 2, 'a second effect was added for the selected object', 5000);
-	await panel.getByLabel('Mix', { exact: true }).selectOption('Drop in');
-	await panel.getByRole('button', { name: 'Use' }).click();
-	await h.eventually(effects, (l) => l.some((d) => d.style === 'pieces' && d.easing === 'bounce'), 'Use puts the mix on the node', 5000);
-	await panel.getByLabel('Name of your mix').fill('Mine');
-	await panel.getByRole('button', { name: 'Save' }).click();
-	await h.eventually(() => panel.getByLabel('Mix', { exact: true }).inputValue(), (v) => v === 'Mine', 'your own mix is in the list', 5000);
+	const openWindow = async () => {
+		await page.evaluate((id) => window.__tp.test.v1.moduleToolboxes.openModuleToolbox(id), BOX);
+		const panel = page.locator('.build-effects-window');
+		await panel.waitFor({ state: 'visible', timeout: 10000 });
+		return panel;
+	};
+	const closeWindow = () => page.evaluate((id) => window.__tp.test.v1.moduleToolboxes.closeModuleToolbox(id), BOX);
+	/** the first effect, whatever else is selected @param {any} panel */
+	const workOnFx = async (panel) => {
+		const which = panel.getByLabel('Effect', { exact: true });
+		if (await which.isVisible()) await which.selectOption('fx');
+	};
+	/** @type {any} */ let B = null;
+	/** the second person, brought in once @param {() => Promise<any>} [first] done just before they connect */
+	const second = async (first) => {
+		if (!B) {
+			B = await h.setupPage(browser, 'B', { context: { viewport: { width: 1280, height: 720 } } });
+			B.page.on('pageerror', (e) => errors.push(String(e)));
+			await h.installModule(B, 'build-effects');
+			await h.sceneCommand(B.page, '/clear all');
+			await first?.();
+			await h.connect(B, A);
+		} else await first?.();
+		return B;
+	};
+	/** @type {any} */ let mid;
 
-	console.log('\n=== 8. unloaded in the middle ===');
-	await setNode(page, { seconds: 30 });
-	await fire(page);
-	await h.eventually(() => look(page), (r) => r.cubes > 100, 'premise: a build runs', 10000);
-	await page.evaluate(() => window.__tp.test.v1.moduleSDK.unloadModule('build-effects'));
-	await page.waitForTimeout(500);
-	const left = await page.evaluate(() => {
-		let sc;
-		window.__tp.test.v1.objectsGroup.subscribe((v) => (sc = v))();
-		while (sc.parent) sc = sc.parent;
-		return { group: !!sc.getObjectByName('build-effects'), debug: typeof window.__buildEffects };
+	await part(1, 'voxels', async () => {
+		const before = await saved(page);
+		await fire(page);
+		await h.eventually(async () => (mid = await look(page)), (r) => r.drawn === 0 && r.cubes > 100, 'half way only cubes are drawn', 12000);
+		h.check(mid.untouched, 'between frames every box is visible on its own layer');
+		h.check((await saved(page)) === before, 'a save in the middle writes the same scene, undo has no new step');
+		await h.eventually(() => look(page), idle, 'at the end the four boxes are back and no cube is left', 30000);
+		h.check((await saved(page)) === before, 'the scene is exactly as before');
+		await h.eventually(() => counted(page), (n) => n === 1, 'Done counted once', 4000);
 	});
-	const end = await look(page);
-	h.check(!left.group && left.debug === 'undefined' && end.drawn === 4 && end.untouched, 'the boxes are back and nothing of the module is left ' + JSON.stringify([left, end]));
+
+	await part(2, 'deleted in the middle, then undone', async () => {
+		await setNode(page, BASE);
+		await fire(page);
+		await h.eventually(() => look(page), (r) => r.cubes > 100, 'premise: it runs again', 10000);
+		await page.evaluate((u) => window.__tp.test.v1.objectActions.deleteObjectsByUuid([u]), ids.group);
+		await h.eventually(() => page.evaluate(() => window.__buildEffects.debug().children), (n) => n === 0, 'the cubes go with the object', 5000);
+		await page.evaluate(() => window.__tp.test.v1.history.undo());
+		await h.eventually(() => look(page), (r) => r.untouched, 'undo brings it back whole and visible', 10000);
+		await h.eventually(() => look(page), idle, 'and the effect runs out', 30000);
+	});
+
+	await part(3, 'pieces and hologram', async () => {
+		await setNode(page, BASE);
+		await setNode(page, { style: 'pieces', motion: 'rain down', seconds: 12 });
+		await fire(page);
+		await h.eventually(async () => (mid = await look(page)), (r) => r.first && !r.last, 'pieces: the lowest stands while the highest waits', 12000);
+		h.check(mid.untouched && mid.children === 0, 'pieces: nothing extra in the scene');
+		await h.eventually(() => look(page), idle, 'pieces: all four stand', 30000);
+		await setNode(page, { style: 'hologram' });
+		await fire(page);
+		await h.eventually(() => look(page), (r) => r.children === 1 && r.first && !r.last && r.untouched, 'hologram: blocks stand in for the upper boxes', 12000);
+		await h.eventually(() => look(page), idle, 'hologram: all four stand', 30000);
+	});
+
+	await part(4, 'breaking apart in Play', async () => {
+		await setNode(page, BASE);
+		await setNode(page, { style: 'voxels', motion: 'pile', direction: 'break apart', seconds: 4 });
+		await setPlay(page, true);
+		await page.waitForTimeout(1500);
+		const whole = await saved(page);
+		await fire(page);
+		await page.waitForTimeout(7000);
+		const gone = await look(page);
+		h.check(gone.drawn === 0 && gone.cubes === 0 && gone.untouched, 'broken: nothing is drawn, the object is still itself ' + JSON.stringify(gone));
+		h.check((await saved(page)) === whole, 'and it is saved whole');
+		await setPlay(page, false);
+		await setPlay(page, null);
+		await h.eventually(() => look(page), idle, 'leaving Play brings it back', 6000);
+	});
+
+	await part(5, 'a Timeline playhead', async () => {
+		await setNode(page, BASE);
+		await setNode(page, { motion: 'swirl', direction: 'build', seconds: 5 });
+		const seq = await page.evaluate(({ helper }) => {
+			const S = window.__tp.test.v1;
+			const wire = { id: 'e-far-fx.progress', source: 'far', target: 'fx', targetHandle: 'progress' };
+			S.flowEdges.update((list) => [...list, wire]);
+			S.flowGraphs.update((all) => ({ ...all, scene: { ...all.scene, edges: [...all.scene.edges.filter((e) => e.id !== wire.id), wire] } }));
+			return S.sequences.createSequence('Reveal', {
+				duration: 10,
+				tracks: [{ kind: 'prop', name: 'Helper', target: helper, path: 'position', type: 'vec3', keys: [{ t: 0, v: [4, 0.5, 0] }, { t: 10, v: [5, 0.5, 0] }] }]
+			});
+		}, ids);
+		// a background save puts Timeline-posed objects back for a frame or two (the app's park), so read until cubes show
+		const at = (t) =>
+			page.evaluate(
+				async ({ seq, t }) => {
+					const S = window.__tp.test.v1;
+					let sc;
+					S.objectsGroup.subscribe((v) => (sc = v))();
+					while (sc.parent) sc = sc.parent;
+					S.sequencePlayer.scrubSequence(seq, t);
+					for (let i = 0; i < 60; i++) {
+						await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
+						const m = sc.getObjectByName('build-effects-cubes');
+						if (m && i > 1) return [...m.instanceMatrix.array.slice(0, 640)].map((v) => Math.round(v * 1e4)).join();
+					}
+					return '';
+				},
+				{ seq, t }
+			);
+		const five = await at(5);
+		h.check(five.length > 0, 'the playhead alone puts the build half way');
+		h.check((await at(7)) !== five, 'another moment is another picture');
+		h.check((await at(5)) === five, 'the same moment is the same picture');
+		await page.evaluate(() => window.__tp.test.v1.sequencePlayer.releaseScrub());
+		await page.evaluate(() => {
+			const S = window.__tp.test.v1;
+			const keep = (list) => list.filter((e) => e.id !== 'e-far-fx.progress');
+			S.flowEdges.update(keep);
+			S.flowGraphs.update((all) => ({ ...all, scene: { ...all.scene, edges: keep(all.scene.edges) } }));
+		});
+		await h.eventually(() => look(page), idle, 'without the wire everything is back', 6000);
+	});
+
+	await part(6, 'a second person, joining in the middle', async () => {
+		await setNode(page, BASE);
+		await setNode(page, { motion: 'fly in', seconds: 60 });
+		const B = await second(() => fire(page));
+		await h.eventually(() => look(B.page), (r) => r.cubes > 100 && r.drawn === 0 && r.untouched, 'B sees the build that started before B came', 30000);
+		const [a, b] = await Promise.all([look(page), look(B.page)]);
+		h.check(a.cubes === b.cubes && a.cubes > 0, `with the same cubes (${a.cubes} and ${b.cubes})`);
+		await h.eventually(() => look(B.page), idle, 'B ends with the four boxes', 90000);
+		await h.eventually(() => look(page), idle, 'and so does A', 15000);
+	});
+
+	await part(7, 'the window', async () => {
+		await page.evaluate((u) => window.__tp.test.v1.objectActions.applySelectionSet([u]), ids.anchor);
+		const panel = await openWindow();
+		await panel.getByRole('button', { name: 'Add to the selected object' }).click();
+		await h.eventually(effects, (l) => l.length === 2, 'a second effect was added for the selected object', 5000);
+		await panel.getByLabel('Preset', { exact: true }).selectOption('Drop in');
+		await panel.getByRole('button', { name: 'Use', exact: true }).click();
+		await h.eventually(effects, (l) => l.some((d) => d.style === 'pieces' && d.easing === 'bounce'), 'Use puts the preset on the node', 5000);
+		await panel.getByLabel('Name of your preset').fill('Mine');
+		await panel.getByRole('button', { name: 'Save' }).click();
+		await h.eventually(() => panel.getByLabel('Preset', { exact: true }).inputValue(), (v) => v === 'Mine', 'your own preset is in the list', 5000);
+		await closeWindow();
+	});
+
+	await part(9, 'mixed cube sizes', async () => {
+		await setNode(page, { ...BASE, size: 0.1, mix: 0 });
+		const even = await cubesAt(page, 0.9);
+		await setNode(page, { mix: 1 });
+		await h.eventually(() => cubesAt(page, 0.9), (r) => r.count > 0 && r.count < even.count && r.kinds.length > 2, 'standing: cubes of several sizes, fewer than without a mix (' + even.count + ')', 20000);
+		const half = await cubesAt(page, 0.5);
+		h.check(half.kinds.length > 3, 'half way: large and small ones on their way ' + half.kinds.slice(0, 12).join(' '));
+		await page.screenshot({ path: 'test-results/build-effects-mixed.png' }).catch(() => {});
+		await cubesAt(page, null);
+		await h.eventually(() => look(page), idle, 'let go: the four boxes', 6000);
+	});
+
+	await part(10, 'grey, then colour as they land', async () => {
+		await setNode(page, { ...BASE, colour: 'grey to colour' });
+		await h.eventually(() => cubesAt(page, 0.02), (r) => r.count > 0 && r.grey === 1, 'the start is all grey', 20000);
+		const half = await cubesAt(page, 0.5);
+		h.check(half.grey > 0.1 && half.grey < 0.9 && half.low < half.high, 'half way: colour below, grey above ' + JSON.stringify([half.low, half.high]));
+		const last = await cubesAt(page, 0.97);
+		h.check(last.count > 0 && last.grey === 0, 'before the real object shows every cube has its colour');
+		await cubesAt(page, null);
+	});
+
+	await part(11, 'grey, then the wave', async () => {
+		await setNode(page, { ...BASE, colour: 'grey to colour', colourMoment: 'wave after the build', waveTime: 0.4 });
+		await h.eventually(() => cubesAt(page, 0.57), (r) => r.count > 0 && r.grey === 1, 'it stands grey', 20000);
+		const mid2 = await cubesAt(page, 0.76);
+		h.check(mid2.low === 0 && mid2.high === 1, 'in the middle of the wave: colour below, grey above ' + JSON.stringify([mid2.low, mid2.high]));
+		const last = await cubesAt(page, 0.97);
+		h.check(last.count > 0 && last.grey === 0, 'then all of it has its colour');
+		await cubesAt(page, null);
+	});
+
+	await part(12, 'a second person, the same colours', async () => {
+		const other = await second();
+		await h.eventually(() => look(other.page), (r) => r.untouched, 'premise: B has the boxes', 30000);
+		await setNode(page, { ...BASE, size: 0.12, mix: 0.8, colour: 'grey to colour', colourMoment: 'wave after the build', seed: 11 });
+		await h.eventually(() => other.page.evaluate(() => window.__buildEffects.settings('fx')?.seed), (v) => v === 11, 'the settings reach B', 10000);
+		for (const share of [0.4, 0.78]) {
+			const a = await cubesAt(page, share);
+			await h.eventually(() => cubesAt(other.page, share), (r) => a.count > 0 && r.key === a.key, 'B sees the same cubes and colours at ' + share, 20000);
+		}
+		await cubesAt(page, null);
+		await cubesAt(other.page, null);
+	});
+
+	await part(13, 'the window: time bar, one undo step, recipes', async () => {
+		await setNode(page, { ...BASE });
+		const panel = await openWindow();
+		await workOnFx(panel);
+		await panel.getByLabel('Moment of the effect').fill('0.5');
+		await h.eventually(() => look(page), (r) => r.cubes > 100 && r.drawn === 0 && r.untouched, 'the time bar shows the middle', 10000);
+		const held = await cubesAt(page, 0.5);
+		await panel.getByLabel('Moment of the effect').fill('0.7');
+		h.check((await cubesAt(page, 0.7)).key !== held.key, 'another moment is another picture');
+		await panel.getByRole('button', { name: 'Stop', exact: true }).click();
+		await h.eventually(() => look(page), idle, 'Stop: the four boxes', 6000);
+		const fx = async () => (await effects()).find((d) => d.seed === 3 || d.seed === 5);
+		const depth = await undoDepth(page);
+		await panel.getByLabel('seconds (s)', { exact: true }).evaluate((/** @type {any} */ el) => {
+			for (const v of ['8', '9', '10']) {
+				el.value = v;
+				el.dispatchEvent(new Event('input', { bubbles: true }));
+			}
+			el.dispatchEvent(new Event('change', { bubbles: true }));
+		});
+		await h.eventually(fx, (d) => d?.seconds === 10, 'a dragged slider writes where it stopped', 5000);
+		h.check((await undoDepth(page)) === depth + 1, 'as one undo step');
+		await panel.getByRole('button', { name: 'Recipe as text' }).click();
+		const text = panel.getByLabel('Recipe as text');
+		await text.fill('{"recipe":"build-effects","version":1,"seconds":99,"speed":1}');
+		await panel.getByRole('button', { name: 'Use this text' }).click();
+		const said = await panel.getByRole('status').innerText();
+		h.check(said.includes('seconds: given 99, allowed is a number from 0.1 to 60.') && said.includes('"speed" is not a setting.') && (await fx())?.seconds === 10, 'a bad recipe is refused with every reason: ' + said.replace(/\n/g, ' '));
+		await text.fill('{"recipe":"build-effects","version":1,"seconds":6,"mix":0.5,"seed":5}');
+		await panel.getByRole('button', { name: 'Use this text' }).click();
+		await h.eventually(fx, (d) => d?.seconds === 6 && d.mix === 0.5 && d.motion === 'fly in', 'a good recipe is taken', 5000);
+		await closeWindow();
+		await h.eventually(() => look(page), idle, 'closing the window ends the preview', 6000);
+	});
+
+	await part(14, 'the window on a phone', async () => {
+		await page.setViewportSize({ width: 390, height: 844 });
+		const panel = await openWindow();
+		await workOnFx(panel);
+		const size = await panel.evaluate((/** @type {any} */ el) => {
+			const box = el.getBoundingClientRect();
+			const small = [...el.querySelectorAll('button, select, input, textarea')]
+				.filter((/** @type {any} */ e) => e.offsetParent && e.type !== 'checkbox')
+				.map((/** @type {any} */ e) => [e.textContent.slice(0, 20) || e.getAttribute('aria-label') || e.id, Math.round(e.getBoundingClientRect().height)])
+				.filter((/** @type {any} */ v) => v[1] < 43);
+			const out = [...el.querySelectorAll('*')].filter((/** @type {any} */ e) => e.offsetParent && e.getBoundingClientRect().right > 391).length;
+			return { left: box.left, right: box.right, small, out, wide: el.scrollWidth - el.clientWidth };
+		});
+		h.check(size.left >= 0 && size.right <= 390 && size.out === 0 && size.wide <= 1, 'it fits 390 px ' + JSON.stringify(size));
+		h.check(size.small.length === 0, 'everything to press is finger-sized ' + JSON.stringify(size.small));
+		await page.screenshot({ path: 'test-results/build-effects-phone.png' }).catch(() => {});
+		await closeWindow();
+		await page.setViewportSize({ width: 1280, height: 720 });
+	});
+
+	await part(15, 'a node saved by 1.0.0', async () => {
+		const old = { label: 'fx', type: 'buildeffect', style: 'voxels', motion: 'swirl', direction: 'build', order: 'bottom up', seconds: 16, easing: 'smooth', size: 0.15, cubes: 2000, seed: 3, hideFirst: false };
+		await page.evaluate((data) => {
+			const S = window.__tp.test.v1;
+			const swap = (list) => list.map((n) => (n.id === 'fx' ? { ...n, data } : n));
+			S.flowNodes.update(swap);
+			S.flowGraphs.update((all) => ({ ...all, scene: { ...all.scene, nodes: swap(all.scene.nodes) } }));
+		}, old);
+		const was = await cubesAt(page, 0.5);
+		await setNode(page, { ...BASE, motion: 'swirl' });
+		h.check(was.count > 0 && was.grey === 0 && (await cubesAt(page, 0.5)).key === was.key, 'without the new settings and with their defaults: the same picture');
+		await cubesAt(page, null);
+	});
+
+	await part(8, 'unloaded in the middle', async () => {
+		await setNode(page, BASE);
+		await setNode(page, { seconds: 30 });
+		await fire(page);
+		await h.eventually(() => look(page), (r) => r.cubes > 100, 'premise: a build runs', 10000);
+		await page.evaluate(() => window.__tp.test.v1.moduleSDK.unloadModule('build-effects'));
+		await page.waitForTimeout(500);
+		const left = await page.evaluate(() => {
+			let sc;
+			window.__tp.test.v1.objectsGroup.subscribe((v) => (sc = v))();
+			while (sc.parent) sc = sc.parent;
+			return { group: !!sc.getObjectByName('build-effects'), debug: typeof window.__buildEffects };
+		});
+		const end = await look(page);
+		h.check(!left.group && left.debug === 'undefined' && end.drawn === 4 && end.untouched, 'the boxes are back and nothing of the module is left ' + JSON.stringify([left, end]));
+	});
 
 	h.check(errors.length === 0, 'no page error ' + errors.join(' | ').slice(0, 300));
 	await h.finish(browser);
