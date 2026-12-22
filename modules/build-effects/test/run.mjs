@@ -474,6 +474,46 @@ const box = (/** @type {number[]} */ size, /** @type {any} */ color, seg = 1) =>
 	check(core.planParts([wide], 300).length <= 300, 'more parts than the cap stay together');
 }
 
+// ---- two motions ------------------------------------------------------------------------------
+{
+	const s = core.cleanSettings({ motion: 'swirl', motionTop: 'fly in', changeAt: 0.5, changeSoft: 0.4 });
+	const env = { r: 2, tall: 4, unit: 0.1, look: s };
+	const at = (/** @type {any} */ set, /** @type {number} */ h, /** @type {number} */ u) => ({ ...core.moveMixed({}, set, core.topShare(set, h, 4), u, u, 0.7, -0.4, h, env, 0.3, 0.6, 0.2, 0.8) });
+	const pure = (/** @type {string} */ m, /** @type {number} */ h, /** @type {number} */ u) => ({ ...core.moveUnit({}, m, s.easing, u, u, 0.7, -0.4, h, env, 0.3, 0.6, 0.2, 0.8) });
+	const same = (/** @type {any} */ x, /** @type {any} */ y) => JSON.stringify(x) === JSON.stringify(y);
+	check(same(at(s, 0.2, 0.4), pure('swirl', 0.2, 0.4)), 'two motions: the bottom has the first one');
+	check(same(at(s, 3.8, 0.4), pure('fly in', 3.8, 0.4)), 'two motions: the top has the second one');
+	const mid = at(s, 2, 0.4);
+	const [m1, m2] = [pure('swirl', 2, 0.4), pure('fly in', 2, 0.4)];
+	check(Math.abs(mid.a - (m1.a + m2.a) / 2) < 1e-9 && Math.abs(mid.h - (m1.h + m2.h) / 2) < 1e-9, 'two motions: half way up it is half of each');
+	let step = 0;
+	for (let h = 0; h < 4; h += 0.01) step = Math.max(step, Math.abs(core.topShare(s, h + 0.01, 4) - core.topShare(s, h, 4)));
+	check(step < 0.02, 'two motions: a soft change has no line in it');
+	check([0, 1.9, 2, 4].map((h) => core.topShare({ ...s, changeSoft: 0 }, h, 4)).join() === '0,0,1,1', 'two motions: soft change 0 is a hard line');
+	check([0, 1, 2, 3, 4].every((h) => same(at(s, h, 1), pure('swirl', h, 1)) && at(s, h, 1).a === 0.7 && at(s, h, 1).h === h), 'two motions: every cube ends exactly at home');
+	const old = core.cleanSettings({ motion: 'swirl' });
+	check(old.motionTop === 'same' && [0, 2, 4].every((h) => core.topShare(old, h, 4) === 0 && same(at(old, h, 0.4), pure('swirl', h, 0.4))), 'two motions: off by default, nothing changes');
+	const f = (/** @type {string} */ k) => core.FIELDS.find((/** @type {any} */ x) => x.key === k);
+	check(core.matters(f('curve'), s) && core.matters(f('swirlTurns'), s) && !core.matters(f('jump'), s) && !core.matters(f('changeAt'), old), 'two motions: the details of both are in use');
+	check(core.checkRecipe({ recipe: 'build-effects', version: 1, motionTop: 'explode' }).ok === false, 'two motions: an unknown one is refused');
+}
+
+// ---- the take over wave and the breath ----------------------------------------------------------
+{
+	const { sunk, swell, turnOf } = await import('../src/sink.js');
+	const before = (/** @type {number} */ settle, /** @type {number} */ rank) => { const u = Math.min(1, Math.max(0, (settle / 0.85 - 0.3 * rank) / 0.7)); return u * u * (3 - 2 * u); };
+	let same = true;
+	for (let t = 0; t <= 1; t += 0.05) for (const r of [0, 0.3, 1]) same &&= sunk(turnOf(t, r)) === before(t, r);
+	check(same, 'take over: the default wave is what it was');
+	check([0, 0.3, 0.6, 0.9].every((w) => [0, 0.5, 1].every((r) => turnOf(0, r, w) === 0 && turnOf(0.851, r, w) > 0.99)), 'take over: every cube is in before they vanish, whatever the wave');
+	check(turnOf(0.3, 0, 0.8) === 1 && turnOf(0.3, 1, 0.8) === 0, 'take over: a strong wave is done below while it waits above');
+	check(swell(0, 0.6) === 0 && Math.abs(swell(0.3, 0.6) - 1) < 1e-9 && swell(0.6, 0.6) === 0 && swell(1, 0.6) === 0, 'breath: out once and back');
+	check(sunk(0.3, 0.33) === 0 && sunk(1, 0.33) === 1, 'breath: first out, then in');
+	const d = core.cleanSettings({});
+	check(d.breath === 0 && d.leaveOrder === 'same' && d.leaveWave === 0.3, 'breath: off by default');
+	check(core.checkRecipe({ recipe: 'build-effects', version: 1, breath: 3 }).ok === false, 'breath: a value out of range is refused');
+}
+
 // ---- the real module on a fake api -------------------------------------------------------------
 const bundle = path.join(HERE, '..', 'module.js');
 const mod = (await import(pathToFileURL(bundle).href)).default;

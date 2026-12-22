@@ -25,6 +25,9 @@ does something for the style you chose. An older node looks as it always did: ev
 | style | `style` | voxels, pieces, hologram | voxels | What it is built from: small cubes, its own parts, or see-through blocks. |
 | direction | `direction` | build, break apart | build | Build it, or the exact same backwards. |
 | motion | `motion` | fly in, rain down, rise, swirl, layers, pile, grow | fly in | How cubes or parts reach their place. |
+| motion higher up | `motionTop` | same, fly in, rain down, rise, swirl, layers, pile, grow | same | Another motion for the upper part, so the bottom can swirl while the top flies in. same: one motion for all. |
+| change height | `changeAt` | 0 to 1 | 0.5 | Where the second motion begins: 0 is the bottom of the object, 1 the top. |
+| soft change | `changeSoft` | 0 to 1 | 0.4 | How gradually one motion turns into the other. 0 is a hard line. |
 | order | `order` | bottom up, top down, from the middle, left to right, random, all at once | bottom up | What comes first. |
 | seed | `seed` | 0 to 1000000 | 1 | Another number, another shuffle. |
 | hidden until built | `hideFirst` | on, off | off | In Play the object is not shown until the trigger fires. |
@@ -34,6 +37,10 @@ does something for the style you chose. An older node looks as it always did: ev
 | uneven start | `uneven` | 0 to 1 | 0.08 | How ragged the front of the build is. The layers motion keeps it straight. |
 | take over | `takeover` | 0.1 to 3 s | 0.35 | How long the real object takes to come through the cubes at the end. |
 | take over style | `takeoverStyle` | shrink, sink in | shrink | shrink: cubes get smaller on the real object. sink in: they slide straight into it, so no cracks open. |
+| take over direction | `leaveOrder` | same, bottom up, top down, from the middle, left to right, random, all at once | same | Where the real object comes through first. same: in the order it was built. |
+| take over wave | `leaveWave` | 0 to 0.9 | 0.3 | 0: the real object comes through everywhere at once. Higher: one part after another, as a wave. Give it time with take over. |
+| breath | `breath` | 0 to 1 | 0 | The object breathes once: its cubes swell outwards as the wave passes, then sink into the real surface. 0 is off, 1 is deep. |
+| breath length | `breathLength` | 0.2 to 0.9 | 0.6 | How much of the wave is breath and how much is sinking in. High is a slow breath and a quick change. |
 | cube size | `size` | 0.01 to 5 m | 0.12 | Edge of a cube. With a size mix it is the smallest cube; the larger ones are 2, 3 and 4 times as big. |
 | size mix | `mix` | 0 to 1 | 0 | 0: all cubes the same. 1: large ones fill flat areas, small ones keep edges and details. |
 | most cubes | `cubes` | 50 to 6000 | 2000 | The limit for one object. With too many cubes for it they grow until they fit. |
@@ -84,6 +91,18 @@ With **grey to colour** the cubes start in the greys between the two you pick. *
 its colour as it locks. **wave after the build**: the whole thing stands grey, then colour spreads over it. Both
 fit inside the seconds. The colour is complete before the real object takes over, and breaking apart shows the
 same backwards.
+
+## A breath before it becomes real
+
+With **sink in**, **take over wave** lets the real object come through part by part, **take over direction** says
+from where. **breath** makes the cubes swell outwards as the wave passes and then sink in, so the object breathes
+once and is real behind the breath. **breath length** is how much of the wave is breath. Give it one to two
+seconds of **take over**. Breaking apart shows the same backwards.
+
+## Two motions in one
+
+**motion higher up** gives the upper part a motion of its own: the bottom can swirl while the top flies in.
+**change height** is where the second one begins, **soft change** how gradually. The preset **Swirl and fly** does it.
 
 ## When the real object takes over
 

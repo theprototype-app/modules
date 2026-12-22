@@ -1,6 +1,7 @@
 // modules/build-effects/src/recipe.js
 var STYLES = ["voxels", "pieces", "hologram"];
 var MOTIONS = ["fly in", "rain down", "rise", "swirl", "layers", "pile", "grow"];
+var TOPS = ["same", ...MOTIONS];
 var DIRECTIONS = ["build", "break apart"];
 var ORDERS = ["bottom up", "top down", "from the middle", "left to right", "random", "all at once"];
 var EASINGS = ["soft landing", "smooth", "snap", "bounce", "even"];
@@ -15,11 +16,16 @@ var MOVES = { style: ["voxels", "pieces"] };
 var GREY = { style: ["voxels"], colour: ["grey to colour"] };
 var WAVE = { ...GREY, colourMoment: ["wave after the build"] };
 var FAR = { ...MOVES, motion: ["fly in", "rain down", "rise", "swirl", "layers", "pile"] };
+var SINKS = { ...VOX, takeoverStyle: ["sink in"] };
+var TWO = { ...MOVES, motionTop: MOTIONS };
 var TURNS = { ...MOVES, motion: ["fly in", "rain down", "rise", "pile"] };
 var FIELDS = [
   { key: "style", group: "Effect", label: "style", type: "choice", options: STYLES, def: "voxels", card: true, doc: "What it is built from: small cubes, its own parts, or see-through blocks." },
   { key: "direction", group: "Effect", label: "direction", type: "choice", options: DIRECTIONS, def: "build", card: true, doc: "Build it, or the exact same backwards." },
   { key: "motion", group: "Effect", label: "motion", type: "choice", options: MOTIONS, def: "fly in", only: MOVES, card: true, doc: "How cubes or parts reach their place." },
+  { key: "motionTop", group: "Effect", label: "motion higher up", type: "choice", options: TOPS, def: "same", only: MOVES, doc: "Another motion for the upper part, so the bottom can swirl while the top flies in. same: one motion for all." },
+  { key: "changeAt", group: "Effect", label: "change height", type: "number", min: 0, max: 1, step: 0.05, def: 0.5, only: TWO, doc: "Where the second motion begins: 0 is the bottom of the object, 1 the top." },
+  { key: "changeSoft", group: "Effect", label: "soft change", type: "number", min: 0, max: 1, step: 0.05, def: 0.4, only: TWO, doc: "How gradually one motion turns into the other. 0 is a hard line." },
   { key: "order", group: "Effect", label: "order", type: "choice", options: ORDERS, def: "bottom up", card: true, doc: "What comes first." },
   { key: "seed", group: "Effect", label: "seed", type: "whole", min: 0, max: 1e6, to: 100, step: 1, def: 1, card: true, doc: "Another number, another shuffle." },
   { key: "hideFirst", group: "Effect", label: "hidden until built", type: "switch", def: false, only: { direction: ["build"] }, card: true, doc: "In Play the object is not shown until the trigger fires." },
@@ -29,6 +35,10 @@ var FIELDS = [
   { key: "uneven", group: "Timing", label: "uneven start", type: "number", min: 0, max: 1, step: 0.02, def: 0.08, only: VOX, doc: "How ragged the front of the build is. The layers motion keeps it straight." },
   { key: "takeover", group: "Timing", label: "take over", type: "number", min: 0.1, max: 3, step: 0.05, unit: "s", def: 0.35, only: VOX, doc: "How long the real object takes to come through the cubes at the end." },
   { key: "takeoverStyle", group: "Timing", label: "take over style", type: "choice", options: TAKEOVERS, def: "shrink", only: VOX, doc: "shrink: cubes get smaller on the real object. sink in: they slide straight into it, so no cracks open." },
+  { key: "leaveOrder", group: "Take over", label: "take over direction", type: "choice", options: ["same", ...ORDERS], def: "same", only: SINKS, doc: "Where the real object comes through first. same: in the order it was built." },
+  { key: "leaveWave", group: "Take over", label: "take over wave", type: "number", min: 0, max: 0.9, step: 0.05, def: 0.3, only: SINKS, doc: "0: the real object comes through everywhere at once. Higher: one part after another, as a wave. Give it time with take over." },
+  { key: "breath", group: "Take over", label: "breath", type: "number", min: 0, max: 1, step: 0.05, def: 0, only: SINKS, doc: "The object breathes once: its cubes swell outwards as the wave passes, then sink into the real surface. 0 is off, 1 is deep." },
+  { key: "breathLength", group: "Take over", label: "breath length", type: "number", min: 0.2, max: 0.9, step: 0.05, def: 0.6, only: SINKS, doc: "How much of the wave is breath and how much is sinking in. High is a slow breath and a quick change." },
   { key: "size", group: "Cubes", label: "cube size", type: "number", min: 0.01, max: 5, from: 0.02, to: 1, step: 0.01, unit: "m", def: 0.12, only: VOX, card: true, doc: "Edge of a cube. With a size mix it is the smallest cube; the larger ones are 2, 3 and 4 times as big." },
   { key: "mix", group: "Cubes", label: "size mix", type: "number", min: 0, max: 1, step: 0.05, def: 0, only: VOX, card: true, doc: "0: all cubes the same. 1: large ones fill flat areas, small ones keep edges and details." },
   { key: "cubes", group: "Cubes", label: "most cubes", type: "whole", min: 50, max: HARD_CAP, from: 100, step: 100, def: 2e3, only: VOX, card: true, doc: "The limit for one object. With too many cubes for it they grow until they fit." },
@@ -53,7 +63,7 @@ var GROUPS = [...new Set(FIELDS.map((f) => f.group))];
 var FIELD = new Map(FIELDS.map((f) => [f.key, f]));
 var DEFAULTS = Object.freeze(Object.fromEntries(FIELDS.map((f) => [f.key, f.def])));
 var isHex = (v) => typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v);
-var matters = (f, s) => !f.only || Object.entries(f.only).every(([k, list]) => list.includes(s?.[k] ?? DEFAULTS[k]));
+var matters = (f, s) => !f.only || Object.entries(f.only).every(([k, list]) => list.includes(s?.[k] ?? DEFAULTS[k]) || k === "motion" && list.includes(s?.motionTop ?? DEFAULTS.motionTop));
 function allowed(f) {
   if (f.type === "choice") return "one of " + (f.options ?? []).map((o) => '"' + o + '"').join(", ");
   if (f.type === "switch") return "true or false";
@@ -168,6 +178,7 @@ var detailDocs = () => Object.fromEntries(
   })
 );
 var SINK = { takeoverStyle: "sink in", takeover: 0.6 };
+var BREATH = { takeover: 2, leaveOrder: "bottom up", leaveWave: 0.45, breath: 0.5 };
 var READY_MIXES = Object.fromEntries(
   Object.entries({
     "Voxel storm": { motion: "swirl", order: "random", seconds: 4 },
@@ -179,6 +190,7 @@ var READY_MIXES = Object.fromEntries(
     "Big and small": { motion: "fly in", mix: 1, size: 0.08, ...SINK, cubes: 3e3, seconds: 5, kick: 0.4 },
     "Clay to colour": { motion: "rise", mix: 0.7, size: 0.08, ...SINK, cubes: 3e3, seconds: 6, colour: "grey to colour", colourMoment: "wave after the build", fade: 0.8, waveTime: 0.4 },
     "Colour on touch": { motion: "rain down", easing: "bounce", order: "random", seconds: 5, ...SINK, colour: "grey to colour", fade: 0.5 },
+    "Swirl and fly": { motion: "swirl", motionTop: "fly in", changeAt: 0.45, changeSoft: 0.5, seconds: 6, mix: 1, size: 0.08, cubes: 6e3, ...SINK, ...BREATH, colour: "grey to colour" },
     "Slow orbit": { motion: "swirl", swirlTurns: 2, distance: 1.6, order: "from the middle", overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, ...SINK, colour: "grey to colour", fade: 0.8 },
     "Turn to stone": { motion: "pile", direction: "break apart", seconds: 5, mix: 0.6, ...SINK, easing: "smooth", colour: "grey to colour", colourMoment: "wave after the build", waveOrder: "top down", waveTime: 0.4 },
     "Red alert": { style: "hologram", blockColour: "#ff4a3a", fillColour: "#ffb39f", order: "from the middle", seconds: 4 }
@@ -371,11 +383,11 @@ function* sinksOf(grid, boxes, cell, cells) {
           const at = (c[0] + 1) * step[0] + (c[1] + 1) * step[1] + (c[2] + 1) * step[2];
           if (cells.state[at] & OUTSIDE2) return layer;
           if (!(cells.state[at] & SURFACE2)) continue;
-          const other = planes[
+          const other2 = planes[
             /** @type {number} */
             slotAt.get(at)
           ];
-          for (let i = 0; i < other.length; i += 4) for (let j = 0; j < own.length; j += 4) if (other[i] * own[j] + other[i + 1] * own[j + 1] + other[i + 2] * own[j + 2] < 0.2 && other[i + k] * dir > 0.05) return layer;
+          for (let i = 0; i < other2.length; i += 4) for (let j = 0; j < own.length; j += 4) if (other2[i] * own[j] + other2[i + 1] * own[j + 1] + other2[i + 2] * own[j + 2] < 0.2 && other2[i + k] * dir > 0.05) return layer;
         }
     }
     return most;
@@ -473,10 +485,12 @@ function* sinksOf(grid, boxes, cell, cells) {
   }
   return { sink, glow };
 }
-function sunk(settle, rank) {
-  const u = Math.min(1, Math.max(0, (settle / 0.85 - 0.3 * rank) / 0.7));
-  return u * u * (3 - 2 * u);
+var turnOf = (settle, rank, wave = 0.3) => Math.min(1, Math.max(0, (settle / 0.85 - wave * rank) / (1 - wave)));
+function sunk(u, wait = 0) {
+  const v = wait ? Math.min(1, Math.max(0, (u - wait) / (1 - wait))) : u;
+  return v * v * (3 - 2 * v);
 }
+var swell = (u, length) => u < length ? Math.sin(Math.PI * u / length) ** 2 : 0;
 var vanish = (settle) => settle <= 0.85 ? 1 : Math.max(0, 1 - (settle - 0.85) / 0.15);
 
 // modules/build-effects/src/core.js
@@ -650,6 +664,24 @@ function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r4) {
     }
   }
   if (kick && u > 0.75) o.s *= 1 + kick * 0.6 * Math.sin(Math.PI * (u - 0.75) / 0.25);
+  return o;
+}
+function topShare(s, h, tall) {
+  if (!s.motionTop || s.motionTop === "same" || s.motionTop === s.motion) return 0;
+  const at = tall > 1e-6 ? h / tall : 0;
+  if (!(s.changeSoft > 0)) return at >= s.changeAt ? 1 : 0;
+  return smooth(clamp01((at - s.changeAt) / s.changeSoft + 0.5));
+}
+var other = { a: 0, b: 0, h: 0, angle: 0, s: 1 };
+function moveMixed(o, s, top, u, move, a, b, h, env, r1, r2, r3, r4) {
+  moveUnit(o, top >= 1 ? s.motionTop : s.motion, s.easing, u, move, a, b, h, env, r1, r2, r3, r4);
+  if (top <= 0 || top >= 1 || u >= 1) return o;
+  moveUnit(other, s.motionTop, s.easing, u, move, a, b, h, env, r1, r2, r3, r4);
+  o.a = lerp(o.a, other.a, top);
+  o.b = lerp(o.b, other.b, top);
+  o.h = lerp(o.h, other.h, top);
+  o.angle = lerp(o.angle, other.angle, top);
+  o.s = lerp(o.s, other.s, top);
   return o;
 }
 var settleSize = (settle, r) => 1 - smooth(clamp01((settle - 0.4 * r) / 0.6));
@@ -1305,6 +1337,7 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
   const { sizes } = cloud;
   const tall = [0, 1, 2].reduce((best, k) => Math.abs(U[k]) > Math.abs(U[best]) ? k : best, 0);
   env.look = s;
+  const tops = Float32Array.from({ length: n }, (_, i) => topShare(s, h[i], env.tall));
   const rnd = new Float32Array(n * 4);
   const axes = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
@@ -1330,7 +1363,10 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     mesh.setColorAt(i, color.setRGB(cloud.colors[i * 3] * k, cloud.colors[i * 3 + 1] * k, cloud.colors[i * 3 + 2] * k));
   }
   const sinks = !calm && s.takeoverStyle === "sink in" && cloud.sink ? cloud.sink : null;
-  const turns = sinks ? ranksOf(s.order === "random" ? "bottom up" : s.order, plan, s.seed, 0) : null;
+  const turns = sinks ? ranksOf(s.leaveOrder !== "same" ? s.leaveOrder : s.order === "random" ? "bottom up" : s.order, plan, s.seed, 0) : null;
+  const breath = sinks ? s.breath : 0;
+  const wait = breath ? s.breathLength * 0.55 : 0;
+  const waved = breath > 0 || s.leaveWave !== 0.3 || s.leaveOrder !== "same";
   const own = (steps.grey || sinks) && n ? Float32Array.from(mesh.instanceColor.array) : null;
   const grey = steps.grey && own ? new Float32Array(n * 3) : null;
   const tinted = own ? new Float64Array(n).fill(1) : null;
@@ -1354,7 +1390,7 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     for (let i = 0; i < n; i++) {
       const u = calm ? 1 : unitProgress(phase.move, ranks[i], share);
       if (sizes) env.half = cloud.cell * sizes[i * 3 + tall] / 2;
-      moveUnit(o, s.motion, s.easing, u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
+      moveMixed(o, s, tops[i], u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
       let size = o.s;
       if (phase.settle > 0 && !calm && !sinks) size *= settleSize(phase.settle, rnd[i * 4]);
       size *= cloud.cell * (u < 1 ? s.flying : 1);
@@ -1366,9 +1402,22 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
       let sy = sizes ? size * sizes[i * 3 + 1] : size;
       let sz = sizes ? size * sizes[i * 3 + 2] : size;
       if (sinks && turns && phase.settle > 0) {
-        const k = sunk(phase.settle, turns[i]);
+        const turn = turnOf(phase.settle, turns[i], s.leaveWave);
+        const k = sunk(turn, wait);
         const left = vanish(phase.settle);
         const j = i * 6;
+        const out = breath ? breath * swell(turn, s.breathLength) : 0;
+        if (out > 0) {
+          const way = Math.hypot(sinks[j], sinks[j + 1], sinks[j + 2]);
+          const by = way > 1e-9 ? -out * env.r * 0.08 * (0.95 + 0.1 * rnd[i * 4]) / way : 0;
+          x += by * sinks[j];
+          y += by * sinks[j + 1];
+          z += by * sinks[j + 2];
+          const more = 1 + out * 0.3;
+          sx *= more;
+          sy *= more;
+          sz *= more;
+        }
         x += k * sinks[j];
         y += k * sinks[j + 1];
         z += k * sinks[j + 2];
@@ -1409,10 +1458,11 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
   function tint(built) {
     if (!own || !tinted) return;
     const { settle } = voxelPhase(built, s);
-    const even = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
+    const all = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
     const c = mesh.instanceColor.array;
     let changed = false;
     for (let i = 0; i < n; i++) {
+      const even = sinks && turns && waved && cloud.glow && settle > 0 ? Math.min(1, turnOf(settle, turns[i], s.leaveWave) / 0.5) : all;
       const k = even ? 1 + even : colourAt(built, steps, ranks[i], share, waveRanks[i]);
       if (k === tinted[i]) continue;
       tinted[i] = k;
@@ -1534,7 +1584,7 @@ function pieceView(THREE, _parent, object, s, _cloud, calm) {
         const u = unitProgress(built, ranks[i], share);
         if (u >= 1) continue;
         const r = [0, 1, 2, 3].map((k) => hash01(s.seed, i, k));
-        moveUnit(o, s.motion, s.easing, u, built, a[i], b[i], h[i], env, r[0], r[1], r[2], r[3]);
+        moveMixed(o, s, topShare(s, h[i], env.tall), u, built, a[i], b[i], h[i], env, r[0], r[1], r[2], r[3]);
         const gone = calm ? u < 0.5 : o.s < 2e-3;
         if (calm && !gone) continue;
         if (!gone) {

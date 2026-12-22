@@ -468,6 +468,37 @@ h.run(async () => {
 		await h.eventually(() => look(page), idle, 'let go: the four boxes', 6000);
 	});
 
+	await part(17, 'two motions', async () => {
+		const at = async (more) => {
+			await setNode(page, { ...BASE, size: 0.15, seconds: 5, ...more });
+			return cubesAt(page, 0.35, { size: 0.15, seconds: 5, ...more });
+		};
+		const swirl = await at({ motion: 'swirl', motionTop: 'same' });
+		const fly = await at({ motion: 'fly in', motionTop: 'same' });
+		const both = await at({ motion: 'swirl', motionTop: 'fly in', changeAt: 0.5, changeSoft: 0.4 });
+		h.check(both.count === swirl.count && both.key !== swirl.key && both.key !== fly.key, 'swirl below, fly in above: neither of the two alone ' + JSON.stringify({ cubes: both.count }));
+		const again = await at({ motion: 'swirl', motionTop: 'fly in', changeAt: 0.5, changeSoft: 0.4 });
+		h.check(again.key === both.key, 'and the same every time');
+		await cubesAt(page, null);
+	});
+
+	await part(18, 'a breath', async () => {
+		const set = { size: 0.12, mix: 1, seconds: 5, takeoverStyle: 'sink in', takeover: 2, leaveOrder: 'bottom up', leaveWave: 0.6 };
+		const at = async (more, t) => {
+			await setNode(page, { ...BASE, ...set, ...more });
+			return cubesAt(page, t, { ...set, ...more });
+		};
+		const still = await at({ breath: 0 }, 0.75);
+		const deep = await at({ breath: 1 }, 0.75);
+		h.check(still.count > 0 && deep.count === still.count && deep.key !== still.key, 'the cubes swell on the way in ' + JSON.stringify({ cubes: deep.count }));
+		const down = await at({ breath: 1, leaveOrder: 'top down' }, 0.75);
+		h.check(down.key !== deep.key, 'from the top it is another picture');
+		const locked = [await at({ breath: 0 }, 0.59), await at({ breath: 1 }, 0.59)];
+		h.check(locked[0].key === locked[1].key, 'before the take over a breath changes nothing');
+		await cubesAt(page, null);
+		await h.eventually(() => look(page), idle, 'let go: the four boxes', 6000);
+	});
+
 	await part(8, 'unloaded in the middle', async () => {
 		await setNode(page, BASE);
 		await setNode(page, { seconds: 30 });

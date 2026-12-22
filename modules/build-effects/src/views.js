@@ -2,7 +2,7 @@
 // Every view answers one question, `show(built)`: the picture at 0 (nothing) .. 1 (the real object).
 
 import * as core from './core.js';
-import { sunk, vanish } from './sink.js';
+import { sunk, vanish, swell, turnOf } from './sink.js';
 import { drawablesOf, hasLight } from './surface.js';
 import { isDrawable } from './stage.js';
 
@@ -47,6 +47,7 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 	/** the cube's height, for one that starts on the ground */
 	const tall = [0, 1, 2].reduce((best, k) => (Math.abs(U[k]) > Math.abs(U[best]) ? k : best), 0);
 	env.look = s;
+	const tops = Float32Array.from({ length: n }, (_, i) => core.topShare(s, h[i], env.tall));
 	const rnd = new Float32Array(n * 4);
 	const axes = new Float32Array(n * 3);
 	for (let i = 0; i < n; i++) {
@@ -74,7 +75,11 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 	// grey to colour: both ends per cube, and how far each one was drawn last
 	const sinks = !calm && s.takeoverStyle === 'sink in' && cloud.sink ? cloud.sink : null;
 	// they go in from one side to the other, never at random: a lone cube on the outline would be a crumb
-	const turns = sinks ? core.ranksOf(s.order === 'random' ? 'bottom up' : s.order, plan, s.seed, 0) : null;
+	const turns = sinks ? core.ranksOf(s.leaveOrder !== 'same' ? s.leaveOrder : s.order === 'random' ? 'bottom up' : s.order, plan, s.seed, 0) : null;
+	// a breath: out along the way it will sink in, by up to a twelfth of its radius, then in
+	const breath = sinks ? s.breath : 0;
+	const wait = breath ? s.breathLength * 0.55 : 0;
+	const waved = breath > 0 || s.leaveWave !== 0.3 || s.leaveOrder !== 'same';
 	const own = (steps.grey || sinks) && n ? Float32Array.from(mesh.instanceColor.array) : null;
 	const grey = steps.grey && own ? new Float32Array(n * 3) : null;
 	const tinted = own ? new Float64Array(n).fill(1) : null;
@@ -101,7 +106,7 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 		for (let i = 0; i < n; i++) {
 			const u = calm ? 1 : core.unitProgress(phase.move, ranks[i], share);
 			if (sizes) env.half = (cloud.cell * sizes[i * 3 + tall]) / 2;
-			core.moveUnit(o, s.motion, s.easing, u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
+			core.moveMixed(o, s, tops[i], u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
 			let size = o.s;
 			if (phase.settle > 0 && !calm && !sinks) size *= core.settleSize(phase.settle, rnd[i * 4]);
 			size *= cloud.cell * (u < 1 ? s.flying : 1);
@@ -113,9 +118,23 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 			let sy = sizes ? size * sizes[i * 3 + 1] : size;
 			let sz = sizes ? size * sizes[i * 3 + 2] : size;
 			if (sinks && turns && phase.settle > 0) {
-				const k = sunk(phase.settle, turns[i]);
+				const turn = turnOf(phase.settle, turns[i], s.leaveWave);
+				const k = sunk(turn, wait);
 				const left = vanish(phase.settle);
 				const j = i * 6;
+				const out = breath ? breath * swell(turn, s.breathLength) : 0;
+				if (out > 0) {
+					const way = Math.hypot(sinks[j], sinks[j + 1], sinks[j + 2]);
+					// each a little differently, so no two faces lie in one plane
+					const by = way > 1e-9 ? (-out * env.r * 0.08 * (0.95 + 0.1 * rnd[i * 4])) / way : 0;
+					x += by * sinks[j];
+					y += by * sinks[j + 1];
+					z += by * sinks[j + 2];
+					const more = 1 + out * 0.3;
+					sx *= more;
+					sy *= more;
+					sz *= more;
+				}
 				x += k * sinks[j];
 				y += k * sinks[j + 1];
 				z += k * sinks[j + 2];
@@ -158,15 +177,16 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 		if (!own || !tinted) return;
 		const { settle } = core.voxelPhase(built, s);
 		// the sinking ones lose their own shade, and steps get as light as the slope they stand for
-		const even = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
+		const all = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
 		const c = mesh.instanceColor.array;
 		let changed = false;
 		for (let i = 0; i < n; i++) {
+			const even = sinks && turns && waved && cloud.glow && settle > 0 ? Math.min(1, turnOf(settle, turns[i], s.leaveWave) / 0.5) : all;
 			const k = even ? 1 + even : core.colourAt(built, steps, ranks[i], share, waveRanks[i]);
 			if (k === tinted[i]) continue;
 			tinted[i] = k;
 			changed = true;
-			for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || !grey && !even ? own[j] : even && cloud.glow ? own[j] + (cloud.colors[j] * cloud.glow[i] - own[j]) * even : grey[j] + (own[j] - grey[j]) * k;
+			for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || (!grey && !even) ? own[j] : even && cloud.glow ? own[j] + (cloud.colors[j] * cloud.glow[i] - own[j]) * even : grey[j] + (own[j] - grey[j]) * k;
 		}
 		if (changed) mesh.instanceColor.needsUpdate = true;
 	}
@@ -292,7 +312,7 @@ export function pieceView(THREE, _parent, object, s, _cloud, calm) {
 				const u = core.unitProgress(built, ranks[i], share);
 				if (u >= 1) continue;
 				const r = [0, 1, 2, 3].map((k) => core.hash01(s.seed, i, k));
-				core.moveUnit(o, s.motion, s.easing, u, built, a[i], b[i], h[i], env, r[0], r[1], r[2], r[3]);
+				core.moveMixed(o, s, core.topShare(s, h[i], env.tall), u, built, a[i], b[i], h[i], env, r[0], r[1], r[2], r[3]);
 				const gone = calm ? u < 0.5 : o.s < 0.002;
 				if (calm && !gone) continue;
 				if (!gone) {

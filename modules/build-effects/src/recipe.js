@@ -6,6 +6,8 @@
 
 export const STYLES = ['voxels', 'pieces', 'hologram'];
 export const MOTIONS = ['fly in', 'rain down', 'rise', 'swirl', 'layers', 'pile', 'grow'];
+/** what a second motion for the upper part can be: "same" = none */
+export const TOPS = ['same', ...MOTIONS];
 export const DIRECTIONS = ['build', 'break apart'];
 export const ORDERS = ['bottom up', 'top down', 'from the middle', 'left to right', 'random', 'all at once'];
 export const EASINGS = ['soft landing', 'smooth', 'snap', 'bounce', 'even'];
@@ -26,6 +28,8 @@ const MOVES = { style: ['voxels', 'pieces'] };
 const GREY = { style: ['voxels'], colour: ['grey to colour'] };
 const WAVE = { ...GREY, colourMoment: ['wave after the build'] };
 const FAR = { ...MOVES, motion: ['fly in', 'rain down', 'rise', 'swirl', 'layers', 'pile'] };
+const SINKS = { ...VOX, takeoverStyle: ['sink in'] };
+const TWO = { ...MOVES, motionTop: MOTIONS };
 const TURNS = { ...MOVES, motion: ['fly in', 'rain down', 'rise', 'pile'] };
 
 /**
@@ -40,6 +44,9 @@ export const FIELDS = [
 	{ key: 'style', group: 'Effect', label: 'style', type: 'choice', options: STYLES, def: 'voxels', card: true, doc: 'What it is built from: small cubes, its own parts, or see-through blocks.' },
 	{ key: 'direction', group: 'Effect', label: 'direction', type: 'choice', options: DIRECTIONS, def: 'build', card: true, doc: 'Build it, or the exact same backwards.' },
 	{ key: 'motion', group: 'Effect', label: 'motion', type: 'choice', options: MOTIONS, def: 'fly in', only: MOVES, card: true, doc: 'How cubes or parts reach their place.' },
+	{ key: 'motionTop', group: 'Effect', label: 'motion higher up', type: 'choice', options: TOPS, def: 'same', only: MOVES, doc: 'Another motion for the upper part, so the bottom can swirl while the top flies in. same: one motion for all.' },
+	{ key: 'changeAt', group: 'Effect', label: 'change height', type: 'number', min: 0, max: 1, step: 0.05, def: 0.5, only: TWO, doc: 'Where the second motion begins: 0 is the bottom of the object, 1 the top.' },
+	{ key: 'changeSoft', group: 'Effect', label: 'soft change', type: 'number', min: 0, max: 1, step: 0.05, def: 0.4, only: TWO, doc: 'How gradually one motion turns into the other. 0 is a hard line.' },
 	{ key: 'order', group: 'Effect', label: 'order', type: 'choice', options: ORDERS, def: 'bottom up', card: true, doc: 'What comes first.' },
 	{ key: 'seed', group: 'Effect', label: 'seed', type: 'whole', min: 0, max: 1000000, to: 100, step: 1, def: 1, card: true, doc: 'Another number, another shuffle.' },
 	{ key: 'hideFirst', group: 'Effect', label: 'hidden until built', type: 'switch', def: false, only: { direction: ['build'] }, card: true, doc: 'In Play the object is not shown until the trigger fires.' },
@@ -50,6 +57,10 @@ export const FIELDS = [
 	{ key: 'uneven', group: 'Timing', label: 'uneven start', type: 'number', min: 0, max: 1, step: 0.02, def: 0.08, only: VOX, doc: 'How ragged the front of the build is. The layers motion keeps it straight.' },
 	{ key: 'takeover', group: 'Timing', label: 'take over', type: 'number', min: 0.1, max: 3, step: 0.05, unit: 's', def: 0.35, only: VOX, doc: 'How long the real object takes to come through the cubes at the end.' },
 	{ key: 'takeoverStyle', group: 'Timing', label: 'take over style', type: 'choice', options: TAKEOVERS, def: 'shrink', only: VOX, doc: 'shrink: cubes get smaller on the real object. sink in: they slide straight into it, so no cracks open.' },
+	{ key: 'leaveOrder', group: 'Take over', label: 'take over direction', type: 'choice', options: ['same', ...ORDERS], def: 'same', only: SINKS, doc: 'Where the real object comes through first. same: in the order it was built.' },
+	{ key: 'leaveWave', group: 'Take over', label: 'take over wave', type: 'number', min: 0, max: 0.9, step: 0.05, def: 0.3, only: SINKS, doc: '0: the real object comes through everywhere at once. Higher: one part after another, as a wave. Give it time with take over.' },
+	{ key: 'breath', group: 'Take over', label: 'breath', type: 'number', min: 0, max: 1, step: 0.05, def: 0, only: SINKS, doc: 'The object breathes once: its cubes swell outwards as the wave passes, then sink into the real surface. 0 is off, 1 is deep.' },
+	{ key: 'breathLength', group: 'Take over', label: 'breath length', type: 'number', min: 0.2, max: 0.9, step: 0.05, def: 0.6, only: SINKS, doc: 'How much of the wave is breath and how much is sinking in. High is a slow breath and a quick change.' },
 
 	{ key: 'size', group: 'Cubes', label: 'cube size', type: 'number', min: 0.01, max: 5, from: 0.02, to: 1, step: 0.01, unit: 'm', def: 0.12, only: VOX, card: true, doc: 'Edge of a cube. With a size mix it is the smallest cube; the larger ones are 2, 3 and 4 times as big.' },
 	{ key: 'mix', group: 'Cubes', label: 'size mix', type: 'number', min: 0, max: 1, step: 0.05, def: 0, only: VOX, card: true, doc: '0: all cubes the same. 1: large ones fill flat areas, small ones keep edges and details.' },
@@ -82,7 +93,9 @@ export const DEFAULTS = Object.freeze(Object.fromEntries(FIELDS.map((f) => [f.ke
 const isHex = (/** @type {any} */ v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
 /** does this setting do anything with these others? @param {Field} f @param {any} s */
-export const matters = (f, s) => !f.only || Object.entries(f.only).every(([k, list]) => list.includes(s?.[k] ?? DEFAULTS[k]));
+export const matters = (f, s) =>
+	!f.only ||
+	Object.entries(f.only).every(([k, list]) => list.includes(s?.[k] ?? DEFAULTS[k]) || (k === 'motion' && list.includes(s?.motionTop ?? DEFAULTS.motionTop)));
 
 /** what a setting takes, in words @param {Field} f */
 export function allowed(f) {
@@ -237,6 +250,7 @@ export function markdownTable() {
 // ---- mixes ------------------------------------------------------------------------------------------
 
 const SINK = { takeoverStyle: 'sink in', takeover: 0.6 };
+const BREATH = { takeover: 2, leaveOrder: 'bottom up', leaveWave: 0.45, breath: 0.5 };
 /** ready mixes, always in the window's list @type {Record<string, any>} */
 export const READY_MIXES = Object.fromEntries(
 	Object.entries({
@@ -249,6 +263,7 @@ export const READY_MIXES = Object.fromEntries(
 		'Big and small': { motion: 'fly in', mix: 1, size: 0.08, ...SINK, cubes: 3000, seconds: 5, kick: 0.4 },
 		'Clay to colour': { motion: 'rise', mix: 0.7, size: 0.08, ...SINK, cubes: 3000, seconds: 6, colour: 'grey to colour', colourMoment: 'wave after the build', fade: 0.8, waveTime: 0.4 },
 		'Colour on touch': { motion: 'rain down', easing: 'bounce', order: 'random', seconds: 5, ...SINK, colour: 'grey to colour', fade: 0.5 },
+		'Swirl and fly': { motion: 'swirl', motionTop: 'fly in', changeAt: 0.45, changeSoft: 0.5, seconds: 6, mix: 1, size: 0.08, cubes: 6000, ...SINK, ...BREATH, colour: 'grey to colour' },
 		'Slow orbit': { motion: 'swirl', swirlTurns: 2, distance: 1.6, order: 'from the middle', overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, ...SINK, colour: 'grey to colour', fade: 0.8 },
 		'Turn to stone': { motion: 'pile', direction: 'break apart', seconds: 5, mix: 0.6, ...SINK, easing: 'smooth', colour: 'grey to colour', colourMoment: 'wave after the build', waveOrder: 'top down', waveTime: 0.4 },
 		'Red alert': { style: 'hologram', blockColour: '#ff4a3a', fillColour: '#ffb39f', order: 'from the middle', seconds: 4 }

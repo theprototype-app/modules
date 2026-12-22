@@ -206,10 +206,14 @@ export function* sinksOf(grid, boxes, cell, cells) {
 	return { sink, glow };
 }
 
-/** how far a cube has gone in, 0 locked .. 1 under the surface @param {number} settle @param {number} rank its turn 0..1 */
-export function sunk(settle, rank) {
-	const u = Math.min(1, Math.max(0, (settle / 0.85 - 0.3 * rank) / 0.7));
-	return u * u * (3 - 2 * u);
+/** a cube's own time in the take over, 0 waiting .. 1 done @param {number} settle @param {number} rank its turn 0..1 @param {number} [wave] 0 all together .. 0.9 one after another */
+export const turnOf = (settle, rank, wave = 0.3) => Math.min(1, Math.max(0, (settle / 0.85 - wave * rank) / (1 - wave)));
+/** how far a cube has gone in, 0 locked .. 1 under the surface @param {number} u its own time @param {number} [wait] the part of it before it starts */
+export function sunk(u, wait = 0) {
+	const v = wait ? Math.min(1, Math.max(0, (u - wait) / (1 - wait))) : u;
+	return v * v * (3 - 2 * v);
 }
+/** how far out a breathing cube is, 0..1 @param {number} u its own time @param {number} length the part of it that is breath */
+export const swell = (u, length) => (u < length ? Math.sin((Math.PI * u) / length) ** 2 : 0);
 /** its size once all of them are under the surface @param {number} settle */
 export const vanish = (settle) => (settle <= 0.85 ? 1 : Math.max(0, 1 - (settle - 0.85) / 0.15));

@@ -259,6 +259,34 @@ export function moveUnit(o, motion, easing, u, move, a, b, h, env, r1, r2, r3, r
 	return o;
 }
 
+/** how much of the second motion a unit at this height has, 0..1 @param {any} s settings @param {number} h @param {number} tall */
+export function topShare(s, h, tall) {
+	if (!s.motionTop || s.motionTop === 'same' || s.motionTop === s.motion) return 0;
+	const at = tall > 1e-6 ? h / tall : 0;
+	if (!(s.changeSoft > 0)) return at >= s.changeAt ? 1 : 0;
+	return smooth(clamp01((at - s.changeAt) / s.changeSoft + 0.5));
+}
+
+const other = { a: 0, b: 0, h: 0, angle: 0, s: 1 };
+/**
+ * moveUnit with two motions: `top` 0 is the first one, 1 the second, between them the way is a mix. Both end at
+ * home, so the mix does too. The other arguments are moveUnit's.
+ * @param {any} o @param {any} s settings @param {number} top
+ * @param {number} u @param {number} move @param {number} a @param {number} b @param {number} h @param {any} env
+ * @param {number} r1 @param {number} r2 @param {number} r3 @param {number} r4
+ */
+export function moveMixed(o, s, top, u, move, a, b, h, env, r1, r2, r3, r4) {
+	moveUnit(o, top >= 1 ? s.motionTop : s.motion, s.easing, u, move, a, b, h, env, r1, r2, r3, r4);
+	if (top <= 0 || top >= 1 || u >= 1) return o;
+	moveUnit(other, s.motionTop, s.easing, u, move, a, b, h, env, r1, r2, r3, r4);
+	o.a = lerp(o.a, other.a, top);
+	o.b = lerp(o.b, other.b, top);
+	o.h = lerp(o.h, other.h, top);
+	o.angle = lerp(o.angle, other.angle, top);
+	o.s = lerp(o.s, other.s, top);
+	return o;
+}
+
 /** a cube's size while it stands on the real object: gone at settle 1 @param {number} settle @param {number} r */
 export const settleSize = (settle, r) => 1 - smooth(clamp01((settle - 0.4 * r) / 0.6));
 
