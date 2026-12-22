@@ -7,6 +7,7 @@ var EASINGS = ["soft landing", "smooth", "snap", "bounce", "even"];
 var COLOURS = ["own colours", "grey to colour"];
 var MOMENTS = ["when it lands", "wave after the build"];
 var HARD_CAP = 6e3;
+var TAKEOVERS = ["shrink", "sink in"];
 var RECIPE_NAME = "build-effects";
 var RECIPE_VERSION = 1;
 var VOX = { style: ["voxels"] };
@@ -26,7 +27,8 @@ var FIELDS = [
   { key: "easing", group: "Timing", label: "easing", type: "choice", options: EASINGS, def: "soft landing", card: true, doc: "How each one slows down or springs." },
   { key: "overlap", group: "Timing", label: "overlap", type: "number", min: 0, max: 1, step: 0.05, def: 0, doc: "How many move at the same time: low is one by one, 1 is all together, 0 lets the effect choose." },
   { key: "uneven", group: "Timing", label: "uneven start", type: "number", min: 0, max: 1, step: 0.02, def: 0.08, only: VOX, doc: "How ragged the front of the build is. The layers motion keeps it straight." },
-  { key: "takeover", group: "Timing", label: "take over", type: "number", min: 0.1, max: 3, step: 0.05, unit: "s", def: 0.35, only: VOX, doc: "How long the cubes take to shrink away on the real object at the end." },
+  { key: "takeover", group: "Timing", label: "take over", type: "number", min: 0.1, max: 3, step: 0.05, unit: "s", def: 0.35, only: VOX, doc: "How long the real object takes to come through the cubes at the end." },
+  { key: "takeoverStyle", group: "Timing", label: "take over style", type: "choice", options: TAKEOVERS, def: "shrink", only: VOX, doc: "shrink: cubes get smaller on the real object. sink in: they slide straight into it, so no cracks open." },
   { key: "size", group: "Cubes", label: "cube size", type: "number", min: 0.01, max: 5, from: 0.02, to: 1, step: 0.01, unit: "m", def: 0.12, only: VOX, card: true, doc: "Edge of a cube. With a size mix it is the smallest cube; the larger ones are 2, 3 and 4 times as big." },
   { key: "mix", group: "Cubes", label: "size mix", type: "number", min: 0, max: 1, step: 0.05, def: 0, only: VOX, card: true, doc: "0: all cubes the same. 1: large ones fill flat areas, small ones keep edges and details." },
   { key: "cubes", group: "Cubes", label: "most cubes", type: "whole", min: 50, max: HARD_CAP, from: 100, step: 100, def: 2e3, only: VOX, card: true, doc: "The limit for one object. With too many cubes for it they grow until they fit." },
@@ -100,6 +102,19 @@ function cleanSettings(data) {
 }
 var recipeOf = (data) => ({ recipe: RECIPE_NAME, version: RECIPE_VERSION, ...cleanSettings(data) });
 var recipeText = (data) => JSON.stringify(recipeOf(data), null, 2);
+function reasonsFor(patch, _data) {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) return ["Settings are one object, given: " + shown(patch) + "."];
+  const reasons = [];
+  for (const key of Object.keys(patch)) {
+    if (key === "label") continue;
+    const f = FIELD.get(key);
+    if (!f) {
+      const near = FIELDS.find((x) => x.key.toLowerCase() === key.toLowerCase() || x.label.replace(/ /g, "") === key.toLowerCase().replace(/[ _-]/g, ""));
+      reasons.push(shown(key) + " is not a setting." + (near ? ' Did you mean "' + near.key + '"?' : ""));
+    } else if (!fits(f, patch[key])) reasons.push(key + ": given " + shown(patch[key]) + ", allowed is " + allowed(f) + ".");
+  }
+  return reasons;
+}
 function checkRecipe(input) {
   let r = input;
   if (typeof input === "string") {
@@ -114,14 +129,8 @@ function checkRecipe(input) {
   const reasons = [];
   if (r.recipe !== RECIPE_NAME) reasons.push("recipe: given " + shown(r.recipe) + ', allowed is "' + RECIPE_NAME + '".');
   if (r.version !== RECIPE_VERSION) reasons.push("version: given " + shown(r.version) + ", allowed is " + RECIPE_VERSION + ".");
-  for (const key of Object.keys(r)) {
-    if (key === "recipe" || key === "version") continue;
-    const f = FIELD.get(key);
-    if (!f) {
-      const near = FIELDS.find((x) => x.key.toLowerCase() === key.toLowerCase() || x.label.replace(/ /g, "") === key.toLowerCase().replace(/[ _-]/g, ""));
-      reasons.push(shown(key) + " is not a setting." + (near ? ' Did you mean "' + near.key + '"?' : ""));
-    } else if (!fits(f, r[key])) reasons.push(key + ": given " + shown(r[key]) + ", allowed is " + allowed(f) + ".");
-  }
+  const { recipe, version, ...settings } = r;
+  reasons.push(...reasonsFor(settings));
   return reasons.length ? { ok: false, reasons } : { ok: true, settings: cleanSettings(r) };
 }
 var docOf = (f, full) => f.doc + (f.unit === "s" ? " In seconds." : f.unit === "m" ? " In metres." : "") + (full ? " Takes " + allowed(f) + "." : "");
@@ -131,7 +140,7 @@ function control(f) {
   const label = f.label + (f.unit ? " (" + f.unit + ")" : "");
   if (label !== f.key) row.label = label;
   if (f.options) row.options = f.options;
-  if (kind === "range") Object.assign(row, { min: f.from ?? f.min, max: f.to ?? f.max, step: f.step });
+  if (kind === "range") Object.assign(row, { min: f.from ?? f.min, max: f.to ?? f.max, step: f.step, hardMin: f.min, hardMax: f.max });
   if (f.only) row.showIf = f.only;
   return row;
 }
@@ -141,7 +150,24 @@ function detailControls(data) {
   const row = (f, group) => ({ ...control(f), group, value: data?.[f.key] ?? f.def, live: true, write: (v) => ({ [f.key]: v }) });
   return [...rest.filter((f) => matters(f, data)).map((f) => row(f, f.group)), ...rest.filter((f) => !matters(f, data)).map((f) => row(f, "Not used by this style"))];
 }
-var detailDocs = () => Object.fromEntries(FIELDS.filter((f) => !f.card).map((f) => [f.key, docOf(f, true)]));
+var HOW_TO = {
+  overlap: "0 lets the effect choose, 1 is all together. LOOK AT A MOMENT: create_flow_nodes {graph, nodes: [{ref: 'p', type: 'number', data: {value: 0.5}}], edges: [{from: 'p', to: '<this node>', toHandle: 'progress'}]}, screenshot, then update_flow_nodes {graph, remove: ['<id of p>']}.",
+  uneven: "0 to 1, how ragged the front is. CHANGE ONE PART: list_scene {flow: '<graph>'} prints this node with the settings that are not default; update_flow_nodes {graph, updates: [{id, data: {seconds: 5}}]} writes only what you name. <graph> is 'scene' or the object's uuid."
+};
+var detailDocs = () => Object.fromEntries(
+  FIELDS.filter((f) => !f.card).map((f) => {
+    if (f.key in HOW_TO) return [
+      f.key,
+      /** @type {any} */
+      HOW_TO[f.key]
+    ];
+    const row = { kind: { choice: "select", number: "number", whole: "number", switch: "toggle", colour: "color" }[f.type], label: f.label, doc: docOf(f, true) };
+    if (f.options) row.options = f.options;
+    if (f.min !== void 0) Object.assign(row, { hardMin: f.min, hardMax: f.max });
+    return [f.key, row];
+  })
+);
+var SINK = { takeoverStyle: "sink in", takeover: 0.6 };
 var READY_MIXES = Object.fromEntries(
   Object.entries({
     "Voxel storm": { motion: "swirl", order: "random", seconds: 4 },
@@ -150,11 +176,11 @@ var READY_MIXES = Object.fromEntries(
     Crumble: { motion: "pile", direction: "break apart", order: "bottom up", easing: "smooth", seconds: 2.5 },
     "Drop in": { style: "pieces", motion: "rain down", easing: "bounce", seconds: 4 },
     Blueprint: { style: "hologram", seconds: 5, easing: "even" },
-    "Big and small": { motion: "fly in", mix: 1, size: 0.08, cubes: 3e3, seconds: 5, kick: 0.4 },
-    "Clay to colour": { motion: "rise", mix: 0.7, size: 0.08, cubes: 3e3, seconds: 6, colour: "grey to colour", colourMoment: "wave after the build", fade: 0.8, waveTime: 0.4 },
-    "Colour on touch": { motion: "rain down", easing: "bounce", order: "random", seconds: 5, colour: "grey to colour", fade: 0.5 },
-    "Slow orbit": { motion: "swirl", swirlTurns: 2, distance: 1.6, order: "from the middle", overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, colour: "grey to colour", fade: 0.8 },
-    "Turn to stone": { motion: "pile", direction: "break apart", seconds: 5, mix: 0.6, easing: "smooth", colour: "grey to colour", colourMoment: "wave after the build", waveOrder: "top down", waveTime: 0.4 },
+    "Big and small": { motion: "fly in", mix: 1, size: 0.08, ...SINK, cubes: 3e3, seconds: 5, kick: 0.4 },
+    "Clay to colour": { motion: "rise", mix: 0.7, size: 0.08, ...SINK, cubes: 3e3, seconds: 6, colour: "grey to colour", colourMoment: "wave after the build", fade: 0.8, waveTime: 0.4 },
+    "Colour on touch": { motion: "rain down", easing: "bounce", order: "random", seconds: 5, ...SINK, colour: "grey to colour", fade: 0.5 },
+    "Slow orbit": { motion: "swirl", swirlTurns: 2, distance: 1.6, order: "from the middle", overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, ...SINK, colour: "grey to colour", fade: 0.8 },
+    "Turn to stone": { motion: "pile", direction: "break apart", seconds: 5, mix: 0.6, ...SINK, easing: "smooth", colour: "grey to colour", colourMoment: "wave after the build", waveOrder: "top down", waveTime: 0.4 },
     "Red alert": { style: "hologram", blockColour: "#ff4a3a", fillColour: "#ffb39f", order: "from the middle", seconds: 4 }
   }).map(([name, mix]) => [name, cleanSettings(mix)])
 );
@@ -169,7 +195,6 @@ function cleanMixes(raw) {
 }
 
 // modules/build-effects/src/blocks.js
-var GRID_CAP = 4e6;
 var COLOUR_STEP = 0.1;
 var SHARES = [
   [4, 0.45],
@@ -179,43 +204,21 @@ var SHARES = [
 var OUTSIDE = 1;
 var SURFACE = 2;
 var USED = 4;
-function* flood(state, m) {
-  const steps = [1, -1, m[0], -m[0], m[0] * m[1], -m[0] * m[1]];
-  let stack = [0];
-  state[0] |= OUTSIDE;
-  let work = 0;
-  while (stack.length) {
-    const at = (
-      /** @type {number} */
-      stack.pop()
-    );
-    if (++work % 2e4 === 0) yield;
-    for (const d of steps) {
-      const to = at + d;
-      if (to < 0 || to >= state.length || state[to]) continue;
-      state[to] |= OUTSIDE;
-      stack.push(to);
-    }
-  }
-}
-function* mergeCells(got, cell, mix, seed) {
+function* mergeCells(got, cell, mix, seed, cells) {
   const { n, org, where, faces, flat } = got.grid;
-  const m = [n[0] + 2, n[1] + 2, n[2] + 2];
-  if (m[0] * m[1] * m[2] > GRID_CAP) return { ...got, sizes: new Uint8Array(got.count * 3).fill(1) };
-  const state = new Uint8Array(m[0] * m[1] * m[2]);
+  if (!cells) return { ...got, sizes: new Uint8Array(got.count * 3).fill(1) };
+  const { state, m } = cells;
   const index = (x, y, z) => x + 1 + m[0] * (y + 1 + m[1] * (z + 1));
   const slotAt = /* @__PURE__ */ new Map();
   let flats = 0;
   const seen = new Float32Array(got.count * 3);
   for (let i = 0; i < got.count; i++) {
     const at = index(where[i * 3], where[i * 3 + 1], where[i * 3 + 2]);
-    state[at] |= SURFACE;
     slotAt.set(at, i);
     flats += flat[i];
     for (let k = 0; k < 3; k++) seen[i * 3 + k] = Math.sqrt(Math.max(0, got.colors[i * 3 + k]));
   }
   yield;
-  yield* flood(state, m);
   const blocks = [];
   const lo = [0, 0, 0];
   const tryBlock = (size) => {
@@ -297,8 +300,184 @@ function* mergeCells(got, cell, mix, seed) {
       for (const slot of slots) colors[i * 3 + k] += got.colors[slot * 3 + k] / slots.length;
     }
   });
-  return { ...got, count: blocks.length, centers, colors, sizes };
+  return { ...got, count: blocks.length, centers, colors, sizes, boxes: blocks };
 }
+
+// modules/build-effects/src/sink.js
+var OUTSIDE2 = 1;
+var SURFACE2 = 2;
+var GRID_CAP = 4e6;
+var PLANES = 10;
+var BELOW = 0.03;
+function addPlane(list, n, d, most = PLANES) {
+  let best = -1;
+  let near = -2;
+  for (let j = 0; j < list.length; j += 4) {
+    const dot = list[j] * n[0] + list[j + 1] * n[1] + list[j + 2] * n[2];
+    if (dot > near) {
+      near = dot;
+      best = j;
+    }
+  }
+  if (near > 0.995 || list.length >= most * 4) list[best + 3] = Math.min(list[best + 3], d);
+  else if (Number.isFinite(d)) list.push(n[0], n[1], n[2], d);
+}
+function* cellsOf(grid) {
+  const { n, where } = grid;
+  const m = [n[0] + 2, n[1] + 2, n[2] + 2];
+  if (m[0] * m[1] * m[2] > GRID_CAP) return null;
+  const state = new Uint8Array(m[0] * m[1] * m[2]);
+  for (let i = 0; i < where.length; i += 3) state[where[i] + 1 + m[0] * (where[i + 1] + 1 + m[1] * (where[i + 2] + 1))] = SURFACE2;
+  yield;
+  const steps = [1, -1, m[0], -m[0], m[0] * m[1], -m[0] * m[1]];
+  const stack = [0];
+  state[0] = OUTSIDE2;
+  let work = 0;
+  while (stack.length) {
+    const at = (
+      /** @type {number} */
+      stack.pop()
+    );
+    if (++work % 2e4 === 0) yield;
+    for (const d of steps) {
+      const to = at + d;
+      if (to < 0 || to >= state.length || state[to]) continue;
+      state[to] = OUTSIDE2;
+      stack.push(to);
+    }
+  }
+  return { state, m };
+}
+function* sinksOf(grid, boxes, cell, cells) {
+  const { org, planes, where, ends } = grid;
+  const sink = new Float32Array(boxes.length * 6);
+  const glow = new Float32Array(boxes.length).fill(1);
+  const m = cells?.m ?? [1, 1, 1];
+  const step = [1, m[0], m[0] * m[1]];
+  const slotAt = /* @__PURE__ */ new Map();
+  for (let i = 0; i < where.length; i += 3) slotAt.set(where[i] + 1 + m[0] * (where[i + 1] + 1 + m[1] * (where[i + 2] + 1)), i / 3);
+  const room = (box, k, dir, most, own) => {
+    if (!cells) return 0;
+    const p = (k + 1) % 3;
+    const q = (k + 2) % 3;
+    for (let layer = 0; layer < most; layer++) {
+      const c = [0, 0, 0];
+      c[k] = dir > 0 ? box.at[k] + box.size[k] + layer : box.at[k] - 1 - layer;
+      if (c[k] < 0 || c[k] >= grid.n[k]) return layer;
+      for (let a = 0; a < box.size[p]; a++)
+        for (let b = 0; b < box.size[q]; b++) {
+          c[p] = box.at[p] + a;
+          c[q] = box.at[q] + b;
+          const at = (c[0] + 1) * step[0] + (c[1] + 1) * step[1] + (c[2] + 1) * step[2];
+          if (cells.state[at] & OUTSIDE2) return layer;
+          if (!(cells.state[at] & SURFACE2)) continue;
+          const other = planes[
+            /** @type {number} */
+            slotAt.get(at)
+          ];
+          for (let i = 0; i < other.length; i += 4) for (let j = 0; j < own.length; j += 4) if (other[i] * own[j] + other[i + 1] * own[j + 1] + other[i + 2] * own[j + 2] < 0.2 && other[i + k] * dir > 0.05) return layer;
+        }
+    }
+    return most;
+  };
+  const back = [0, 0, 0, 0, 0, 0];
+  for (let i = 0; i < boxes.length; i++) {
+    if (i % 400 === 399) yield;
+    const box = boxes[i];
+    const own = [];
+    for (const slot of box.slots) for (let j = 0; j < planes[slot].length; j += 4) addPlane(own, planes[slot].slice(j, j + 3), planes[slot][j + 3], 32);
+    if (!own.length) continue;
+    let round = false;
+    for (let j = 0; j < own.length; j += 4) if (Math.max(Math.abs(own[j]), Math.abs(own[j + 1]), Math.abs(own[j + 2])) < 0.9999) round = true;
+    const below = BELOW * cell + (round ? 0.05 * cell * Math.max(...box.size) : 0);
+    let steps = 0;
+    for (let j = 0; j < own.length; j += 4) steps += Math.abs(own[j]) + Math.abs(own[j + 1]) + Math.abs(own[j + 2]);
+    glow[i] = steps * 4 / own.length;
+    if (cells)
+      for (let j = own.length - 4; j >= 0; j -= 4) {
+        const n = own.slice(j, j + 3);
+        const k = [0, 1, 2].reduce((best, x) => Math.abs(n[x]) > Math.abs(n[best]) ? x : best, 0);
+        const c = [...box.at];
+        c[k] = n[k] > 0 ? box.at[k] - 1 : box.at[k] + box.size[k];
+        const mid = [0, 1, 2].map((x) => x === k ? c[x] : c[x] + Math.floor(box.size[x] / 2));
+        let twoSided = false;
+        for (let x = 0; x < own.length; x += 4) if (own[x] * n[0] + own[x + 1] * n[1] + own[x + 2] * n[2] < -0.5) twoSided = true;
+        if (!twoSided && cells.state[(mid[0] + 1) * step[0] + (mid[1] + 1) * step[1] + (mid[2] + 1) * step[2]] & OUTSIDE2) addPlane(own, n.map((v) => -v), -own[j + 3]);
+      }
+    back.fill(0);
+    const lo = [0, 1, 2].map((k) => org[k] + box.at[k] * cell);
+    const size = box.size.map((v) => v * cell);
+    const both = (k) => {
+      let up = false;
+      let down = false;
+      for (let j = 0; j < own.length; j += 4) {
+        if (own[j + k] > 0.05) up = true;
+        else if (own[j + k] < -0.05) down = true;
+      }
+      return up && down;
+    };
+    const pinned = [both(0), both(1), both(2)];
+    const left = (k) => pinned[k] ? size[k] * 0.999 - back[k] - back[k + 3] : Infinity;
+    const order = [];
+    for (let j = 0; j < own.length; j += 4) order.push(j);
+    const square = (j) => Math.max(Math.abs(own[j]), Math.abs(own[j + 1]), Math.abs(own[j + 2]));
+    order.sort((x, y) => square(y) - square(x) || x - y);
+    for (let turn = 0; turn < 12; turn++) {
+      let worst = 0;
+      for (const j of order) {
+        let over = below - own[j + 3];
+        for (let k = 0; k < 3; k++) over += own[j + k] * (own[j + k] > 0 ? lo[k] + size[k] - back[k + 3] : lo[k] + back[k]);
+        if (over <= 0) continue;
+        worst = Math.max(worst, over);
+        let sum = 0;
+        for (let k = 0; k < 3; k++) if (left(k) > 1e-9) sum += own[j + k] ** 2;
+        if (sum < 1e-3) continue;
+        for (let k = 0; k < 3; k++) {
+          const free = left(k);
+          if (free > 1e-9) back[own[j + k] > 0 ? k + 3 : k] += Math.min(over * Math.abs(own[j + k]) / sum, free);
+        }
+      }
+      if (worst < 1e-4 * cell) break;
+    }
+    if (cells)
+      for (let side = 0; side < 6; side++) {
+        const k = side % 3;
+        const c = box.at.map((v, x) => v + Math.floor(box.size[x] / 2));
+        c[k] = side < 3 ? box.at[k] - 1 : box.at[k] + box.size[k];
+        if (!(cells.state[(c[0] + 1) * step[0] + (c[1] + 1) * step[1] + (c[2] + 1) * step[2]] & OUTSIDE2)) continue;
+        let end = side < 3 ? Infinity : -Infinity;
+        for (const slot of box.slots) end = side < 3 ? Math.min(end, ends[slot][side]) : Math.max(end, ends[slot][side]);
+        back[side] = Math.max(back[side], (side < 3 ? end - lo[k] : lo[k] + size[k] - end) + BELOW * cell);
+      }
+    for (let k = 0; k < 3; k++) {
+      let low = back[k];
+      let high = back[k + 3];
+      if (low && high) {
+        const most = size[k] * 0.999;
+        if (low + high > most) {
+          const mid = Math.min(size[k], Math.max(0, (low + size[k] - high) / 2));
+          low = Math.max(0, mid - size[k] * 5e-4);
+          high = Math.max(0, size[k] - mid - size[k] * 5e-4);
+        }
+      } else if (low || high) {
+        const by = low || high;
+        const free = room(box, k, low ? 1 : -1, Math.ceil(by / cell), own) * cell;
+        const along = Math.min(by, free);
+        const inward = Math.min(by, along + size[k] * 0.999);
+        if (low) [low, high] = [inward, -along];
+        else [low, high] = [-along, inward];
+      }
+      sink[i * 6 + k] = (low - high) / 2;
+      sink[i * 6 + 3 + k] = low + high;
+    }
+  }
+  return { sink, glow };
+}
+function sunk(settle, rank) {
+  const u = Math.min(1, Math.max(0, (settle / 0.85 - 0.3 * rank) / 0.7));
+  return u * u * (3 - 2 * u);
+}
+var vanish = (settle) => settle <= 0.85 ? 1 : Math.max(0, 1 - (settle - 0.85) / 0.15);
 
 // modules/build-effects/src/core.js
 var SMALL_DEVICE_CAP = 1500;
@@ -544,14 +723,26 @@ function* voxelize(src, opts) {
   area *= stride;
   const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-4);
   const mix = opts.mix ?? 0;
+  const feel = mix > 0 || !!opts.sink;
   const most = Math.round(cap * (1 + 2 * mix));
   let cell = Math.max(opts.size, span / 400, Math.sqrt(area / most));
   for (let tries = 1; tries <= 40; tries++) {
-    const got = yield* fill(src, t, lo, hi, cell, most, stride, mix > 0);
+    const got = yield* fill(src, t, lo, hi, cell, most, stride, feel);
     if (got) {
       const cells = got.count;
-      const out = mix > 0 ? yield* mergeCells(got, cell, mix, opts.seed ?? 0) : got;
-      if (out.count <= cap) return { count: out.count, centers: out.centers, colors: out.colors, sizes: out.sizes ?? null, cell, read, tries, cells, ...opts.keepGrid ? { grid: got.grid } : {} };
+      const seen = feel ? yield* cellsOf(got.grid) : null;
+      const out = mix > 0 ? yield* mergeCells(got, cell, mix, opts.seed ?? 0, seen) : got;
+      if (out.count > cap) {
+        cell *= Math.min(2, Math.max(1.03, Math.sqrt(out.count / cap)));
+        continue;
+      }
+      let sinks = null;
+      if (opts.sink) {
+        const { where } = got.grid;
+        const boxes = out.boxes ?? Array.from({ length: out.count }, (_, i) => ({ at: [where[i * 3], where[i * 3 + 1], where[i * 3 + 2]], size: [1, 1, 1], slots: [i] }));
+        sinks = yield* sinksOf(got.grid, boxes, cell, seen);
+      }
+      return { count: out.count, centers: out.centers, colors: out.colors, sizes: out.sizes ?? null, cell, read, tries, cells, ...sinks, ...opts.keepGrid ? { grid: got.grid } : {} };
     }
     cell *= 1.12;
   }
@@ -575,6 +766,8 @@ function* fill(src, t, lo, hi, cell, cap, stride, feel) {
   const rgb = [0, 0, 0];
   const face = [];
   const f = [0, 0, 0];
+  const planes = [];
+  const ends = [];
   const step = cell * 0.5;
   let work = 0;
   for (let i = 0; i < src.count; i += stride) {
@@ -630,13 +823,26 @@ function* fill(src, t, lo, hi, cell, cap, stride, feel) {
           at.set(key, slot);
           keys.push(key);
           sum.push(0, 0, 0, 0);
-          if (feel) face.push(0, 0, 0, 0, 0, 0);
+          if (feel) {
+            face.push(0, 0, 0, 0, 0, 0);
+            planes.push([]);
+            ends.push([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+          }
         }
         sum[slot * 4] += rgb[0];
         sum[slot * 4 + 1] += rgb[1];
         sum[slot * 4 + 2] += rgb[2];
         sum[slot * 4 + 3]++;
         if (feel) {
+          let d = 0;
+          const end = ends[slot];
+          for (let k = 0; k < 3; k++) {
+            const v2 = t[k] * w[0] + t[3 + k] * w[1] + t[6 + k] * w[2];
+            d += f[k] * v2;
+            if (v2 < end[k]) end[k] = v2;
+            if (v2 > end[k + 3]) end[k + 3] = v2;
+          }
+          if (f[0] || f[1] || f[2]) addPlane(planes[slot], f, d);
           const at6 = slot * 6;
           const turned = face[at6 + 3] * f[0] + face[at6 + 4] * f[1] + face[at6 + 5] * f[2] < 0 ? -1 : 1;
           for (let k = 0; k < 3; k++) {
@@ -673,7 +879,7 @@ function* fill(src, t, lo, hi, cell, cap, stride, feel) {
     where[i * 3 + 1] = Math.floor(key / n[0]) % n[1];
     where[i * 3 + 2] = Math.floor(key / n[0] / n[1]);
   });
-  return { count: sorted.length, centers, colors, sizes: null, grid: { n, org, where, faces, flat } };
+  return { count: sorted.length, centers, colors, sizes: null, grid: { n, org, where, faces, flat, planes: sorted.map(({ slot }) => planes[slot]), ends: sorted.map(({ slot }) => ends[slot]) } };
 }
 function advance(job, ms, now) {
   const until = now() + ms;
@@ -1123,16 +1329,18 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     const k = 0.93 + 0.14 * hash01(s.seed, i, 7);
     mesh.setColorAt(i, color.setRGB(cloud.colors[i * 3] * k, cloud.colors[i * 3 + 1] * k, cloud.colors[i * 3 + 2] * k));
   }
-  const own = steps.grey && n ? Float32Array.from(mesh.instanceColor.array) : null;
-  const grey = own ? new Float32Array(n * 3) : null;
+  const sinks = !calm && s.takeoverStyle === "sink in" && cloud.sink ? cloud.sink : null;
+  const turns = sinks ? ranksOf(s.order === "random" ? "bottom up" : s.order, plan, s.seed, 0) : null;
+  const own = (steps.grey || sinks) && n ? Float32Array.from(mesh.instanceColor.array) : null;
+  const grey = steps.grey && own ? new Float32Array(n * 3) : null;
   const tinted = own ? new Float64Array(n).fill(1) : null;
+  if (own) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   if (own && grey) {
     const dark = new THREE.Color(s.greyFrom);
     const light = new THREE.Color(s.greyTo);
     dark.convertLinearToSRGB();
     light.convertLinearToSRGB();
     for (let i = 0; i < n; i++) color.copy(dark).lerp(light, hash01(s.seed, i, 10)).convertSRGBToLinear().toArray(grey, i * 3);
-    mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
   }
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.visible = false;
@@ -1148,15 +1356,26 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
       if (sizes) env.half = cloud.cell * sizes[i * 3 + tall] / 2;
       moveUnit(o, s.motion, s.easing, u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
       let size = o.s;
-      if (phase.settle > 0 && !calm) size *= settleSize(phase.settle, rnd[i * 4]);
+      if (phase.settle > 0 && !calm && !sinks) size *= settleSize(phase.settle, rnd[i * 4]);
       size *= cloud.cell * (u < 1 ? s.flying : 1);
-      const x = origin[0] + A[0] * o.a + B[0] * o.b + U[0] * o.h;
-      const y = origin[1] + A[1] * o.a + B[1] * o.b + U[1] * o.h;
-      const z = origin[2] + A[2] * o.a + B[2] * o.b + U[2] * o.h;
+      let x = origin[0] + A[0] * o.a + B[0] * o.b + U[0] * o.h;
+      let y = origin[1] + A[1] * o.a + B[1] * o.b + U[1] * o.h;
+      let z = origin[2] + A[2] * o.a + B[2] * o.b + U[2] * o.h;
       const at = i * 16;
-      const sx = sizes ? size * sizes[i * 3] : size;
-      const sy = sizes ? size * sizes[i * 3 + 1] : size;
-      const sz = sizes ? size * sizes[i * 3 + 2] : size;
+      let sx = sizes ? size * sizes[i * 3] : size;
+      let sy = sizes ? size * sizes[i * 3 + 1] : size;
+      let sz = sizes ? size * sizes[i * 3 + 2] : size;
+      if (sinks && turns && phase.settle > 0) {
+        const k = sunk(phase.settle, turns[i]);
+        const left = vanish(phase.settle);
+        const j = i * 6;
+        x += k * sinks[j];
+        y += k * sinks[j + 1];
+        z += k * sinks[j + 2];
+        sx = (sx - k * sinks[j + 3]) * left;
+        sy = (sy - k * sinks[j + 4]) * left;
+        sz = (sz - k * sinks[j + 5]) * left;
+      }
       if (o.angle) {
         const ax = axes[i * 3];
         const ay = axes[i * 3 + 1];
@@ -1188,15 +1407,17 @@ function voxelView(THREE, parent, object, s, cloud, calm) {
     mesh.instanceMatrix.needsUpdate = true;
   }
   function tint(built) {
-    if (!own || !grey || !tinted) return;
+    if (!own || !tinted) return;
+    const { settle } = voxelPhase(built, s);
+    const even = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
     const c = mesh.instanceColor.array;
     let changed = false;
     for (let i = 0; i < n; i++) {
-      const k = colourAt(built, steps, ranks[i], share, waveRanks[i]);
+      const k = even ? 1 + even : colourAt(built, steps, ranks[i], share, waveRanks[i]);
       if (k === tinted[i]) continue;
       tinted[i] = k;
       changed = true;
-      for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 ? own[j] : grey[j] + (own[j] - grey[j]) * k;
+      for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || !grey && !even ? own[j] : even && cloud.glow ? own[j] + (cloud.colors[j] * cloud.glow[i] - own[j]) * even : grey[j] + (own[j] - grey[j]) * k;
     }
     if (changed) mesh.instanceColor.needsUpdate = true;
   }
@@ -1595,12 +1816,13 @@ function createRuntime(api) {
     if (!show) shows.set(uuid, show = { sig: "", ask: "", checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: "" });
     return show;
   }
+  const askOf = (s, targets) => [s.size, cubeCap(s.cubes, targets, small()), s.mix, s.mix ? s.seed : 0, s.takeoverStyle].join("|");
   function prepare(object, s, targets, fresh) {
     const show = showOf(object.uuid);
     const t = clock();
     if (show.job) return show;
     const cap = cubeCap(s.cubes, targets, small());
-    const ask = [s.size, cap, s.mix, s.mix ? s.seed : 0].join("|");
+    const ask = askOf(s, targets);
     if (ask !== show.ask) show.reads = 0;
     else if (!fresh && t - show.checked < 1500 * 2 ** Math.min(4, show.reads)) return show;
     show.ask = ask;
@@ -1611,7 +1833,7 @@ function createRuntime(api) {
     show.sig = sig;
     show.reads++;
     const src = trianglesOf(THREE, object, frameMatrix(THREE, object, new THREE.Matrix4()).invert());
-    show.job = { steps: voxelize(src, { size: s.size, cap, mix: s.mix, seed: s.seed }), done: false, value: null, ms: 0, src };
+    show.job = { steps: voxelize(src, { size: s.size, cap, mix: s.mix, seed: s.seed, sink: s.takeoverStyle === "sink in" }), done: false, value: null, ms: 0, src };
     return show;
   }
   function work(show, ms) {
@@ -1632,6 +1854,7 @@ function createRuntime(api) {
     if (!job.done && !failed) return;
     show.cloud = { ...job.value, roughness: job.src.roughness, metalness: job.src.metalness, shadow: job.src.shadow };
     show.job = null;
+    show.viewKey = "";
     stats.sampledMs = job.ms;
     stats.samples++;
   }
@@ -1740,7 +1963,8 @@ function createRuntime(api) {
       if (!active) dropView(show);
       if (voxels) {
         const changed = show.viewKey !== JSON.stringify(s) + calm;
-        if (!active || changed) prepare(object, s, win.count, active);
+        const behind = !!show.view && show.ask !== askOf(s, win.count);
+        if (!active || changed || behind) prepare(object, s, win.count, active);
         if (active && changed && show.job) dropView(show);
         if (show.job) {
           const allow = !active ? budget : win.sync ? Infinity : BUSY_MS;
@@ -1890,7 +2114,7 @@ var rows = [
     note: "Preview, presets and all settings: right-click the object, Build effect.",
     dataDocs: detailDocs(),
     def: {
-      doc: "Makes an object build itself or come apart when Trigger fires: flying cubes, its own parts, or a hologram. Wire it into an Object Selector. Progress (0 to 1) sets the moment by hand, for videos. Done fires at the end. The object itself never changes.",
+      doc: "Makes an object build itself or come apart when Trigger fires: flying cubes, its own parts, or a hologram. Wire it into an Object Selector. Progress (0 to 1) sets the moment by hand. Done fires at the end. The object never changes. Assistants: how-tos are in the overlap and uneven texts.",
       inputs: {
         trigger: { id: "trigger", type: "event" },
         progress: { id: "progress", type: "number" }
@@ -1899,6 +2123,7 @@ var rows = [
       params: { ...DEFAULTS },
       controls: cardControls(),
       controlsFor: detailControls,
+      validate: reasonsFor,
       run: (inputs, params, ctx) => live.rt?.run(inputs, params, ctx),
       eval: (_inputs, _params, ctx) => ({ done: live.rt?.done(ctx?.trigger) ?? 0 })
     }

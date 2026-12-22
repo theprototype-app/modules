@@ -15,6 +15,9 @@ export const MOMENTS = ['when it lands', 'wave after the build'];
 /** cubes one object may use, whatever the node says */
 export const HARD_CAP = 6000;
 
+/** how the cubes leave when the real object takes over */
+export const TAKEOVERS = ['shrink', 'sink in'];
+
 export const RECIPE_NAME = 'build-effects';
 export const RECIPE_VERSION = 1;
 
@@ -45,7 +48,8 @@ export const FIELDS = [
 	{ key: 'easing', group: 'Timing', label: 'easing', type: 'choice', options: EASINGS, def: 'soft landing', card: true, doc: 'How each one slows down or springs.' },
 	{ key: 'overlap', group: 'Timing', label: 'overlap', type: 'number', min: 0, max: 1, step: 0.05, def: 0, doc: 'How many move at the same time: low is one by one, 1 is all together, 0 lets the effect choose.' },
 	{ key: 'uneven', group: 'Timing', label: 'uneven start', type: 'number', min: 0, max: 1, step: 0.02, def: 0.08, only: VOX, doc: 'How ragged the front of the build is. The layers motion keeps it straight.' },
-	{ key: 'takeover', group: 'Timing', label: 'take over', type: 'number', min: 0.1, max: 3, step: 0.05, unit: 's', def: 0.35, only: VOX, doc: 'How long the cubes take to shrink away on the real object at the end.' },
+	{ key: 'takeover', group: 'Timing', label: 'take over', type: 'number', min: 0.1, max: 3, step: 0.05, unit: 's', def: 0.35, only: VOX, doc: 'How long the real object takes to come through the cubes at the end.' },
+	{ key: 'takeoverStyle', group: 'Timing', label: 'take over style', type: 'choice', options: TAKEOVERS, def: 'shrink', only: VOX, doc: 'shrink: cubes get smaller on the real object. sink in: they slide straight into it, so no cracks open.' },
 
 	{ key: 'size', group: 'Cubes', label: 'cube size', type: 'number', min: 0.01, max: 5, from: 0.02, to: 1, step: 0.01, unit: 'm', def: 0.12, only: VOX, card: true, doc: 'Edge of a cube. With a size mix it is the smallest cube; the larger ones are 2, 3 and 4 times as big.' },
 	{ key: 'mix', group: 'Cubes', label: 'size mix', type: 'number', min: 0, max: 1, step: 0.05, def: 0, only: VOX, card: true, doc: '0: all cubes the same. 1: large ones fill flat areas, small ones keep edges and details.' },
@@ -132,6 +136,26 @@ export const recipeOf = (data) => ({ recipe: RECIPE_NAME, version: RECIPE_VERSIO
 export const recipeText = (data) => JSON.stringify(recipeOf(data), null, 2);
 
 /**
+ * What is wrong with these settings, one line each, [] when all is well. The app asks it (`def.validate`) before
+ * an assistant's values are written. @param {any} patch the settings asked for, any number of them
+ * @param {any} [_data] the node's settings now @returns {string[]}
+ */
+export function reasonsFor(patch, _data) {
+	if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return ['Settings are one object, given: ' + shown(patch) + '.'];
+	/** @type {string[]} */
+	const reasons = [];
+	for (const key of Object.keys(patch)) {
+		if (key === 'label') continue; // the node's own name on its card
+		const f = FIELD.get(key);
+		if (!f) {
+			const near = FIELDS.find((x) => x.key.toLowerCase() === key.toLowerCase() || x.label.replace(/ /g, '') === key.toLowerCase().replace(/[ _-]/g, ''));
+			reasons.push(shown(key) + ' is not a setting.' + (near ? ' Did you mean "' + near.key + '"?' : ''));
+		} else if (!fits(f, patch[key])) reasons.push(key + ': given ' + shown(patch[key]) + ', allowed is ' + allowed(f) + '.');
+	}
+	return reasons;
+}
+
+/**
  * For people who paste and for assistants: a recipe is taken whole or refused with every reason, each naming
  * the setting, what was given and what is allowed. A setting that is left out takes its default.
  * @param {any} input an object, or its JSON text
@@ -152,14 +176,8 @@ export function checkRecipe(input) {
 	const reasons = [];
 	if (r.recipe !== RECIPE_NAME) reasons.push('recipe: given ' + shown(r.recipe) + ', allowed is "' + RECIPE_NAME + '".');
 	if (r.version !== RECIPE_VERSION) reasons.push('version: given ' + shown(r.version) + ', allowed is ' + RECIPE_VERSION + '.');
-	for (const key of Object.keys(r)) {
-		if (key === 'recipe' || key === 'version') continue;
-		const f = FIELD.get(key);
-		if (!f) {
-			const near = FIELDS.find((x) => x.key.toLowerCase() === key.toLowerCase() || x.label.replace(/ /g, '') === key.toLowerCase().replace(/[ _-]/g, ''));
-			reasons.push(shown(key) + ' is not a setting.' + (near ? ' Did you mean "' + near.key + '"?' : ''));
-		} else if (!fits(f, r[key])) reasons.push(key + ': given ' + shown(r[key]) + ', allowed is ' + allowed(f) + '.');
-	}
+	const { recipe, version, ...settings } = r;
+	reasons.push(...reasonsFor(settings));
 	return reasons.length ? { ok: false, reasons } : { ok: true, settings: cleanSettings(r) };
 }
 
@@ -175,7 +193,7 @@ function control(f) {
 	const label = f.label + (f.unit ? ' (' + f.unit + ')' : '');
 	if (label !== f.key) row.label = label;
 	if (f.options) row.options = f.options;
-	if (kind === 'range') Object.assign(row, { min: f.from ?? f.min, max: f.to ?? f.max, step: f.step });
+	if (kind === 'range') Object.assign(row, { min: f.from ?? f.min, max: f.to ?? f.max, step: f.step, hardMin: f.min, hardMax: f.max });
 	if (f.only) row.showIf = f.only;
 	return row;
 }
@@ -187,8 +205,27 @@ export function detailControls(data) {
 	const row = (/** @type {Field} */ f, /** @type {string} */ group) => ({ ...control(f), group, value: data?.[f.key] ?? f.def, live: true, write: (/** @type {any} */ v) => ({ [f.key]: v }) });
 	return [...rest.filter((f) => matters(f, data)).map((f) => row(f, f.group)), ...rest.filter((f) => !matters(f, data)).map((f) => row(f, 'Not used by this style'))];
 }
-/** one line per setting that has no row on the node, for assistants */
-export const detailDocs = () => Object.fromEntries(FIELDS.filter((f) => !f.card).map((f) => [f.key, docOf(f, true)]));
+/** Two short how-tos for assistants. They stand in the text of two settings, the one place that passes a whole
+ * line on in every version of the app (300 characters each). */
+export const HOW_TO = {
+	overlap:
+		"0 lets the effect choose, 1 is all together. LOOK AT A MOMENT: create_flow_nodes {graph, nodes: [{ref: 'p', type: 'number', data: {value: 0.5}}], edges: [{from: 'p', to: '<this node>', toHandle: 'progress'}]}, screenshot, then update_flow_nodes {graph, remove: ['<id of p>']}.",
+	uneven:
+		"0 to 1, how ragged the front is. CHANGE ONE PART: list_scene {flow: '<graph>'} prints this node with the settings that are not default; update_flow_nodes {graph, updates: [{id, data: {seconds: 5}}]} writes only what you name. <graph> is 'scene' or the object's uuid."
+};
+/** The settings that have no row on the node, for assistants, in the words a control uses. An app from before that
+ * form reads the name, type and default and leaves the rest out; plain lines it reads as they are. */
+export const detailDocs = () =>
+	Object.fromEntries(
+		FIELDS.filter((f) => !f.card).map((f) => {
+			if (f.key in HOW_TO) return [f.key, /** @type {any} */ (HOW_TO)[f.key]];
+			/** @type {any} */
+			const row = { kind: { choice: 'select', number: 'number', whole: 'number', switch: 'toggle', colour: 'color' }[f.type], label: f.label, doc: docOf(f, true) };
+			if (f.options) row.options = f.options;
+			if (f.min !== undefined) Object.assign(row, { hardMin: f.min, hardMax: f.max });
+			return [f.key, row];
+		})
+	);
 
 /** the README's table */
 export function markdownTable() {
@@ -199,6 +236,7 @@ export function markdownTable() {
 
 // ---- mixes ------------------------------------------------------------------------------------------
 
+const SINK = { takeoverStyle: 'sink in', takeover: 0.6 };
 /** ready mixes, always in the window's list @type {Record<string, any>} */
 export const READY_MIXES = Object.fromEntries(
 	Object.entries({
@@ -208,11 +246,11 @@ export const READY_MIXES = Object.fromEntries(
 		Crumble: { motion: 'pile', direction: 'break apart', order: 'bottom up', easing: 'smooth', seconds: 2.5 },
 		'Drop in': { style: 'pieces', motion: 'rain down', easing: 'bounce', seconds: 4 },
 		Blueprint: { style: 'hologram', seconds: 5, easing: 'even' },
-		'Big and small': { motion: 'fly in', mix: 1, size: 0.08, cubes: 3000, seconds: 5, kick: 0.4 },
-		'Clay to colour': { motion: 'rise', mix: 0.7, size: 0.08, cubes: 3000, seconds: 6, colour: 'grey to colour', colourMoment: 'wave after the build', fade: 0.8, waveTime: 0.4 },
-		'Colour on touch': { motion: 'rain down', easing: 'bounce', order: 'random', seconds: 5, colour: 'grey to colour', fade: 0.5 },
-		'Slow orbit': { motion: 'swirl', swirlTurns: 2, distance: 1.6, order: 'from the middle', overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, colour: 'grey to colour', fade: 0.8 },
-		'Turn to stone': { motion: 'pile', direction: 'break apart', seconds: 5, mix: 0.6, easing: 'smooth', colour: 'grey to colour', colourMoment: 'wave after the build', waveOrder: 'top down', waveTime: 0.4 },
+		'Big and small': { motion: 'fly in', mix: 1, size: 0.08, ...SINK, cubes: 3000, seconds: 5, kick: 0.4 },
+		'Clay to colour': { motion: 'rise', mix: 0.7, size: 0.08, ...SINK, cubes: 3000, seconds: 6, colour: 'grey to colour', colourMoment: 'wave after the build', fade: 0.8, waveTime: 0.4 },
+		'Colour on touch': { motion: 'rain down', easing: 'bounce', order: 'random', seconds: 5, ...SINK, colour: 'grey to colour', fade: 0.5 },
+		'Slow orbit': { motion: 'swirl', swirlTurns: 2, distance: 1.6, order: 'from the middle', overlap: 0.7, seconds: 7, mix: 0.8, size: 0.08, ...SINK, colour: 'grey to colour', fade: 0.8 },
+		'Turn to stone': { motion: 'pile', direction: 'break apart', seconds: 5, mix: 0.6, ...SINK, easing: 'smooth', colour: 'grey to colour', colourMoment: 'wave after the build', waveOrder: 'top down', waveTime: 0.4 },
 		'Red alert': { style: 'hologram', blockColour: '#ff4a3a', fillColour: '#ffb39f', order: 'from the middle', seconds: 4 }
 	}).map(([name, mix]) => [name, cleanSettings(mix)])
 );

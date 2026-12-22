@@ -178,6 +178,8 @@ export function createRuntime(api) {
 		if (!show) shows.set(uuid, (show = { sig: '', ask: '', checked: -Infinity, reads: 0, job: null, cloud: null, view: null, viewKey: '' }));
 		return show;
 	}
+	/** what the cubes depend on, besides the object @param {any} s @param {number} targets */
+	const askOf = (s, targets) => [s.size, core.cubeCap(s.cubes, targets, small()), s.mix, s.mix ? s.seed : 0, s.takeoverStyle].join('|');
 	/** Make sure the object's cubes are read, or being read. @param {any} object @param {any} s @param {number} targets @param {boolean} fresh look again now */
 	function prepare(object, s, targets, fresh) {
 		const show = showOf(object.uuid);
@@ -185,7 +187,7 @@ export function createRuntime(api) {
 		// an object that keeps changing (its parts turn) is read again less and less often
 		if (show.job) return show;
 		const cap = core.cubeCap(s.cubes, targets, small());
-		const ask = [s.size, cap, s.mix, s.mix ? s.seed : 0].join('|');
+		const ask = askOf(s, targets);
 		if (ask !== show.ask) show.reads = 0; // other settings are asked for: read at once
 		else if (!fresh && t - show.checked < 1500 * 2 ** Math.min(4, show.reads)) return show;
 		show.ask = ask;
@@ -196,7 +198,7 @@ export function createRuntime(api) {
 		show.sig = sig;
 		show.reads++;
 		const src = trianglesOf(THREE, object, frameMatrix(THREE, object, new THREE.Matrix4()).invert());
-		show.job = { steps: core.voxelize(src, { size: s.size, cap, mix: s.mix, seed: s.seed }), done: false, value: null, ms: 0, src };
+		show.job = { steps: core.voxelize(src, { size: s.size, cap, mix: s.mix, seed: s.seed, sink: s.takeoverStyle === 'sink in' }), done: false, value: null, ms: 0, src };
 		return show;
 	}
 	/** @param {Show} show @param {number} ms */
@@ -219,6 +221,7 @@ export function createRuntime(api) {
 		if (!job.done && !failed) return;
 		show.cloud = { ...job.value, roughness: job.src.roughness, metalness: job.src.metalness, shadow: job.src.shadow };
 		show.job = null;
+		show.viewKey = '';
 		stats.sampledMs = job.ms;
 		stats.samples++;
 	}
@@ -336,7 +339,9 @@ export function createRuntime(api) {
 			if (voxels) {
 				// read ahead while nothing runs, so the first cube is there on the first frame
 				const changed = show.viewKey !== JSON.stringify(s) + calm;
-				if (!active || changed) prepare(object, s, win.count, active);
+				// the settings may have moved on while the last ones were being read
+				const behind = !!show.view && show.ask !== askOf(s, win.count);
+				if (!active || changed || behind) prepare(object, s, win.count, active);
 				if (active && changed && show.job) dropView(show);
 				if (show.job) {
 					// a video asks for frame after frame and cannot wait

@@ -8,8 +8,6 @@
 
 import { hash01 } from './core.js';
 
-/** a grid larger than this is not looked through: its cubes stay small */
-const GRID_CAP = 4_000_000;
 /** how far two cells' colours may be apart (0 to 1, as the eye sees them) */
 const COLOUR_STEP = 0.1;
 /** block edge -> the share of the flat cells it may take at mix 1 */
@@ -23,36 +21,14 @@ const SURFACE = 2;
 const USED = 4;
 
 /**
- * Mark every cell that can be reached from outside without crossing the surface.
- * @param {Uint8Array} state @param {number[]} m the padded grid's sizes @returns {Generator<void, void, void>}
- */
-function* flood(state, m) {
-	const steps = [1, -1, m[0], -m[0], m[0] * m[1], -m[0] * m[1]];
-	let stack = [0];
-	state[0] |= OUTSIDE;
-	let work = 0;
-	while (stack.length) {
-		const at = /** @type {number} */ (stack.pop());
-		if (++work % 20000 === 0) yield;
-		for (const d of steps) {
-			const to = at + d;
-			// the rim is one cell of air all round: a step past an end lands on air of the next row, never on a skipped wall
-			if (to < 0 || to >= state.length || state[to]) continue;
-			state[to] |= OUTSIDE;
-			stack.push(to);
-		}
-	}
-}
-
-/**
  * @param {any} got fill()'s answer with its grid @param {number} cell @param {number} mix 0..1 @param {number} seed
- * @returns {Generator<void, any, void>} the same shape with `sizes`
+ * @param {{state: Uint8Array, m: number[]} | null} cells from cellsOf()
+ * @returns {Generator<void, any, void>} the same shape with `sizes`, and `boxes`
  */
-export function* mergeCells(got, cell, mix, seed) {
+export function* mergeCells(got, cell, mix, seed, cells) {
 	const { n, org, where, faces, flat } = got.grid;
-	const m = [n[0] + 2, n[1] + 2, n[2] + 2];
-	if (m[0] * m[1] * m[2] > GRID_CAP) return { ...got, sizes: new Uint8Array(got.count * 3).fill(1) };
-	const state = new Uint8Array(m[0] * m[1] * m[2]);
+	if (!cells) return { ...got, sizes: new Uint8Array(got.count * 3).fill(1) };
+	const { state, m } = cells;
 	const index = (/** @type {number} */ x, /** @type {number} */ y, /** @type {number} */ z) => x + 1 + m[0] * (y + 1 + m[1] * (z + 1));
 	/** @type {Map<number, number>} */
 	const slotAt = new Map();
@@ -60,13 +36,11 @@ export function* mergeCells(got, cell, mix, seed) {
 	const seen = new Float32Array(got.count * 3);
 	for (let i = 0; i < got.count; i++) {
 		const at = index(where[i * 3], where[i * 3 + 1], where[i * 3 + 2]);
-		state[at] |= SURFACE;
 		slotAt.set(at, i);
 		flats += flat[i];
 		for (let k = 0; k < 3; k++) seen[i * 3 + k] = Math.sqrt(Math.max(0, got.colors[i * 3 + k]));
 	}
 	yield;
-	yield* flood(state, m);
 
 	/** @type {{at: number[], size: number[], slots: number[]}[]} */
 	const blocks = [];
@@ -153,5 +127,5 @@ export function* mergeCells(got, cell, mix, seed) {
 			for (const slot of slots) colors[i * 3 + k] += got.colors[slot * 3 + k] / slots.length;
 		}
 	});
-	return { ...got, count: blocks.length, centers, colors, sizes };
+	return { ...got, count: blocks.length, centers, colors, sizes, boxes: blocks };
 }

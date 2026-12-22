@@ -2,6 +2,7 @@
 // Every view answers one question, `show(built)`: the picture at 0 (nothing) .. 1 (the real object).
 
 import * as core from './core.js';
+import { sunk, vanish } from './sink.js';
 import { drawablesOf, hasLight } from './surface.js';
 import { isDrawable } from './stage.js';
 
@@ -71,9 +72,13 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 		mesh.setColorAt(i, color.setRGB(cloud.colors[i * 3] * k, cloud.colors[i * 3 + 1] * k, cloud.colors[i * 3 + 2] * k));
 	}
 	// grey to colour: both ends per cube, and how far each one was drawn last
-	const own = steps.grey && n ? Float32Array.from(mesh.instanceColor.array) : null;
-	const grey = own ? new Float32Array(n * 3) : null;
+	const sinks = !calm && s.takeoverStyle === 'sink in' && cloud.sink ? cloud.sink : null;
+	// they go in from one side to the other, never at random: a lone cube on the outline would be a crumb
+	const turns = sinks ? core.ranksOf(s.order === 'random' ? 'bottom up' : s.order, plan, s.seed, 0) : null;
+	const own = (steps.grey || sinks) && n ? Float32Array.from(mesh.instanceColor.array) : null;
+	const grey = steps.grey && own ? new Float32Array(n * 3) : null;
 	const tinted = own ? new Float64Array(n).fill(1) : null;
+	if (own) mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
 	if (own && grey) {
 		const dark = new THREE.Color(s.greyFrom);
 		const light = new THREE.Color(s.greyTo);
@@ -81,7 +86,6 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 		dark.convertLinearToSRGB();
 		light.convertLinearToSRGB();
 		for (let i = 0; i < n; i++) color.copy(dark).lerp(light, core.hash01(s.seed, i, 10)).convertSRGBToLinear().toArray(grey, i * 3);
-		mesh.instanceColor.setUsage(THREE.DynamicDrawUsage);
 	}
 	mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
 	mesh.visible = false;
@@ -99,15 +103,26 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 			if (sizes) env.half = (cloud.cell * sizes[i * 3 + tall]) / 2;
 			core.moveUnit(o, s.motion, s.easing, u, phase.move, a[i], b[i], h[i], env, rnd[i * 4], rnd[i * 4 + 1], rnd[i * 4 + 2], rnd[i * 4 + 3]);
 			let size = o.s;
-			if (phase.settle > 0 && !calm) size *= core.settleSize(phase.settle, rnd[i * 4]);
+			if (phase.settle > 0 && !calm && !sinks) size *= core.settleSize(phase.settle, rnd[i * 4]);
 			size *= cloud.cell * (u < 1 ? s.flying : 1);
-			const x = origin[0] + A[0] * o.a + B[0] * o.b + U[0] * o.h;
-			const y = origin[1] + A[1] * o.a + B[1] * o.b + U[1] * o.h;
-			const z = origin[2] + A[2] * o.a + B[2] * o.b + U[2] * o.h;
+			let x = origin[0] + A[0] * o.a + B[0] * o.b + U[0] * o.h;
+			let y = origin[1] + A[1] * o.a + B[1] * o.b + U[1] * o.h;
+			let z = origin[2] + A[2] * o.a + B[2] * o.b + U[2] * o.h;
 			const at = i * 16;
-			const sx = sizes ? size * sizes[i * 3] : size;
-			const sy = sizes ? size * sizes[i * 3 + 1] : size;
-			const sz = sizes ? size * sizes[i * 3 + 2] : size;
+			let sx = sizes ? size * sizes[i * 3] : size;
+			let sy = sizes ? size * sizes[i * 3 + 1] : size;
+			let sz = sizes ? size * sizes[i * 3 + 2] : size;
+			if (sinks && turns && phase.settle > 0) {
+				const k = sunk(phase.settle, turns[i]);
+				const left = vanish(phase.settle);
+				const j = i * 6;
+				x += k * sinks[j];
+				y += k * sinks[j + 1];
+				z += k * sinks[j + 2];
+				sx = (sx - k * sinks[j + 3]) * left;
+				sy = (sy - k * sinks[j + 4]) * left;
+				sz = (sz - k * sinks[j + 5]) * left;
+			}
 			if (o.angle) {
 				const ax = axes[i * 3];
 				const ay = axes[i * 3 + 1];
@@ -140,15 +155,18 @@ export function voxelView(THREE, parent, object, s, cloud, calm) {
 	}
 	/** only cubes whose colour moved are written, and nothing is sent when none did @param {number} built */
 	function tint(built) {
-		if (!own || !grey || !tinted) return;
+		if (!own || !tinted) return;
+		const { settle } = core.voxelPhase(built, s);
+		// the sinking ones lose their own shade, and steps get as light as the slope they stand for
+		const even = sinks && cloud.glow ? Math.min(1, settle / 0.5) : 0;
 		const c = mesh.instanceColor.array;
 		let changed = false;
 		for (let i = 0; i < n; i++) {
-			const k = core.colourAt(built, steps, ranks[i], share, waveRanks[i]);
+			const k = even ? 1 + even : core.colourAt(built, steps, ranks[i], share, waveRanks[i]);
 			if (k === tinted[i]) continue;
 			tinted[i] = k;
 			changed = true;
-			for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 ? own[j] : grey[j] + (own[j] - grey[j]) * k;
+			for (let j = i * 3; j < i * 3 + 3; j++) c[j] = k === 1 || !grey && !even ? own[j] : even && cloud.glow ? own[j] + (cloud.colors[j] * cloud.glow[i] - own[j]) * even : grey[j] + (own[j] - grey[j]) * k;
 		}
 		if (changed) mesh.instanceColor.needsUpdate = true;
 	}

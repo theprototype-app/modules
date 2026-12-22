@@ -268,7 +268,7 @@ const box = (/** @type {number[]} */ size, /** @type {any} */ color, seg = 1) =>
 	ball.updateWorldMatrix(true, true);
 	const view = (/** @type {any} */ patch) => {
 		const s = core.cleanSettings({ size: 0.1, seconds: 4, ...patch });
-		const cloud = read(ball, { size: s.size, cap: s.cubes, mix: s.mix, seed: s.seed });
+		const cloud = read(ball, { size: s.size, cap: s.cubes, mix: s.mix, seed: s.seed, sink: s.takeoverStyle === 'sink in' });
 		const group = new THREE.Group();
 		const v = voxelView(THREE, group, ball, s, { roughness: 0.6, metalness: 0, shadow: false, ...cloud }, false);
 		return { s, plan: core.planOf(s), v, mesh: /** @type {any} */ (group.children[0]) };
@@ -339,11 +339,12 @@ const box = (/** @type {number[]} */ size, /** @type {any} */ color, seg = 1) =>
 		['own colours', {}],
 		['colour as they land', { colour: 'grey to colour', fade: 5 }],
 		['the wave, every cube changing', { colour: 'grey to colour', colourMoment: core.MOMENTS[1], fade: 5 }],
+		['sinking in', { takeoverStyle: 'sink in' }],
 		['the wave, mixed sizes', { colour: 'grey to colour', colourMoment: core.MOMENTS[1], fade: 5, mix: 1, size: 0.02 }]
 	])) {
 		const x = view({ size: 0.047, cubes: 6000, order: 'random', ...patch });
 		for (let i = 0; i < 60; i++) x.v.show(i / 60);
-		const span = patch.colourMoment ? [x.plan.moved, x.plan.ready] : [0.1, 0.8];
+		const span = patch.takeoverStyle ? [x.plan.ready, 1] : patch.colourMoment ? [x.plan.moved, x.plan.ready] : [0.1, 0.8];
 		const list = [];
 		for (let i = 0; i < 200; i++) {
 			const t = performance.now();
@@ -353,6 +354,115 @@ const box = (/** @type {number[]} */ size, /** @type {any} */ color, seg = 1) =>
 		list.sort((a, b) => a - b);
 		console.log('TIME a frame, ' + label + ': ' + list[100].toFixed(2) + ' ms, 95 of 100 under ' + list[190].toFixed(2) + ' ms, ' + x.v.cubes + ' cubes');
 	}
+}
+
+// ---- sink in -----------------------------------------------------------------------------------
+{
+	const paint = () => new THREE.MeshStandardMaterial({ color: 0x808080 });
+	/** how far outside the real surface a point is, below 0 inside @type {[string, any, number, (p: number[]) => number][]} */
+	const boxOut = (/** @type {number[]} */ h) => (/** @type {number[]} */ p) => {
+		const q = p.map((v, k) => Math.abs(v) - h[k]);
+		return Math.hypot(...q.map((v) => Math.max(0, v))) + Math.min(0, Math.max(...q));
+	};
+	const s2 = Math.SQRT1_2;
+	const shapes = /** @type {[string, any, number, (p: number[]) => number][]} */ ([
+		['box', new THREE.Mesh(new THREE.BoxGeometry(2.03, 1.51, 1.07), paint()), 0.08, boxOut([1.015, 0.755, 0.535])],
+		['thin wall', new THREE.Mesh(new THREE.BoxGeometry(3, 2, 0.04), paint()), 0.08, boxOut([1.5, 1, 0.02])],
+		['wall two cells thick', new THREE.Mesh(new THREE.BoxGeometry(3, 2, 0.13), paint()), 0.08, boxOut([1.5, 1, 0.065])],
+		['flat sheet', new THREE.Mesh(new THREE.PlaneGeometry(2, 2), paint()), 0.08, boxOut([1, 1, 0])],
+		['sphere', new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), paint()), 0.06, (p) => Math.hypot(...p) - 1],
+		['cone', new THREE.Mesh(new THREE.ConeGeometry(1, 1, 128), paint()), 0.06, (p) => {
+			const r = Math.hypot(p[0], p[2]);
+			const down = -0.5 - p[1];
+			const side = (r + p[1] - 0.5) * s2;
+			return Math.max(down, side);
+		}],
+		['inner corner', (() => {
+			const g = new THREE.Group();
+			g.add(new THREE.Mesh(new THREE.BoxGeometry(2, 0.4, 2), paint()), new THREE.Mesh(new THREE.BoxGeometry(0.4, 2, 2), paint()));
+			return g;
+		})(), 0.07, (p) => Math.min(boxOut([1, 0.2, 1])(p), boxOut([0.2, 1, 1])(p))]
+	]);
+	for (const [name, shape, size, out] of shapes)
+		for (const mix of [0, 1]) {
+			shape.updateWorldMatrix(true, true);
+			const s = core.cleanSettings({ size, mix, cubes: 6000, seconds: 4, takeoverStyle: 'sink in', takeover: 0.6, seed: 4 });
+			const cloud = read(shape, { size, cap: 6000, mix, seed: 4, sink: true });
+			const group = new THREE.Group();
+			const v = voxelView(THREE, group, shape, s, { roughness: 1, metalness: 0, shadow: false, ...cloud }, false);
+			const mesh = /** @type {any} */ (group.children[0]);
+			const { ready } = core.planOf(s);
+			const at = (/** @type {number} */ settle) => {
+				v.show(ready + (1 - ready) * settle);
+				return Float64Array.from(mesh.instanceMatrix.array.slice(0, cloud.count * 16));
+			};
+			const corner = (/** @type {Float64Array} */ m, /** @type {number} */ i, /** @type {number} */ c) => [0, 1, 2].map((k) => m[i * 16 + 12 + k] + ((c >> k) & 1 ? 0.5 : -0.5) * m[i * 16 + k * 5]);
+			const locked = at(0);
+			let further = -Infinity;
+			let grew = -Infinity;
+			let rises = -Infinity;
+			let last = locked;
+			for (let t = 1; t <= 17; t++) {
+				const m = at(t / 20);
+				for (let i = 0; i < cloud.count; i++) {
+					let worst = -Infinity;
+					let was = -Infinity;
+					for (let c = 0; c < 8; c++) {
+						const now = out(corner(m, i, c));
+						worst = Math.max(worst, now);
+						was = Math.max(was, out(corner(locked, i, c)));
+						// a corner that is outside only ever goes in
+						if (now > 0.002 * size) rises = Math.max(rises, now - Math.max(0, out(corner(last, i, c))));
+					}
+					further = Math.max(further, worst - Math.max(0, was));
+					for (let k = 0; k < 3; k++) grew = Math.max(grew, m[i * 16 + k * 5] - locked[i * 16 + k * 5]);
+				}
+				last = m;
+			}
+			const label = 'sink in, ' + name + (mix ? ', mixed' : '') + ': ';
+			check(further < 0.002 * size && rises < 0.02 * size && grew < 1e-6, label + 'no corner is ever further out than when it locked (' + [further, rises].map((v) => (v / size).toFixed(3)).join(' ') + ' cells)');
+			let above = -Infinity;
+			for (let i = 0; i < cloud.count; i++) for (let c = 0; c < 8; c++) above = Math.max(above, out(corner(last, i, c)));
+			check(above < 0.1 * size, label + 'before it shrinks every cube is under the surface (' + (above / size).toFixed(3) + ' cells)');
+			if (name === 'box' || name.includes('wall')) {
+				// look at the large side straight on: every spot is behind some cube, and the front is nearly level
+				const half = name === 'box' ? [1.015, 0.755] : [1.5, 1];
+				const front = name === 'box' ? 0.535 : name === 'thin wall' ? 0.02 : 0.065;
+				let open = 0;
+				let uneven = 0;
+				let shots = 0;
+				for (const t of [0.05, 0.2, 0.35, 0.5, 0.6]) {
+					const m = at(t);
+					/** the front face over a spot @param {number} x @param {number} y */
+					const over = (x, y) => {
+						let z = -Infinity;
+						for (let i = 0; i < cloud.count; i++) {
+							if (m[i * 16 + 14] < 0 && name === 'box') continue;
+							if (Math.abs(x - m[i * 16 + 12]) <= m[i * 16] / 2 + 1e-6 && Math.abs(y - m[i * 16 + 13]) <= m[i * 16 + 5] / 2 + 1e-6) z = Math.max(z, m[i * 16 + 14] + m[i * 16 + 10] / 2);
+						}
+						return z;
+					};
+					for (let a = 0; a < 90; a++) {
+						const x = (core.hash01(1, a, 0) * 2 - 1) * (half[0] - size * 1.2);
+						const y = (core.hash01(1, a, 1) * 2 - 1) * (half[1] - size * 1.2);
+						const z = over(x, y);
+						const beside = over(x + size, y);
+						if (z < front - 0.05 * size) open++;
+						if (Math.max(z, beside) > front) uneven = Math.max(uneven, Math.abs(z - beside));
+						shots++;
+					}
+				}
+				check(!open, label + 'no gap on the flat side until the wall is through (' + open + ' of ' + shots + ' spots)');
+				check(uneven < 0.35 * size, label + 'neighbours go in nearly level (' + (uneven / size).toFixed(2) + ' cells)');
+			}
+			const x = at(0.4).join();
+			at(0.9);
+			check(at(0.4).join() === x && Math.max(...at(1).filter((_, i) => i % 16 === 0)) < 1e-9, label + 'the same backwards, and gone at the end');
+			v.dispose();
+		}
+	const flat = read(shapes[0][1], { size: 0.08, cap: 6000, mix: 0, sink: true });
+	const ball = read(shapes[4][1], { size: 0.06, cap: 6000, mix: 0, sink: true });
+	check(flat.glow.every((/** @type {number} */ v) => near(v, 1, 1e-5)) && Math.max(...ball.glow) > 1.5 && Math.max(...ball.glow) < 1.74, 'sink in: steps on a slope get lighter, flat walls do not');
 }
 
 // ---- parts -------------------------------------------------------------------------------------
@@ -375,7 +485,10 @@ check(def.doc.length <= 300 && !/[\u2014\u2013]|\p{Extended_Pictographic}/u.test
 {
 	const drawn = [...def.controls, ...def.controlsFor({})].map((/** @type {any} */ c) => c.key);
 	check(drawn.length === new Set(drawn).size && Object.keys(def.params).every((k) => drawn.includes(k)) && drawn.length === core.FIELDS.length, 'every setting has one row, on the node or in its Properties');
-	check(core.FIELDS.every((f) => f.card || row0.dataDocs[f.key]?.includes('Takes ')), 'a setting with no row on the node says what it takes');
+	check(core.FIELDS.every((f) => f.card || typeof row0.dataDocs[f.key] === 'string' || row0.dataDocs[f.key].doc.includes('Takes ')), 'a setting with no row on the node says what it takes');
+	check(def.doc.length <= 300 && Object.values(row0.dataDocs).every((/** @type {any} */ d) => (d.doc ?? d).length <= 300), 'every text an assistant reads fits the 300 characters that are passed on');
+	check(def.controls.filter((/** @type {any} */ c) => c.kind === 'range').every((/** @type {any} */ c) => c.hardMin <= c.min && c.hardMax >= c.max) && row0.dataDocs.fade.hardMax === 5 && row0.dataDocs.waveOrder.options.length === 6, 'the limits are given beside the ends of the sliders');
+	check(!def.validate({ seconds: 5, label: 'x' }, def.params).length && def.validate({ seed: 1.5, speed: 1, overlap: 2 }, def.params).join(' ') === 'seed: given 1.5, allowed is a whole number from 0 to 1000000. "speed" is not a setting. overlap: given 2, allowed is a number from 0 to 1.', 'the check for assistants names every wrong value');
 	const fade = def.controlsFor({}).find((/** @type {any} */ c) => c.key === 'fade');
 	check(JSON.stringify(fade.write(2)) === '{"fade":2}' && fade.live && fade.value === core.DEFAULTS.fade, 'a Properties row reads and writes its own setting');
 }
@@ -765,12 +878,52 @@ for (const style of core.STYLES) {
 }
 check(!warnings.length, 'no warnings' + (warnings.length ? ': ' + warnings[0].join(' ').slice(0, 200) : ''));
 
+{
+	// a node saved by 1.0.0, then the same one with the new settings written out: the browser suite's part 15
+	const app = fakeApp();
+	const target = house();
+	app.objects.add(target);
+	app.effect('fx', {}, target);
+	const old = { style: 'voxels', motion: 'swirl', direction: 'build', order: 'bottom up', seconds: 16, easing: 'smooth', size: 0.15, cubes: 2000, seed: 3, hideFirst: false };
+	const put = (/** @type {any} */ data) => {
+		const i = app.nodes.findIndex((/** @type {any} */ n) => n.id === 'fx');
+		app.nodes[i] = { ...app.nodes[i], data };
+		for (const f of app.change) f();
+	};
+	const picture = () => {
+		app.rt().scrub('fx', 0.5);
+		for (let i = 0; i < 60; i++) app.at(1000 + i / 60);
+		const m = app.scene.getObjectByName('build-effects-cubes');
+		return m.count + Array.from(m.instanceMatrix.array).join() + Array.from(m.instanceColor.array).join();
+	};
+	put(old);
+	app.tick();
+	app.settle();
+	const was = picture();
+	put({ ...core.DEFAULTS, ...old });
+	check(picture() === was, 'a 1.0.0 node and the same one with the new settings at their defaults: one picture');
+	// settings that change while the cubes for the last ones are still being read
+	const fine = () => app.scene.getObjectByName('build-effects-cubes').count;
+	put({ ...old, size: 0.05 });
+	app.at(1010);
+	put({ ...old, size: 0.3 });
+	for (let i = 0; i < 60; i++) app.at(1010 + i / 60);
+	const left = fine();
+	put({ ...old, size: 0.31 });
+	for (let i = 0; i < 60; i++) app.at(1020 + i / 60);
+	put({ ...old, size: 0.3 });
+	for (let i = 0; i < 60; i++) app.at(1030 + i / 60);
+	check(left === fine() && left < 400, 'settings changed while reading: the last ones win (' + left + ' cubes)');
+	app.unload.forEach((/** @type {any} */ f) => f());
+}
+
 // ---- how long reading a surface takes (information, not a check) -------------------------------
 for (const [label, mesh, opts] of /** @type {any[]} */ ([
 	['box, 12 triangles', box([2, 2, 2], 0xffffff), { size: 0.12, cap: 2000 }],
 	['sphere, 50k triangles', new THREE.Mesh(new THREE.SphereGeometry(1, 200, 126), new THREE.MeshStandardMaterial()), { size: 0.12, cap: 2000 }],
 	['sphere, 500k triangles', new THREE.Mesh(new THREE.SphereGeometry(1, 700, 358), new THREE.MeshStandardMaterial()), { size: 0.12, cap: 2000 }],
 	['sphere, 50k triangles, 6000 small cubes', new THREE.Mesh(new THREE.SphereGeometry(1, 200, 126), new THREE.MeshStandardMaterial()), { size: 0.01, cap: 6000 }],
+	['sphere, 50k triangles, 6000 small cubes, mixed, sink in', new THREE.Mesh(new THREE.SphereGeometry(1, 200, 126), new THREE.MeshStandardMaterial()), { size: 0.01, cap: 6000, mix: 1, sink: true }],
 	['floor 60 x 60 m, 2 triangles', new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshStandardMaterial()), { size: 0.05, cap: 2000 }]
 ])) {
 	mesh.updateWorldMatrix(true, true);

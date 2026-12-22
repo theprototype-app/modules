@@ -32,7 +32,8 @@ does something for the style you chose. An older node looks as it always did: ev
 | easing | `easing` | soft landing, smooth, snap, bounce, even | soft landing | How each one slows down or springs. |
 | overlap | `overlap` | 0 to 1 | 0 | How many move at the same time: low is one by one, 1 is all together, 0 lets the effect choose. |
 | uneven start | `uneven` | 0 to 1 | 0.08 | How ragged the front of the build is. The layers motion keeps it straight. |
-| take over | `takeover` | 0.1 to 3 s | 0.35 | How long the cubes take to shrink away on the real object at the end. |
+| take over | `takeover` | 0.1 to 3 s | 0.35 | How long the real object takes to come through the cubes at the end. |
+| take over style | `takeoverStyle` | shrink, sink in | shrink | shrink: cubes get smaller on the real object. sink in: they slide straight into it, so no cracks open. |
 | cube size | `size` | 0.01 to 5 m | 0.12 | Edge of a cube. With a size mix it is the smallest cube; the larger ones are 2, 3 and 4 times as big. |
 | size mix | `mix` | 0 to 1 | 0 | 0: all cubes the same. 1: large ones fill flat areas, small ones keep edges and details. |
 | most cubes | `cubes` | 50 to 6000 | 2000 | The limit for one object. With too many cubes for it they grow until they fit. |
@@ -84,6 +85,13 @@ its colour as it locks. **wave after the build**: the whole thing stands grey, t
 fit inside the seconds. The colour is complete before the real object takes over, and breaking apart shows the
 same backwards.
 
+## When the real object takes over
+
+**take over style** decides how the cubes leave. **shrink**: they get smaller on the real object. **sink in**: every
+cube slides straight into it, so a wall drops evenly and no cracks open, and cubes on a slope get as light as the
+slope on the way. Where a wall is too thin to slide into, a cube gets thinner instead, so nothing comes out of the
+back. The presets with grey or mixed sizes use it, with **take over** at 0.6 s.
+
 ## Presets and recipes
 
 The window has ready presets and saves your own by name on your device. **Recipe as text** copies the whole
@@ -95,6 +103,24 @@ refused with the reason, and nothing changes. What you leave out takes its defau
 ```
 
 Copying the node works too: it carries its settings and saves with the scene.
+
+## For an assistant
+
+`describe_node_types {types: ["buildeffect"]}` lists every setting with its limits. A wrong value is refused with the
+reason, and nothing is written.
+
+Look at a moment (0 is the start, 1 the finished object):
+
+1. `create_flow_nodes {graph: "scene", nodes: [{ref: "p", type: "number", data: {value: 0.5}}], edges: [{from: "p", to: "<the Build effect's id>", toHandle: "progress"}]}`
+2. `screenshot`. For another moment change the number: `update_flow_nodes {graph: "scene", updates: [{id: "<id of p>", data: {value: 0.8}}]}`.
+3. `update_flow_nodes {graph: "scene", remove: ["<id of p>"]}`. Its wire goes with it and Trigger counts again. Everyone
+   sees the held moment until then.
+
+Read the recipe and change one part:
+
+1. `list_scene {flow: "scene"}` prints the node with the settings that differ from their defaults.
+2. `update_flow_nodes {graph: "scene", updates: [{id: "<the Build effect's id>", data: {seconds: 5}}]}` writes only what it
+   names.
 
 ## In an exported video
 

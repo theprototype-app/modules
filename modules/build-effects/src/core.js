@@ -4,6 +4,7 @@
 
 import { HARD_CAP } from './recipe.js';
 import { mergeCells } from './blocks.js';
+import { addPlane, cellsOf, sinksOf } from './sink.js';
 export * from './recipe.js';
 
 /** the same on a phone or a headset */
@@ -324,8 +325,9 @@ export function layOut(xyz, n, up, unit) {
  * triangle i; false = nothing is drawn there
  */
 /**
+ * `sink`, `glow`: how each one goes under the surface (sink.js), when asked for.
  * `sizes`: how many grid cells a cube is long, wide and high (absent = every cube is one cell).
- * @typedef {{count: number, cell: number, centers: Float32Array, colors: Float32Array, sizes: Uint8Array | null, read: number, tries: number, cells: number, grid?: any}} Cubes
+ * @typedef {{count: number, cell: number, centers: Float32Array, colors: Float32Array, sizes: Uint8Array | null, read: number, tries: number, cells: number, sink?: Float32Array, glow?: Float32Array, grid?: any}} Cubes
  */
 
 const YIELD_EVERY = 400;
@@ -335,7 +337,7 @@ const YIELD_EVERY = 400;
  * The grid is centred on the object and always reaches past it, so no cube face lies in the object's own face.
  * More cubes than `cap`: the cubes grow until they fit. With a `mix` whole blocks of cells become one larger
  * cube (blocks.js), so the grid may be finer than the cap and only what comes out is counted.
- * @param {Triangles} src @param {{size: number, cap: number, triangles?: number, mix?: number, seed?: number, keepGrid?: boolean}} opts @returns {Generator<void, Cubes, void>}
+ * @param {Triangles} src @param {{size: number, cap: number, triangles?: number, mix?: number, seed?: number, sink?: boolean, keepGrid?: boolean}} opts @returns {Generator<void, Cubes, void>}
  */
 export function* voxelize(src, opts) {
 	const cap = Math.max(1, opts.cap);
@@ -362,14 +364,28 @@ export function* voxelize(src, opts) {
 	area *= stride;
 	const span = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-4);
 	const mix = opts.mix ?? 0;
+	const feel = mix > 0 || !!opts.sink;
 	const most = Math.round(cap * (1 + 2 * mix));
 	let cell = Math.max(opts.size, span / 400, Math.sqrt(area / most));
 	for (let tries = 1; tries <= 40; tries++) {
-		const got = yield* fill(src, t, lo, hi, cell, most, stride, mix > 0);
+		const got = yield* fill(src, t, lo, hi, cell, most, stride, feel);
 		if (got) {
 			const cells = got.count;
-			const out = mix > 0 ? yield* mergeCells(got, cell, mix, opts.seed ?? 0) : got;
-			if (out.count <= cap) return { count: out.count, centers: out.centers, colors: out.colors, sizes: out.sizes ?? null, cell, read, tries, cells, ...(opts.keepGrid ? { grid: got.grid } : {}) };
+			const seen = feel ? yield* cellsOf(got.grid) : null;
+			const out = mix > 0 ? yield* mergeCells(got, cell, mix, opts.seed ?? 0, seen) : got;
+			if (out.count > cap) {
+				// joining cells is the slow part: go straight to about the size that fits
+				cell *= Math.min(2, Math.max(1.03, Math.sqrt(out.count / cap)));
+				continue;
+			}
+			/** @type {any} */
+			let sinks = null;
+			if (opts.sink) {
+				const { where } = got.grid;
+				const boxes = out.boxes ?? Array.from({ length: out.count }, (_, i) => ({ at: [where[i * 3], where[i * 3 + 1], where[i * 3 + 2]], size: [1, 1, 1], slots: [i] }));
+				sinks = yield* sinksOf(got.grid, boxes, cell, seen);
+			}
+			return { count: out.count, centers: out.centers, colors: out.colors, sizes: out.sizes ?? null, cell, read, tries, cells, ...sinks, ...(opts.keepGrid ? { grid: got.grid } : {}) };
 		}
 		cell *= 1.12;
 	}
@@ -399,6 +415,10 @@ function* fill(src, t, lo, hi, cell, cap, stride, feel) {
 	/** per cell: the facing summed, the same with every facing turned to the first one's side, how many @type {number[]} */
 	const face = [];
 	const f = [0, 0, 0];
+	/** per cell: the planes of the surface in it @type {number[][]} */
+	const planes = [];
+	/** per cell: the lowest and highest x y z of the surface in it @type {number[][]} */
+	const ends = [];
 	const step = cell * 0.5;
 	let work = 0;
 	for (let i = 0; i < src.count; i += stride) {
@@ -455,13 +475,26 @@ function* fill(src, t, lo, hi, cell, cap, stride, feel) {
 					at.set(key, slot);
 					keys.push(key);
 					sum.push(0, 0, 0, 0);
-					if (feel) face.push(0, 0, 0, 0, 0, 0);
+					if (feel) {
+						face.push(0, 0, 0, 0, 0, 0);
+						planes.push([]);
+						ends.push([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+					}
 				}
 				sum[slot * 4] += rgb[0];
 				sum[slot * 4 + 1] += rgb[1];
 				sum[slot * 4 + 2] += rgb[2];
 				sum[slot * 4 + 3]++;
 				if (feel) {
+					let d = 0;
+					const end = ends[slot];
+					for (let k = 0; k < 3; k++) {
+						const v = t[k] * w[0] + t[3 + k] * w[1] + t[6 + k] * w[2];
+						d += f[k] * v;
+						if (v < end[k]) end[k] = v;
+						if (v > end[k + 3]) end[k + 3] = v;
+					}
+					if (f[0] || f[1] || f[2]) addPlane(planes[slot], f, d);
 					const at6 = slot * 6;
 					const turned = face[at6 + 3] * f[0] + face[at6 + 4] * f[1] + face[at6 + 5] * f[2] < 0 ? -1 : 1;
 					for (let k = 0; k < 3; k++) {
@@ -500,7 +533,7 @@ function* fill(src, t, lo, hi, cell, cap, stride, feel) {
 		where[i * 3 + 1] = Math.floor(key / n[0]) % n[1];
 		where[i * 3 + 2] = Math.floor(key / n[0] / n[1]);
 	});
-	return { count: sorted.length, centers, colors, sizes: null, grid: { n, org, where, faces, flat } };
+	return { count: sorted.length, centers, colors, sizes: null, grid: { n, org, where, faces, flat, planes: sorted.map(({ slot }) => planes[slot]), ends: sorted.map(({ slot }) => ends[slot]) } };
 }
 
 /** Run steps for about `ms`; true when done (the answer is in `job.value`). @param {{steps: Generator<any, any, any>, value: any, done: boolean}} job @param {number} ms @param {() => number} now */

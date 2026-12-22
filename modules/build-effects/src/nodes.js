@@ -2,7 +2,7 @@
 // Every setting comes from the one table in recipe.js: the main ones as rows on the node, the others as rows in
 // its Properties and as described defaults (an assistant sees and sets them all).
 
-import { DEFAULTS, cardControls, detailControls, detailDocs } from './recipe.js';
+import { DEFAULTS, cardControls, detailControls, detailDocs, reasonsFor } from './recipe.js';
 import { TYPE } from './runtime.js';
 
 /** @type {{ rt: ReturnType<import('./runtime.js').createRuntime> | null }} */
@@ -19,7 +19,7 @@ export const rows = [
 		note: 'Preview, presets and all settings: right-click the object, Build effect.',
 		dataDocs: detailDocs(),
 		def: {
-			doc: 'Makes an object build itself or come apart when Trigger fires: flying cubes, its own parts, or a hologram. Wire it into an Object Selector. Progress (0 to 1) sets the moment by hand, for videos. Done fires at the end. The object itself never changes.',
+			doc: 'Makes an object build itself or come apart when Trigger fires: flying cubes, its own parts, or a hologram. Wire it into an Object Selector. Progress (0 to 1) sets the moment by hand. Done fires at the end. The object never changes. Assistants: how-tos are in the overlap and uneven texts.',
 			inputs: {
 				trigger: { id: 'trigger', type: 'event' },
 				progress: { id: 'progress', type: 'number' }
@@ -28,6 +28,7 @@ export const rows = [
 			params: { ...DEFAULTS },
 			controls: cardControls(),
 			controlsFor: detailControls,
+			validate: reasonsFor,
 			run: (/** @type {any} */ inputs, /** @type {any} */ params, /** @type {any} */ ctx) => live.rt?.run(inputs, params, ctx),
 			eval: (/** @type {any} */ _inputs, /** @type {any} */ _params, /** @type {any} */ ctx) => ({ done: live.rt?.done(ctx?.trigger) ?? 0 })
 		}
