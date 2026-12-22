@@ -14,6 +14,7 @@
 //  12. a second person sees the same cubes in the same colours
 //  13. the window: the time bar, a drag is one undo step, a bad and a good recipe
 //  14. the window on a phone, 390 px wide
+//  16. sink in: the cubes go under the surface and the real boxes stand, no cube is left
 //  15. a node saved by 1.0.0 (without the new settings) looks the same as one with their defaults
 //
 //   npm run pack -- build-effects
@@ -30,7 +31,7 @@ async function part(n, title, run) {
 	await run();
 }
 /** what a part starts from */
-const BASE = { style: 'voxels', motion: 'fly in', direction: 'build', order: 'bottom up', seconds: 16, easing: 'smooth', size: 0.15, cubes: 2000, seed: 3, hideFirst: false, mix: 0, colour: 'own colours', colourMoment: 'when it lands', fade: 0.4, waveTime: 0.35 };
+const BASE = { style: 'voxels', motion: 'fly in', direction: 'build', order: 'bottom up', seconds: 16, easing: 'smooth', size: 0.15, cubes: 2000, seed: 3, hideFirst: false, mix: 0, colour: 'own colours', colourMoment: 'when it lands', fade: 0.4, waveTime: 0.35, takeoverStyle: 'shrink' };
 const now = () => (Date.now() % 86400000) / 1000;
 
 /** what is drawn (the renderer calls onBeforeRender on exactly what it draws), and the objects' own state @param {any} page */
@@ -78,9 +79,10 @@ const counted = (page) =>
 		window.__tp.test.v1.flowTriggers.subscribe((v) => (t = v))();
 		return t.count?.count ?? 0;
 	});
-/** hold the effect at a share of its time on this page only and read its cubes; null lets go @param {any} page @param {number | null} share */
-const cubesAt = (page, share) =>
-	page.evaluate(async (share) => {
+/** hold the effect at a share of its time on this page only and read its cubes; null lets go. `want`: settings that
+ * must be in force first, a change takes a frame or more to arrive @param {any} page @param {number | null} share @param {any} [want] */
+const cubesAt = (page, share, want = {}) =>
+	page.evaluate(async ([share, want]) => {
 		const rt = window.__buildEffects;
 		let sc;
 		window.__tp.test.v1.objectsGroup.subscribe((v) => (sc = v))();
@@ -91,7 +93,11 @@ const cubesAt = (page, share) =>
 		for (let i = 0; i < 120; i++) {
 			await new Promise((d) => requestAnimationFrame(() => requestAnimationFrame(d)));
 			const m = sc.getObjectByName('build-effects-cubes');
-			if (!m || rt.debug().clouds.some((c) => c.busy)) continue;
+			const s = rt.settings('fx');
+			if (!m || !s || Object.keys(want).some((k) => s[k] !== want[k]) || rt.debug().clouds.some((c) => c.busy)) {
+				last = '';
+				continue;
+			}
 			const c = m.instanceColor.array;
 			const x = m.instanceMatrix.array;
 			const key = m.count + ':' + Array.from(c.slice(0, m.count * 3)).map((v) => Math.round(v * 1e4)).join() + '|' + Array.from(x.slice(0, m.count * 16)).map((v) => Math.round(v * 1e4)).join();
@@ -111,10 +117,10 @@ const cubesAt = (page, share) =>
 			y.sort((a, b) => a[0] - b[0]);
 			const fifth = Math.ceil(y.length / 5);
 			const share5 = (l) => l.filter((v) => v[1]).length / l.length;
-			return { count: m.count, grey: grey / m.count, low: share5(y.slice(0, fifth)), high: share5(y.slice(-fifth)), kinds: [...kinds].sort((a, b) => a - b), key };
+			return { count: m.count, grey: grey / m.count, low: share5(y.slice(0, fifth)), high: share5(y.slice(-fifth)), kinds: [...kinds].sort((a, b) => a - b), key, settings: rt.settings('fx') };
 		}
-		return { count: 0, grey: 0, low: 0, high: 0, kinds: [], key: 'none' };
-	}, share);
+		return { count: 0, grey: 0, low: 0, high: 0, kinds: [], key: 'none', settings: rt.settings('fx') };
+	}, [share, want]);
 const undoDepth = (page) =>
 	page.evaluate(() => {
 		let u;
@@ -350,7 +356,10 @@ h.run(async () => {
 
 	await part(11, 'grey, then the wave', async () => {
 		await setNode(page, { ...BASE, colour: 'grey to colour', colourMoment: 'wave after the build', waveTime: 0.4 });
-		await h.eventually(() => cubesAt(page, 0.57), (r) => r.count > 0 && r.grey === 1, 'it stands grey', 20000);
+		// 16 s with waveTime 0.4: the cubes stand at 0.566 and the first one starts to turn right then
+		const wave = { colour: 'grey to colour', colourMoment: 'wave after the build', waveTime: 0.4, seconds: 16 };
+		const grey = await cubesAt(page, 0.56, wave);
+		h.check(grey.count > 0 && grey.grey === 1, 'it stands grey: ' + JSON.stringify({ cubes: grey.count, grey: grey.grey, low: grey.low, high: grey.high }));
 		const mid2 = await cubesAt(page, 0.76);
 		h.check(mid2.low === 0 && mid2.high === 1, 'in the middle of the wave: colour below, grey above ' + JSON.stringify([mid2.low, mid2.high]));
 		const last = await cubesAt(page, 0.97);
@@ -434,10 +443,29 @@ h.run(async () => {
 			S.flowNodes.update(swap);
 			S.flowGraphs.update((all) => ({ ...all, scene: { ...all.scene, nodes: swap(all.scene.nodes) } }));
 		}, old);
-		const was = await cubesAt(page, 0.5);
+		const { label: _l, type: _t, ...same } = old;
+		const was = await cubesAt(page, 0.5, { ...same, mix: 0, colour: 'own colours' });
 		await setNode(page, { ...BASE, motion: 'swirl' });
-		h.check(was.count > 0 && was.grey === 0 && (await cubesAt(page, 0.5)).key === was.key, 'without the new settings and with their defaults: the same picture');
+		await page.waitForTimeout(500);
+		const is = await cubesAt(page, 0.5, { ...same, mix: 0, colour: 'own colours' });
+		const off = Object.keys(is.settings ?? {}).filter((k) => is.settings[k] !== was.settings?.[k]);
+		const [a, b] = [was.key.split(/[,|:]/), is.key.split(/[,|:]/)];
+		const at = a.findIndex((v, i) => v !== b[i]);
+		h.check(was.count > 0 && was.grey === 0 && is.key === was.key, 'without the new settings and with their defaults: the same picture ' + JSON.stringify({ cubes: [was.count, is.count], grey: [was.grey, is.grey], settings: off.map((k) => [k, was.settings?.[k], is.settings[k]]), first: at < 0 ? null : [at, a[at], b[at]], moved: a.filter((v, i) => v !== b[i]).length }));
 		await cubesAt(page, null);
+	});
+
+	await part(16, 'sink in', async () => {
+		await setNode(page, { ...BASE, size: 0.1, mix: 1, seconds: 4, takeoverStyle: 'sink in' });
+		const want = { takeoverStyle: 'sink in', seconds: 4, mix: 1 };
+		const locked = await cubesAt(page, 0.9, want);
+		await page.screenshot({ path: 'test-results/build-effects-sink-0.png' }).catch(() => {});
+		const half = await cubesAt(page, 0.95, want);
+		const r = await look(page);
+		h.check(half.count === locked.count && half.key !== locked.key && r.drawn === 4 && r.cubes > 0 && r.untouched, 'half way in: the boxes and the cubes are both there ' + JSON.stringify({ cubes: [locked.count, half.count], drawn: r.drawn }));
+		await page.screenshot({ path: 'test-results/build-effects-sink-1.png' }).catch(() => {});
+		await cubesAt(page, null);
+		await h.eventually(() => look(page), idle, 'let go: the four boxes', 6000);
 	});
 
 	await part(8, 'unloaded in the middle', async () => {
