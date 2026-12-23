@@ -220,7 +220,7 @@ export function createRuntime(api) {
 		job.ms += spent;
 		stats.longestStepMs = Math.max(stats.longestStepMs, spent);
 		if (!job.done && !failed) return;
-		show.cloud = { ...job.value, roughness: job.src.roughness, metalness: job.src.metalness, shadow: job.src.shadow };
+		show.cloud = { ...job.value, roughness: job.src.roughness, metalness: job.src.metalness, shadow: job.src.shadow, made: stats.samples };
 		show.job = null;
 		show.viewKey = '';
 		stats.sampledMs = job.ms;
@@ -232,7 +232,8 @@ export function createRuntime(api) {
 	 * @param {Show} show @param {any} object @param {any} s @param {boolean} calm */
 	function ownOf(show, object, s, calm) {
 		const wants = !calm && wantsOwn(s) && show.cloud?.count > 0;
-		const key = wants ? [show.sig, s.seed, s.order, s.seconds, s.code].join('|') : '';
+		// the cubes there are, not the ones asked for: those may still be on their way
+		const key = wants ? [show.cloud.made, s.seed, s.order, s.seconds, s.code].join('|') : '';
 		if (key !== show.ownKey) {
 			show.own?.dispose();
 			show.own = null;

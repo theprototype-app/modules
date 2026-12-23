@@ -1027,6 +1027,34 @@ for (const style of core.STYLES) {
 		check(layers.size > 1 && layers.size < mid.length / 32 && falls && torn < 1e-3, 'own code: cubes of one layer fall together (' + layers.size + ' layers, ' + torn.toFixed(4) + ' m)');
 	}
 	{
+		// the cubes change while the text runs: it must get the new ones' numbers
+		const later = { code: own.EXAMPLES['Drop from the sky'], useCode: true, size: 0.2, mix: 1 };
+		const fresh = (await start(later)).at(0.4)?.instanceMatrix.array.slice();
+		const { app, at } = await start({ ...later, size: 0.3, mix: 0 });
+		const before = at(0.4)?.instanceMatrix.array.slice();
+		for (const n of app.nodes) if (n.id === 'fx') n.data = { ...n.data, ...later };
+		for (const f of app.change) f();
+		// nothing plays, so they are read over several frames: here every look at the clock takes 3 ms
+		const real = performance.now;
+		let slow = real.call(performance);
+		let frames = 0;
+		performance.now = () => (slow += 3);
+		try {
+			do {
+				at(0);
+				await wait();
+			} while (++frames < 4000 && app.rt().debug().clouds.some((/** @type {any} */ c) => c.busy));
+		} finally {
+			performance.now = real;
+		}
+		for (let i = 0; i < 5; i++) {
+			at(0.4);
+			await wait();
+		}
+		const got = at(0.4)?.instanceMatrix.array;
+		check(before.length !== fresh.length && frames > 1 && String(got) === String(fresh), 'own code: other cubes, other numbers (' + frames + ' frames, ' + before.length / 16 + ' -> ' + got.length / 16 + ' cubes)');
+	}
+	{
 		const { at } = await start({ code: 'out.ry = 1.5708;', useCode: true });
 		const m = place(at(0.3), 0);
 		check(Math.abs(Math.hypot(m[0], m[1], m[2]) - 0.25) < 0.01 && Math.abs(m[0]) < 1e-3 && Math.abs(m[5] - 0.25) < 0.01 && Math.abs(m[2] + 0.25) < 0.01, 'own code: a quarter turn about y turns x to -z ' + [...m].map((v) => v.toFixed(2)));
