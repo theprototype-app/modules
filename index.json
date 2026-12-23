@@ -28,6 +28,22 @@
 		]
 	},
 	{
+		"id": "build-effects",
+		"name": "Build effects",
+		"version": "1.1.0",
+		"description": "An object or group builds itself from cubes of one or many sizes, grey first if you like, from its own parts or as a hologram, or comes apart, on a trigger.",
+		"author": "theprototype-app",
+		"source": "modules/build-effects",
+		"zip": "build-effects.zip",
+		"category": "tool",
+		"tags": [
+			"effects",
+			"voxels",
+			"animation",
+			"nodes"
+		]
+	},
+	{
 		"id": "captions",
 		"name": "Captions (in-browser)",
 		"version": "1.0.0",

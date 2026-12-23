@@ -620,6 +620,12 @@ const MODULES = [
 			return { items: [], listNa: 'no scene content: flow node definitions only', ...noClick('no scene content: flow node definitions only') };
 		}
 	},
+	{
+		id: 'build-effects',
+		async make() {
+			return { items: [], listNa: 'no scene content: it draws over an object you made', ...noClick('no click handler: any event wired into the node starts it') };
+		}
+	},
 	// ---- modules whose look belongs to lane 30-visuals-mod (only their registration
 	// lines are this lane's): measured through their Games-tab template or toolbox
 	{
