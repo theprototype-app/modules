@@ -17,7 +17,7 @@ export const TRIANGLE_CAP = 60000;
 export const PIECE_CAP = 300;
 
 export const clamp01 = (/** @type {number} */ v) => (v < 0 ? 0 : v > 1 ? 1 : v);
-const smooth = (/** @type {number} */ v) => v * v * (3 - 2 * v);
+export const smooth = (/** @type {number} */ v) => v * v * (3 - 2 * v);
 const lerp = (/** @type {number} */ a, /** @type {number} */ b, /** @type {number} */ t) => a + (b - a) * t;
 /** cubes one of `targets` objects may use @param {number} wanted @param {number} targets @param {boolean} small */
 export function cubeCap(wanted, targets, small) {

@@ -499,6 +499,50 @@ h.run(async () => {
 		await h.eventually(() => look(page), idle, 'let go: the four boxes', 6000);
 	});
 
+	await part(19, 'own code', async () => {
+		const EXAMPLE = 'const k = ease(clamp(progress * 2 - order)); out.y = y + (1 - k) * 6; out.ry = (1 - k) * 3; out.r = mix(0.9, r, k);';
+		const base = { size: 0.15, seconds: 5, motion: 'swirl' };
+		const says = () => page.evaluate(() => window.__buildEffects.ownSays('fx'));
+		const own = (n = 200) =>
+			page.evaluate(async (n) => {
+				for (let i = 0; i < n; i++) {
+					const o = window.__buildEffects.debug().clouds.map((c) => c.own).filter(Boolean);
+					if (o.length && o.every((x) => !x.waiting)) return o;
+					await new Promise((d) => requestAnimationFrame(d));
+				}
+				return window.__buildEffects.debug().clouds.map((c) => c.own);
+			}, n);
+		await setNode(page, { ...BASE, ...base, useCode: false, code: '' });
+		const plain = await cubesAt(page, 0.4, { ...base, useCode: false });
+		await setNode(page, { useCode: true, code: EXAMPLE });
+		await cubesAt(page, 0.4, { useCode: true, code: EXAMPLE });
+		const state = await own();
+		const has = await page.evaluate(() => !/cannot run own code/.test(window.__buildEffects.ownSays('fx')));
+		const coded = await cubesAt(page, 0.4, { useCode: true, code: EXAMPLE });
+		if (!has) {
+			h.check(coded.key === plain.key && /cannot run/.test(await says()), 'an app without the sandbox call: the set motion, and it says so');
+		} else {
+			h.check(coded.key !== plain.key && (await says()) === '', 'the text moves the cubes, in the real sandbox ' + JSON.stringify({ cubes: coded.count, state }));
+			await cubesAt(page, 0.7, { useCode: true });
+			h.check((await cubesAt(page, 0.4, { useCode: true })).key === coded.key, 'the same moment is the same picture');
+			await page.screenshot({ path: 'test-results/build-effects-own-code.png' }).catch(() => {});
+			for (const [what, code, why] of [
+				['a wrong text', 'out.y = nope;', /nope/],
+				['a text that reaches for the page', 'window.alert(1);', /./],
+				['a text without an end', 'for (;;) {}', /./]
+			]) {
+				await setNode(page, { code });
+				await cubesAt(page, 0.4, { code });
+				await own();
+				const c = await cubesAt(page, 0.4, { code });
+				h.check(c.key === plain.key && why.test(await says()), what + ': the set motion runs, and it says why: ' + (await says()));
+			}
+		}
+		await setNode(page, { useCode: false, code: '' });
+		await cubesAt(page, null);
+		await h.eventually(() => look(page), idle, 'let go: the four boxes', 6000);
+	});
+
 	await part(8, 'unloaded in the middle', async () => {
 		await setNode(page, BASE);
 		await setNode(page, { seconds: 30 });

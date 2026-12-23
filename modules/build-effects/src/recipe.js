@@ -35,7 +35,7 @@ const TURNS = { ...MOVES, motion: ['fly in', 'rain down', 'rise', 'pile'] };
 /**
  * `min` / `max` are what is allowed, `from` / `to` what the slider covers when that is less. `only`: the row
  * matters only with these values of other settings. `card`: it stands on the node itself.
- * @typedef {{ key: string, group: string, label: string, type: 'choice' | 'number' | 'whole' | 'switch' | 'colour', def: any,
+ * @typedef {{ key: string, group: string, label: string, type: 'choice' | 'number' | 'whole' | 'switch' | 'colour' | 'code', def: any,
  *   options?: string[], min?: number, max?: number, from?: number, to?: number, step?: number, unit?: string,
  *   only?: Record<string, string[]>, card?: boolean, doc: string }} Field
  */
@@ -82,7 +82,10 @@ export const FIELDS = [
 	{ key: 'swirlTurns', group: 'Motion details', label: 'swirl turns', type: 'number', min: -5, max: 5, step: 0.1, def: 0.5, only: { ...MOVES, motion: ['swirl'] }, doc: 'Turns around the object, about. Below 0 is the other way round.' },
 	{ key: 'curve', group: 'Motion details', label: 'curve', type: 'number', min: -3, max: 3, step: 0.1, def: 1, only: { ...MOVES, motion: ['fly in'] }, doc: 'How bent the flight is. 0 is straight, below 0 bends the other way.' },
 	{ key: 'jump', group: 'Motion details', label: 'jump height', type: 'number', min: 0, max: 4, step: 0.1, def: 1, only: { ...MOVES, motion: ['pile'] }, doc: 'How high they jump from the pile.' },
-	{ key: 'kick', group: 'Motion details', label: 'landing kick', type: 'number', min: 0, max: 1, step: 0.05, def: 0, only: MOVES, doc: 'Each one swells for a moment just before it locks.' }
+	{ key: 'kick', group: 'Motion details', label: 'landing kick', type: 'number', min: 0, max: 1, step: 0.05, def: 0, only: MOVES, doc: 'Each one swells for a moment just before it locks.' },
+
+	{ key: 'useCode', group: 'Own code', label: 'use own code', type: 'switch', def: false, only: VOX, doc: 'The code below moves the cubes. If it fails or is too slow, the motion above runs and a line says why.' },
+	{ key: 'code', group: 'Own code', label: 'code', type: 'code', def: '', only: VOX, doc: 'Runs per cube. In: x y z (metres, y up) size r g b random order index count progress seconds. Out: out.x .y .z .rx .ry .rz .scale .r .g .b. Has Math, mix clamp smooth ease hash. Example: const k = ease(progress); out.y = y+(1-k)*6;' }
 ];
 export const GROUPS = [...new Set(FIELDS.map((f) => f.group))];
 /** @type {Map<string, Field>} */
@@ -90,6 +93,8 @@ export const FIELD = new Map(FIELDS.map((f) => [f.key, f]));
 /** the node's settings and their defaults @type {Record<string, any>} */
 export const DEFAULTS = Object.freeze(Object.fromEntries(FIELDS.map((f) => [f.key, f.def])));
 
+/** characters of own code */
+const MOST_CODE = 4000;
 const isHex = (/** @type {any} */ v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v);
 
 /** does this setting do anything with these others? @param {Field} f @param {any} s */
@@ -101,6 +106,7 @@ export const matters = (f, s) =>
 export function allowed(f) {
 	if (f.type === 'choice') return 'one of ' + (f.options ?? []).map((o) => '"' + o + '"').join(', ');
 	if (f.type === 'switch') return 'true or false';
+	if (f.type === 'code') return 'a text of up to ' + MOST_CODE + ' characters';
 	if (f.type === 'colour') return 'a colour like "#8a8a8a"';
 	return (f.type === 'whole' ? 'a whole number' : 'a number') + ' from ' + f.min + ' to ' + f.max;
 }
@@ -120,6 +126,7 @@ function fits(f, v) {
 	if (f.type === 'choice') return (f.options ?? []).includes(v);
 	if (f.type === 'switch') return typeof v === 'boolean';
 	if (f.type === 'colour') return isHex(v);
+	if (f.type === 'code') return typeof v === 'string' && v.length <= MOST_CODE;
 	return typeof v === 'number' && Number.isFinite(v) && v >= /** @type {number} */ (f.min) && v <= /** @type {number} */ (f.max) && (f.type !== 'whole' || Number.isInteger(v));
 }
 
@@ -200,7 +207,7 @@ export function checkRecipe(input) {
 const docOf = (f, full) => f.doc + (f.unit === 's' ? ' In seconds.' : f.unit === 'm' ? ' In metres.' : '') + (full ? ' Takes ' + allowed(f) + '.' : '');
 /** one editor row @param {Field} f */
 function control(f) {
-	const kind = { choice: 'select', number: 'range', whole: 'range', switch: 'toggle', colour: 'color' }[f.type];
+	const kind = { choice: 'select', number: 'range', whole: 'range', switch: 'toggle', colour: 'color', code: 'code' }[f.type];
 	/** @type {any} */
 	const row = { key: f.key, kind, group: f.group, doc: docOf(f) };
 	const label = f.label + (f.unit ? ' (' + f.unit + ')' : '');
@@ -243,8 +250,8 @@ export const detailDocs = () =>
 /** the README's table */
 export function markdownTable() {
 	const cell = (/** @type {Field} */ f) =>
-		f.type === 'choice' ? (f.options ?? []).join(', ') : f.type === 'switch' ? 'on, off' : f.type === 'colour' ? 'a colour' : f.min + ' to ' + f.max + (f.unit ? ' ' + f.unit : '');
-	return ['| Setting | Name in a recipe | Takes | Default | What it does |', '|---|---|---|---|---|', ...FIELDS.map((f) => `| ${f.label} | \`${f.key}\` | ${cell(f)} | ${f.def === false ? 'off' : f.def} | ${f.doc} |`)].join('\n');
+		f.type === 'choice' ? (f.options ?? []).join(', ') : f.type === 'switch' ? 'on, off' : f.type === 'colour' ? 'a colour' : f.type === 'code' ? 'a text' : f.min + ' to ' + f.max + (f.unit ? ' ' + f.unit : '');
+	return ['| Setting | Name in a recipe | Takes | Default | What it does |', '|---|---|---|---|---|', ...FIELDS.map((f) => `| ${f.label} | \`${f.key}\` | ${cell(f)} | ${f.def === false ? 'off' : f.def === '' ? 'empty' : f.def} | ${f.doc} |`)].join('\n');
 }
 
 // ---- mixes ------------------------------------------------------------------------------------------
