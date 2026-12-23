@@ -111,8 +111,8 @@ out.y = y + (1 - k) * 6;
 ```
 
 It gets `x y z` (the cube's place in metres, from the middle of the object's bottom, y up), `size`, `r g b` (0 to 1),
-`random` (its own number, 0 to 1), `order` (its turn, 0 to 1), `index`, `count`, `progress` (0 to 1) and `seconds`. It
-sets any of `out.x y z`, `out.rx ry rz` (radians), `out.scale` and `out.r g b`. It can use `Math` and `mix`, `clamp`,
+`random` (its own number, 0 to 1), `order` (its turn, 0 to 1), `index`, `count`, `progress` (0 to 1) and `seconds`.
+**uneven start** is not in `order`: add a little `random` for a ragged front. It sets any of `out.x y z`, `out.rx ry rz` (radians), `out.scale` and `out.r g b`. It can use `Math` and `mix`, `clamp`,
 `smooth`, `ease`, `hash`. The window has three examples with comments to start from.
 
 - It runs in the app's sandbox: only numbers in and out, no page, no network, no storage, no scene, no clock and no

@@ -232,14 +232,15 @@ export function createRuntime(api) {
 	 * @param {Show} show @param {any} object @param {any} s @param {boolean} calm */
 	function ownOf(show, object, s, calm) {
 		const wants = !calm && wantsOwn(s) && show.cloud?.count > 0;
-		const key = wants ? [show.sig, s.seed, s.order, s.uneven, s.seconds, s.code].join('|') : '';
+		const key = wants ? [show.sig, s.seed, s.order, s.seconds, s.code].join('|') : '';
 		if (key !== show.ownKey) {
 			show.own?.dispose();
 			show.own = null;
 			show.ownKey = key;
 			if (wants) {
 				const plan = core.layOut(show.cloud.centers, show.cloud.count, localUp(THREE, frameMatrix(THREE, object, new THREE.Matrix4())), show.cloud.cell);
-				show.own = openOwn(api, s, show.cloud, plan, core.ranksOf(s.order, plan, s.seed, s.uneven));
+				// no "uneven" in it: the text has `random` for that, and a long way would tear a layer apart
+				show.own = openOwn(api, s, show.cloud, plan, core.ranksOf(s.order, plan, s.seed, 0));
 			}
 		}
 		const own = show.own;

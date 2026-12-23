@@ -2087,14 +2087,14 @@ function createRuntime(api) {
   const said = /* @__PURE__ */ new Set();
   function ownOf(show, object, s, calm) {
     const wants = !calm && wantsOwn(s) && show.cloud?.count > 0;
-    const key = wants ? [show.sig, s.seed, s.order, s.uneven, s.seconds, s.code].join("|") : "";
+    const key = wants ? [show.sig, s.seed, s.order, s.seconds, s.code].join("|") : "";
     if (key !== show.ownKey) {
       show.own?.dispose();
       show.own = null;
       show.ownKey = key;
       if (wants) {
         const plan = layOut(show.cloud.centers, show.cloud.count, localUp(THREE, frameMatrix(THREE, object, new THREE.Matrix4())), show.cloud.cell);
-        show.own = openOwn(api, s, show.cloud, plan, ranksOf(s.order, plan, s.seed, s.uneven));
+        show.own = openOwn(api, s, show.cloud, plan, ranksOf(s.order, plan, s.seed, 0));
       }
     }
     const own = show.own;

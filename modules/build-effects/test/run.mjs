@@ -1013,6 +1013,20 @@ for (const style of core.STYLES) {
 		check(x.every((/** @type {number} */ v, /** @type {number} */ i) => Math.abs(v - y[i]) < 1e-4), 'own code: a text that changes nothing leaves every cube at home, straight and full size');
 	}
 	{
+		const { at } = await start({ code: own.EXAMPLES['Drop from the sky'], useCode: true, order: 'bottom up', uneven: 0.5 });
+		const mid = at(0.4)?.instanceMatrix.array.slice();
+		const home = at(1 - 1e-6)?.instanceMatrix.array ?? (await start({ code: 'out.x = x;', useCode: true })).at(0.3)?.instanceMatrix.array;
+		/** @type {Map<string, number[]>} */
+		const layers = new Map();
+		for (let i = 0; i < mid.length; i += 16) {
+			const key = home[i + 13].toFixed(3);
+			layers.set(key, [...(layers.get(key) ?? []), mid[i + 13]]);
+		}
+		const torn = Math.max(...[...layers.values()].map((v) => Math.max(...v) - Math.min(...v)));
+		const falls = [...layers].some(([y, v]) => v[0] - Number(y) > 0.5);
+		check(layers.size > 1 && layers.size < mid.length / 32 && falls && torn < 1e-3, 'own code: cubes of one layer fall together (' + layers.size + ' layers, ' + torn.toFixed(4) + ' m)');
+	}
+	{
 		const { at } = await start({ code: 'out.ry = 1.5708;', useCode: true });
 		const m = place(at(0.3), 0);
 		check(Math.abs(Math.hypot(m[0], m[1], m[2]) - 0.25) < 0.01 && Math.abs(m[0]) < 1e-3 && Math.abs(m[5] - 0.25) < 0.01 && Math.abs(m[2] + 0.25) < 0.01, 'own code: a quarter turn about y turns x to -z ' + [...m].map((v) => v.toFixed(2)));
