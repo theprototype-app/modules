@@ -60,9 +60,9 @@ function eyeball(meshes, click, size) {
     if (ids.length < 24) continue;
     const pts = ids.map((i) => [m.P[3 * i], m.P[3 * i + 1], m.P[3 * i + 2]]);
     const lo = [0, 1, 2].map((r) => least(pts, (p) => p[r])), hi = [0, 1, 2].map((r) => -least(pts, (p) => -p[r]));
-    if (len(sub(hi, lo)) > size * 0.5) continue;
+    if (len(sub(hi, lo)) > size * 1.75) continue;
     const b = ball(pts);
-    if (!b || b.off > 0.12) continue;
+    if (!b || b.off > 0.12 || b.R * 2 > size) continue;
     if (least(pts, (p) => len(sub(p, click))) > b.R * 0.5 || len([0, 1, 2].map((r) => pts.reduce((a, p) => a + p[r], 0) / pts.length - b.at[r])) > b.R * 0.68) continue;
     const d = Math.abs(len(sub(click, b.at)) - b.R);
     if (d < b.R * 0.6 && (!best || d < best.d)) best = { ...b, d, n: ids.length, mesh: m };
@@ -231,7 +231,7 @@ var normals = ({ w, size }, I, pos) => {
   for (let i = 0; i < w.length; i++) o.set(nrm([a[3 * w[i]], a[3 * w[i] + 1], a[3 * w[i] + 2]]), 3 * i);
   return o;
 };
-function eyes(X, N, EYE, R) {
+function eyes(X, N, EYE, R, I) {
   const ER = R / DRAWN.R;
   const brow = (p) => {
     const e = EYE[p[2] > 0 ? 1 : 0];
@@ -274,7 +274,52 @@ function eyes(X, N, EYE, R) {
     const a = 55e-5 * k * ss(0.2, 0.7, y) * ss(1.15, 1.35, l) * (1 - ss(2, 2.5, l)) * Math.sin((l - 1.2) * 15);
     return e.w.map((v) => v * a);
   };
+  const BINS = 25, place = (a) => (a + 1.2) / 2.4 * (BINS - 1), OPEN = EF.map((e) => {
+    const seen = Array.from({ length: BINS }, () => []), add = (p) => {
+      const d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d);
+      if (l > R * 2.4 || l < R * 0.8) return;
+      const z = dot(d, e.w);
+      if (z < R * 0.05) return;
+      const b = Math.round(place(dot(d, e.u) / R));
+      if (b >= 0 && b < BINS) seen[b].push(Math.atan2(dot(d, e.v), z));
+    };
+    for (let t = 0; t < I.length; t += 3) {
+      const T = [0, 1, 2].map((k) => {
+        const i = 3 * I[t + k];
+        return [X[i], X[i + 1], X[i + 2]];
+      });
+      if (Math.hypot(...T[0].map((v, r) => v - e.c[r])) > R * 3.2) continue;
+      for (let i = 0; i <= 6; i++) for (let k = 0; k <= 6 - i; k++) add([0, 1, 2].map((r) => (T[0][r] * i + T[1][r] * k + T[2][r] * (6 - i - k)) / 6));
+    }
+    const gap = seen.map((L) => {
+      L.sort((a, b) => a - b);
+      let g = [0, 0];
+      for (let i = 1; i < L.length; i++) if (L[i] - L[i - 1] > g[1] - g[0] && L[i] > -0.9 && L[i - 1] < 0.9) g = [L[i - 1], L[i]];
+      return g;
+    });
+    let m = -1;
+    for (let i = 6; i < BINS - 6; i++) if (gap[i][1] - gap[i][0] > 0.2 && (m < 0 || gap[i][1] - gap[i][0] > gap[m][1] - gap[m][0])) m = i;
+    if (m < 0) return null;
+    const on = (i, j) => gap[i][1] - gap[i][0] > 0.05 && gap[i][0] < gap[j][1] && gap[i][1] > gap[j][0];
+    let lo = m, hi = m;
+    while (lo > 0 && on(lo - 1, lo)) lo--;
+    while (hi < BINS - 1 && on(hi + 1, hi)) hi++;
+    if (hi - lo < 4) return null;
+    const end = (i) => (gap[i][0] + gap[i][1]) / 2, raw = gap.map((g, i) => i < lo ? [end(lo), end(lo)] : i > hi ? [end(hi), end(hi)] : g), soft = (L) => L.map((g, i) => [0, 1].map((k) => (L[Math.max(0, i - 1)][k] + 2 * g[k] + L[Math.min(BINS - 1, i + 1)][k]) / 4));
+    return soft(raw).map((g, i) => [Math.min(g[0], raw[i][0]), Math.max(g[1], raw[i][1])]);
+  });
+  const lidShut = (p, k) => {
+    const n = p[2] > 0 ? 1 : 0, e = EF[n], O = OPEN[n], d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d), x = dot(d, e.u), y = dot(d, e.v), z = dot(d, e.w);
+    if (l > R * 2.8 || z < -R * 0.3) return [0, 0, 0];
+    const b = Math.max(0, Math.min(BINS - 1.001, place(x / R))), i = Math.floor(b), f = b - i, [lo, up] = [0, 1].map((q) => O[i][q] * (1 - f) + O[i + 1][q] * f), line = lo + (up - lo) * 0.22, el = Math.atan2(y, Math.max(z, 1e-5)), high = el > (lo + up) / 2, edge = high ? up : lo, go = line + (high ? -0.05 : 0.05) * Math.min(1, (up - lo) * 8) - edge;
+    const t = Math.min(1, Math.max(0, high ? el - edge : edge - el) / Math.max(0.3, 0.95 * Math.abs(go))), pull = (1 - t) ** 2 * (1 + 2 * t) * (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), to = el + go * pull * k, rad = Math.hypot(y, z), ball2 = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x)), far = Math.min(1, Math.abs(go) * pull * k / 0.25), r2 = Math.max(rad + (Math.min(rad, Math.max(ball2, R * 0.5) * 1.1) - rad) * pull * far, ball2 * far);
+    return [0, 1, 2].map((q) => e.v[q] * (r2 * Math.sin(to) - y) + e.w[q] * (r2 * Math.cos(to) - z));
+  };
   const blinkAt = (p, k) => {
+    if (OPEN[p[2] > 0 ? 1 : 0]) {
+      const m = lidShut(p, k);
+      return m.some((v) => Math.abs(v) > 1e-9) ? outside(p, p.map((v, r) => v + m[r])).map((v, r) => v - p[r]) : m;
+    }
     const b = brow(p), s = lidSkin(p, k, k).map((v, r) => v + lidFolds(p, k)[r]);
     const o = outside(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0)));
     return o.map((v, r) => v - p[r]);
@@ -420,7 +465,7 @@ function earsBack(X, ears) {
 }
 var blinkWeights = (k) => ({ blink: k, blinkMid: 1 - Math.abs(2 * k - 1) });
 function makeFace({ skin, parts = [], clicks }) {
-  const shapes = {}, why = {}, size = len(sub(clicks.nose, clicks.eyes[0].map((v, r) => (v + clicks.eyes[1][r]) / 2)));
+  const shapes = {}, why = {}, size = Math.max(len(sub(...clicks.eyes)), len(sub(clicks.nose, clicks.eyes[0].map((v, r) => (v + clicks.eyes[1][r]) / 2))));
   const balls = clicks.eyes.map((c) => eyeball([...parts, skin], c, size));
   if (balls.some((b) => !b)) {
     why.blink = why.snarl = "There is no round eyeball under one of the eye clicks. A painted eye cannot blink.";
@@ -437,7 +482,7 @@ function makeFace({ skin, parts = [], clicks }) {
     return o;
   };
   const X = lay(skin.P, L.to), N = lay(skin.N, (v) => nrm(L.dir(v))), jaw = skin.jaw ?? new Float32Array(X.length / 3);
-  const EYE = balls.map((b) => L.to(b.at)).sort((a, c) => a[2] - c[2]), R = (balls[0].R + balls[1].R) / 2 * L.s, E = eyes(X, N, EYE, R);
+  const EYE = balls.map((b) => L.to(b.at)).sort((a, c) => a[2] - c[2]), R = (balls[0].R + balls[1].R) / 2 * L.s, E = eyes(X, N, EYE, R, skin.I);
   const turn = (v) => L.backDir(v).map((x) => x * L.s);
   const done = (P, I, D2, w, soft) => {
     const b = normals(w, I, P);
@@ -702,9 +747,11 @@ var index_default = {
       if (uuid && model() && !api.selectedUuids().includes(uuid)) api.selectObject(uuid);
     };
     api.listen(window, "pointerdown", (e) => {
+      if (!e.isTrusted) return;
       down = step >= 0 && e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId, on: e.target } : null;
     }, true);
     api.listen(window, "pointerup", (e) => {
+      if (!e.isTrusted) return;
       const from = down, camera = api.camera();
       down = null;
       if (step < 0 || !from || from.id !== e.pointerId || !onView(from.on, camera) || Math.hypot(e.clientX - from.x, e.clientY - from.y) > (e.pointerType === "touch" ? 12 : 5)) return;
