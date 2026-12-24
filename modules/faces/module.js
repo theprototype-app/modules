@@ -312,13 +312,13 @@ function eyes(X, N, EYE, R, I) {
     const n = p[2] > 0 ? 1 : 0, e = EF[n], O = OPEN[n], d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d), x = dot(d, e.u), y = dot(d, e.v), z = dot(d, e.w);
     if (l > R * 2.8 || z < -R * 0.3) return [0, 0, 0];
     const b = Math.max(0, Math.min(BINS - 1.001, place(x / R))), i = Math.floor(b), f = b - i, [lo, up] = [0, 1].map((q) => O[i][q] * (1 - f) + O[i + 1][q] * f), line = lo + (up - lo) * 0.22, el = Math.atan2(y, Math.max(z, 1e-5)), high = el > (lo + up) / 2, edge = high ? up : lo, go = line + (high ? -0.05 : 0.05) * Math.min(1, (up - lo) * 8) - edge;
-    const t = Math.min(1, Math.max(0, high ? el - edge : edge - el) / Math.max(0.3, 0.95 * Math.abs(go))), pull = (1 - t) ** 2 * (1 + 2 * t) * (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), to = el + go * pull * k, rad = Math.hypot(y, z), ball2 = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x)), far = Math.min(1, Math.abs(go) * pull * k / 0.25), r2 = Math.max(rad + (Math.min(rad, Math.max(ball2, R * 0.5) * 1.1) - rad) * pull * far, ball2 * far);
+    const t = Math.min(1, Math.max(0, high ? el - edge : edge - el) / Math.max(0.3, 0.95 * Math.abs(go))), pull = (1 - t) ** 2 * (1 + 2 * t) * (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), to = el + go * pull * k, rad = Math.hypot(y, z), ball2 = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x)), far = ss(0, 0.07, Math.abs(go) * pull * k), r2 = Math.max(rad + (Math.min(rad, Math.max(ball2, R * 0.5) * 1.1) - rad) * pull * far, ball2 * far);
     return [0, 1, 2].map((q) => e.v[q] * (r2 * Math.sin(to) - y) + e.w[q] * (r2 * Math.cos(to) - z));
   };
   const blinkAt = (p, k) => {
     if (OPEN[p[2] > 0 ? 1 : 0]) {
       const m = lidShut(p, k);
-      return m.some((v) => Math.abs(v) > 1e-9) ? outside(p, p.map((v, r) => v + m[r])).map((v, r) => v - p[r]) : m;
+      return m;
     }
     const b = brow(p), s = lidSkin(p, k, k).map((v, r) => v + lidFolds(p, k)[r]);
     const o = outside(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0)));
