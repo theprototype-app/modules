@@ -2,7 +2,7 @@
 // The maths was drawn once on one head and is laid on any other by the clicks (measure.js). All lengths below are in that drawn head's space.
 // Plain arrays in, plain arrays out: no three, no api.
 import { sub, dot, len, nrm, cross, pieces, eyeball, mouthLine, curves, layOn, layOnEyes, DRAWN } from './measure.js';
-import { lids, evenOut } from './lids.js';
+import { lids, stretch } from './lids.js';
 
 const ss = (a, c, x) => { const t = Math.min(1, Math.max(0, (x - a) / (c - a))); return t * t * (3 - 2 * t); };
 const curve = (K, x) => { if (x <= K[0][0]) return K[0][1]; for (let k = 1; k < K.length; k++) if (x <= K[k][0]) { const [a, c] = [K[k - 1], K[k]]; return a[1] + (c[1] - a[1]) * ss(0, 1, (x - a[0]) / (c[0] - a[0])); } return K.at(-1)[1]; };
@@ -30,7 +30,7 @@ function eyes(X, N, EYE, R, I) {
 	const blinkAt = (p, k) => { if (LID[p[2] > 0 ? 1 : 0]) return lidShut(p, k); const b = brow(p), s = lidSkin(p, k, k).map((v, r) => v + lidFolds(p, k)[r]); const o = outside(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0))); return o.map((v, r) => v - p[r]); };
 	/** the look of a threat: the lids a third shut, on an eye that was measured */
 	const squint = (p) => (LID[p[2] > 0 ? 1 : 0] ? lidShut(p, 0.3) : lidSkin(p, 0.07, 0.12, 0.6));
-	return { ER, brow, outside, lidSkin, squint, corner: LID.every(Boolean) ? (p) => LID[p[2] > 0 ? 1 : 0].corner(p) : null, blinkAt: (p, k) => (EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null) };
+	return { ER, brow, outside, lidSkin, squint, lid: LID.every(Boolean) ? (p) => LID[p[2] > 0 ? 1 : 0] : null, blinkAt: (p, k) => (EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null) };
 }
 
 /** the muzzle. C = curves() of the cut mouth, E = eyes() */
@@ -108,7 +108,7 @@ export function makeFace({ skin, parts = [], clicks }) {
 	const turn = (v) => L.backDir(v).map((x) => x * L.s);
 	/** a move in the drawn space -> the move and the change of the normals in the model's own */
 	const done = (P, I, D, w, soft) => { const b = normals(w, I, P); let q = normals(w, I, P.map((v, i) => v + D[i])); if (soft) q = calm(P, I, EYE, R, q, b); return { D: lay(D, L.backDir), N: lay(q.map((v, i) => (Math.abs(v - b[i]) < 1e-5 ? 0 : v - b[i])), turn) }; };
-	const wS = weld(X, jaw), one = weld(X), at = (k) => { const D = each(X, (p) => E.blinkAt(p, k)); return E.corner ? evenOut(X, skin.I, one, D, E.corner) : D; }, shut = at(1), half = at(0.5).map((v, i) => v - shut[i] / 2);
+	const wS = weld(X, jaw), one = weld(X), at = (k) => { const D = each(X, (p) => E.blinkAt(p, k)); return E.lid ? stretch(X, skin.I, one, D, E.lid) : D; }, shut = at(1), half = at(0.5).map((v, i) => v - shut[i] / 2);
 	if (!shut.some((v) => Math.abs(v) > R * 0.2)) why.blink = 'There is no skin round the eyes that could close over them.';
 	else { shapes.blink = { skin: done(X, skin.I, shut, wS, true), parts: {} }; shapes.blinkMid = { skin: done(X, skin.I, half, wS, true), parts: {} }; }
 

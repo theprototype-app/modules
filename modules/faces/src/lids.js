@@ -11,6 +11,8 @@ const flat = (m, ex, ey) => ({ m, to: (d) => { const f = 2 / (1 + dot(d, m)); re
 
 // what one map may cost: real heads take about 0.2 million steps and 6 layers of skin in one place
 const STEPS = 3e6, LAYERS = 64;
+// along the arcs, from the edge of a lid: what counts as the edge, where the skin above folds, how far the cheek helps
+const EDGE = 0.2, FOLD = 0.75, CHEEK = 0.9;
 
 /** how far out the skin stands (in ball radii) in each direction; 0 = the ball shows there. null = more work than any real eye needs */
 function survey(F, near, c, R) {
@@ -53,7 +55,7 @@ export function lids(X, I, c, R, w) {
 	const rim = O.list.filter((i) => [i - 1, i + 1, i - G, i + G].some((j) => !O.on[j])).map((i) => [(i % G) * STEP - SPAN, Math.floor(i / G) * STEP - SPAN]);
 	let far = 0, C = null; for (const a of rim) for (const b of rim) { const l = (a[0] - b[0]) ** 2 + 0.4 * (a[1] - b[1]) ** 2; if (l > far) { far = l; C = [a, b]; } }
 	C = C.map(F.back); F = frame(nrm(C[0].map((v, r) => v + C[1][r])), sub(C[1], C[0])); const H = survey(F, near, c, R); O = H && opening(H); if (!O) return null;
-	const a = Math.abs(F.to(C[0])[0]) + 0.09; // a little outside what is open, so that the lids are shut before they stop
+	const end = Math.abs(F.to(C[0])[0]), a = end + 0.09; // a little outside what is open, so that the lids are shut before they stop
 	const TS = ([x, y]) => [Math.log(((x + a) ** 2 + y * y + 1e-12) / ((x - a) ** 2 + y * y + 1e-12)) / 2, Math.atan2(2 * a * y, a * a - x * x - y * y)], XY = (t, s) => { const q = Math.cosh(t) + Math.cos(s) + 1e-9; return [(a * Math.sinh(t)) / q, (a * Math.sin(s)) / q]; };
 	// the edge of the upper and the lower lid along the eye
 	const place = (t) => Math.max(0, Math.min(BINS - 1.001, ((t + TMAX) / (2 * TMAX)) * (BINS - 1))), hi = new Array(BINS).fill(null), lo = new Array(BINS).fill(null);
@@ -61,7 +63,7 @@ export function lids(X, I, c, R, w) {
 	const fill = (L) => { const k = L.map((v, i) => (v === null ? -1 : i)).filter((i) => i >= 0); return L.map((v, i) => { if (v !== null) return v; const j = k.reduce((p, q) => (Math.abs(q - i) < Math.abs(p - i) ? q : p)); return L[j]; }); };
 	const even = (L, d) => L.map((_, i) => { let v = 0, n = 0; for (let k = -6; k <= 6; k++) { const g = Math.exp(-(k * k) / d); v += g * L[Math.max(0, Math.min(BINS - 1, i + k))]; n += g; } return v / n; });
 	if (!hi.some((v) => v !== null)) return null; const mid = (L) => [...L].sort((p, q) => p - q)[L.length >> 1];
-	const up = even(fill(hi), 6), dn = even(fill(lo), 6), low = mid(dn), shut = even(up.map((v, i) => { const n = Math.max(dn[i], low); return n + (Math.min(v, mid(up)) - n) * 0.14; }), 12); // the line they meet on does not sag into a hollow beside the eye (a tear duct)
+	const up = even(fill(hi), 6), dn = even(fill(lo), 6), low = mid(dn), shut = even(up.map((v, i) => { const n = Math.max(dn[i], low); return n + (Math.min(v, mid(up)) - n) * 0.2; }), 12); // the line they meet on does not sag into a hollow beside the eye (a tear duct)
 	const read = (L, t) => { const b = place(t), i = Math.floor(b); return L[i] + (L[i + 1] - L[i]) * (b - i); };
 	// the surface the lids slide on: the skin, and over the opening a sheet that hangs between the rims and rests on the ball
 	const T = outside(H, O), S = Float32Array.from(T, (v) => v || SKIN), none = []; for (let i = 0; i < G * G; i++) if (!T[i] && i % G && i % G < G - 1 && i > G && i < G * G - G) none.push(i); for (let n = 0; n < 160; n++) for (const i of none) S[i] = Math.max(SKIN, (S[i - 1] + S[i + 1] + S[i - G] + S[i + G]) / 4);
@@ -70,23 +72,32 @@ export function lids(X, I, c, R, w) {
 	const move = (p, k) => {
 		const d = sub(p, c), l = len(d) / R; if (l > 2.4 || l < 0.6) return [0, 0, 0]; const q = d.map((v) => v / (l * R)); if (dot(q, F.m) < 0.05) return [0, 0, 0];
 		const xy = F.to(q), [t, s] = TS(xy), u = read(up, t), n = read(dn, t), line = read(shut, t), top = s > (u + n) / 2, off = top ? s - u : n - s; // off = how far from the edge of its own lid, < 0 inside the opening
-		const lap = 0.06 + 0.16 * ss(0.7, 2, Math.abs(t)), go = (top ? line - lap - u : line + lap - n) * (1 - ss(0.1, 0.9, off)) * ss(0.05, 0.3, dot(q, F.m)) * (1 - ss(1.7, 2.4, l)) * (1 - ss(1.4, 1.8, Math.hypot(...xy))), over = off < 0 ? (top ? -0.7 : 0.7) * off : 0; // what starts inside the opening ends just past the line
+		const lap = (0.06 + 0.16 * ss(0.7, 2, Math.abs(t))) * (1 - ss(end - 0.08, end + 0.01, Math.abs(xy[0]))), own = (top ? -0.6 : 0.6) * off * (1 - ss(0.05, 0.2, Math.abs(off))), go = ((top ? line - lap - u : line + lap - n) + own) * (1 - ss(0.2, 0.9, off)) * (1 - ss(end, end + 0.06, Math.abs(xy[0]))) * ss(0.05, 0.3, dot(q, F.m)) * (1 - ss(1.7, 2.4, l)) * (1 - ss(1.4, 1.8, Math.hypot(...xy))), over = off < 0 ? (top ? -0.7 : 0.7) * off : 0; // what starts inside the opening ends just past the line
 		const s2 = s + (go + over * (off < 0 ? 1 : 0)) * k, xy2 = XY(Math.max(-6, Math.min(6, t)), s2), still = Math.abs(s2 - s) < 1e-7, lift = k * (1 - ss(-0.02, 0.12, off)) * (1 - ss(0.4, 0.9, -off)) * (1 - ss(a, a + 0.25, Math.abs(xy[0])));
 		if (still && !lift) return [0, 0, 0]; const gap = l - high(xy), h2 = high(xy2) + (top ? 0.012 * k : 0), skin = ss(-0.12, -0.03, gap);
 		// the skin slides on the surface and never sinks into the ball; the lining behind it slides on the ball and stays behind the skin
 		const out = Math.min(Math.max(h2 + gap, SKIN), Math.max(l, SKIN + 0.01) + 0.06), slid = out * skin + Math.min(l, h2 - 0.03) * (1 - skin), ball = Math.min(h2, SKIN + 0.04), r = (still ? l : slid) + Math.max(0, ball - (still ? l : slid)) * lift, e = still ? q : F.back(xy2);
 		return e.map((v, i) => v * r * R - d[i]);
 	};
-	/** 1 at the two corners, 0 in the middle of the eye and away from it: where neighbours have to move alike; the rims of the lids themselves are not touched */
-	move.corner = (p) => { const d = sub(p, c), l = len(d) / R; if (l > 2 || l < 0.5) return 0; const q = d.map((v) => v / (l * R)); if (dot(q, F.m) < 0.05) return 0; const [x, y] = F.to(q), [t, s] = TS([x, y]), u = read(up, t), n = read(dn, t), off = Math.abs(x) > a ? 1 : s > (u + n) / 2 ? s - u : n - s; return ss(0.05, 0.35, off) * (1 - ss(0.2, 0.5, Math.hypot(Math.abs(x) - a, y) / a)) * (1 - ss(1.7, 2, l)); };
+	/** whose move is it? 'free' = skin between the edge of a lid and the fold above it (or the cheek below): it follows its neighbours. 'still' = the skin past the fold and past the corners. '' = as move() says */
+	move.kind = (p) => {
+		const d = sub(p, c), l = len(d) / R; if (l > 2.4 || l < 0.6) return 'still'; const q = d.map((v) => v / (l * R)); if (dot(q, F.m) < 0.05) return 'still';
+		const xy = F.to(q), [t, s] = TS(xy), u = read(up, t), n = read(dn, t), top = s > (u + n) / 2, off = top ? s - u : n - s, gap = l - high(xy); if (gap < -0.06 || off < EDGE) return '';
+		return Math.abs(xy[0]) > end || off > (top ? FOLD : CHEEK) || l > 1.75 ? 'still' : 'free';
+	};
+	/** skin that would sink into the ball rests on it */
+	move.rest = (p) => { const d = sub(p, c), l = len(d) / R; return l < SKIN + 0.03 ? d.map((v, i) => c[i] + (v / l) * (SKIN + 0.03)) : p; };
 	return move;
 }
 
-/** the moves D evened out between neighbours: a little everywhere (`all`), a lot where much(p) is 1. weld = one number per place */
-export function evenOut(X, I, { w, size }, D, much, all = 0, rounds = 10) {
-	const n = w.length, d = new Float64Array(3 * size), k = new Float64Array(size), E = new Set(); for (let i = 0; i < n; i++) { for (let r = 0; r < 3; r++) d[3 * w[i] + r] = D[3 * i + r]; k[w[i]] = much([X[3 * i], X[3 * i + 1], X[3 * i + 2]]); }
-	for (let t = 0; t < I.length; t += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const u = w[I[t + a]], v = w[I[t + b]]; if (u !== v && (k[u] || k[v] || d[3 * u] || d[3 * v])) E.add(Math.min(u, v) * size + Math.max(u, v)); }
-	const list = [...E].map((e) => [Math.floor(e / size), e % size]);
-	for (let z = 0; z < rounds; z++) { const s = new Float64Array(3 * size), c = new Float64Array(size); for (const [u, v] of list) { for (let r = 0; r < 3; r++) { s[3 * u + r] += d[3 * v + r]; s[3 * v + r] += d[3 * u + r]; } c[u]++; c[v]++; } for (let i = 0; i < size; i++) if (c[i]) { const g = 0.6 * Math.max(k[i], z < 2 ? all : 0); for (let r = 0; r < 3; r++) d[3 * i + r] += (s[3 * i + r] / c[i] - d[3 * i + r]) * g; } }
+/** the moves D, where the free points hang between their neighbours like a stretched cloth. weld = one number per place; lid(p) = the lids that p belongs to */
+export function stretch(X, I, { w, size }, D, lid, tries = 160) {
+	const n = w.length, d = new Float64Array(3 * size), at = new Float64Array(3 * size), free = new Uint8Array(size), own = new Array(size);
+	for (let i = 0; i < n; i++) { const j = w[i], p = [X[3 * i], X[3 * i + 1], X[3 * i + 2]], L = lid(p), k = L.kind(p); own[j] = L; free[j] = k === 'free' ? 1 : 0; for (let r = 0; r < 3; r++) { at[3 * j + r] = p[r]; d[3 * j + r] = k === 'still' ? 0 : D[3 * i + r]; } }
+	const near = new Map(), add = (u, v) => { if (!free[u]) return; let L = near.get(u); if (!L) near.set(u, (L = new Map())); L.set(v, 1 / Math.max(1e-9, Math.hypot(at[3 * u] - at[3 * v], at[3 * u + 1] - at[3 * v + 1], at[3 * u + 2] - at[3 * v + 2]))); };
+	for (let t = 0; t < I.length; t += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const u = w[I[t + a]], v = w[I[t + b]]; if (u !== v) { add(u, v); add(v, u); } }
+	let links = 0; const list = [...near].map(([u, L]) => { links += L.size; return [u, [...L.keys()], [...L.values()]]; }), rounds = Math.min(tries, Math.ceil(3e7 / (links + 1)));
+	for (let z = 0; z < rounds; z++) for (const [u, V, K] of list) { let a = 0, b = 0, c = 0, m = 0; for (let i = 0; i < V.length; i++) { const v = 3 * V[i], k = K[i]; a += k * d[v]; b += k * d[v + 1]; c += k * d[v + 2]; m += k; } const o = 3 * u; d[o] += 1.6 * (a / m - d[o]); d[o + 1] += 1.6 * (b / m - d[o + 1]); d[o + 2] += 1.6 * (c / m - d[o + 2]); }
+	for (const [u] of list) { const o = 3 * u, q = own[u].rest([at[o] + d[o], at[o + 1] + d[o + 1], at[o + 2] + d[o + 2]]); for (let r = 0; r < 3; r++) d[o + r] = q[r] - at[o + r]; }
 	const o = new Float32Array(D.length); for (let i = 0; i < n; i++) for (let r = 0; r < 3; r++) o[3 * i + r] = d[3 * w[i] + r]; return o;
 }
