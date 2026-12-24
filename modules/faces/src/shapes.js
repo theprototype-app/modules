@@ -52,37 +52,41 @@ function eyes(X, N, EYE, R, I) {
 		const far = Math.max(ss(0, 0.07, Math.abs(go) * pull * k), ss(0, 0.1, Math.abs(even)) * ss(0.3, 0.7, pull) * k), r2 = Math.max(rad + (Math.min(rad, Math.max(ball, R * 0.5) * 1.1) - rad) * pull * far, ball * far);
 		return [0, 1, 2].map((a) => e.v[a] * (r2 * Math.sin(to) - y) + e.w[a] * (r2 * Math.cos(to) - z)); };
 	const blinkAt = (p, k) => { if (OPEN[p[2] > 0 ? 1 : 0]) { const m = lidShut(p, k); return m; /* it lifts the skin onto the ball itself: at the corners the edge starts a little inside */ } const b = brow(p), s = lidSkin(p, k, k).map((v, r) => v + lidFolds(p, k)[r]); const o = outside(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0))); return o.map((v, r) => v - p[r]); };
-	return { ER, brow, outside, lidSkin, blinkAt: (p, k) => (EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null) };
+	/** the look of a threat: the lids a third shut, on an eye that was measured */
+	const squint = (p) => (OPEN[p[2] > 0 ? 1 : 0] ? lidShut(p, 0.3) : lidSkin(p, 0.07, 0.12, 0.6));
+	return { ER, brow, outside, lidSkin, squint, blinkAt: (p, k) => (EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null) };
 }
 
 /** the muzzle. C = curves() of the cut mouth, E = eyes() */
-function muzzle(C, E, EYE, R) {
-	const { SEAM: S0, line } = C, { ER, brow, outside, lidSkin } = E, JAWP = [0.40, 0.4465], OPEN = 0.045;
+function muzzle(C, E, EYE, R, grain) {
+	const { SEAM: S0, line } = C, { ER, brow, outside, lidSkin, squint } = E, JAWP = [0.40, 0.4465], OPEN = 0.004; // the mouth hardly opens: wide open without bared teeth reads as a laugh
 	const jawMove = (p, k) => { const c = Math.cos(-OPEN * k), s = Math.sin(-OPEN * k), x = p[0] - JAWP[0], y = p[1] - JAWP[1]; return [x * c - y * s - x, x * s + y * c - y, 0]; };
 	const SEAM = [...S0, [S0.at(-1)[0] + 0.03, S0.at(-1)[1] - 0.002]];
 	// a place along the drawn mouth and the same place along THIS mouth: T there, TI back; TS = how big it is
 	const T0 = line[0][0], TK = (line.at(-1)[0] - T0) / 0.087, T = (x) => T0 + (x - 0.415) * TK, TI = (x) => 0.415 + (x - T0) / TK; const halfAt = (x) => { for (let k = 1; k < line.length; k++) if (line[k][0] >= x) return line[k - 1][1]; return 0; }; const TS = Math.min(1, (TK + halfAt(T(0.4868)) / 0.0236) / 2);
 	const lipY = (x) => { for (let k = 1; k < SEAM.length; k++) if (x <= SEAM[k][0]) { const [a, c] = [SEAM[k - 1], SEAM[k]]; return a[1] + (c[1] - a[1]) * Math.max(0, (x - a[0]) / (c[0] - a[0])); } return SEAM.at(-1)[1]; };
 	/** how far the edge of the upper lip rises, by place along the mouth */
-	const LIFT = [[0.425, 0], [0.44, 0], [0.455, 0.0012], [0.47, 0.0066], [0.486, 0.0138], [0.499, 0.0132], [0.51, 0.0128], [0.522, 0.0128]];
+	const LIFT = [[0.425, 0], [0.44, 0], [0.458, 0.0004], [0.474, 0.0066], [0.488, 0.0138], [0.499, 0.0132], [0.51, 0.0128], [0.522, 0.0128]];
 	const mid = (z) => 0.94 + 0.06 * ss(0.002, 0.014, Math.abs(z)); // the middle of the lip hangs on the nose
-	const lipSide = (p) => { const h = Math.max(0, p[1] - lipY(p[0])), a = curve(LIFT, TI(p[0])) * mid(p[2]), k = (1 - ss(0.0, 0.036, h)) * ss(0.40, 0.43, p[0]), s = Math.sign(p[2]) * ss(0, 0.01, Math.abs(p[2])); const roll = Math.exp(-(((h - 0.017) / 0.008) ** 2)); return [0.0026 * roll * ss(0.46, 0.485, p[0]) - 0.0008 * k, a * k, ss(0.40, 0.43, p[0]) * s * (0.0010 * (1 - ss(0, 0.012, h)) + 0.0036 * roll * ss(0, 0.0132, a))]; };
+	const lipSide = (p) => { const h = Math.max(0, p[1] - lipY(p[0])), a = 0.46 * curve(LIFT, TI(p[0])) * mid(p[2]), k = (1 - ss(0.0, 0.036, h)) * ss(0.40, 0.43, p[0]), s = Math.sign(p[2]) * ss(0, 0.01, Math.abs(p[2])); const roll = Math.exp(-(((h - 0.017) / 0.008) ** 2)); return [0.0026 * roll * ss(0.46, 0.485, p[0]) - 0.0008 * k, a * k, ss(0.40, 0.43, p[0]) * s * (0.0010 * (1 - ss(0, 0.012, h)) + 0.0036 * roll * ss(0, 0.0132, a))]; };
 	/** 1 on the nose pad: it is rigid */
-	const nose = (p) => ss(0.4415, 0.4450, p[1]) * ss(0.512, 0.520, p[0]) * (1 - ss(0.020, 0.026, Math.abs(p[2])));
-	const lipLift = (p) => { const n = 1 - nose(p); return lipFront(p).map((v) => v * n); };
-	const lipFront = (p) => { const s = lipSide(p), w = ss(0.496, 0.509, p[0]), h = p[1] - 0.414; if (!w || h < -0.004) return s; const up = 0.0126 * (0.86 + 0.14 * ss(0.002, 0.012, Math.abs(p[2]))) * (1 - ss(0, 0.0265, h)), back = 0.7 * Math.max(0, p[0] - 0.5100) * (1 - ss(0.002, 0.026, h)), pad = 0.0004 * Math.exp(-(((p[0] - 0.513) / 0.010) ** 2) - (((p[1] - 0.441) / 0.007) ** 2)) * ss(0.008, 0.016, Math.abs(p[2])); return [s[0] * (1 - w) - back * w, s[1] * (1 - w) + up * w, s[2] * (1 - 0.7 * w) + Math.sign(p[2]) * pad]; };
+	const nose = (p) => { const h = p[1] - lipY(p[0]); return Math.max(ss(0.4415, 0.4450, p[1]) * ss(0.512, 0.520, p[0]), ss(0.009, 0.015, h) * ss(0.514, 0.522, TI(p[0]))) * (1 - ss(0.020, 0.026, Math.abs(p[2]))); };
+	const lipLift = (p) => { const k = nose(p), pad = [-0.0012, 0.0036, 0]; return lipFront(p).map((v, r) => v * (1 - k) + pad[r] * k); };
+	const lipFront = (p) => { const s = lipSide(p), w = ss(0.496, 0.509, TI(p[0])), h = p[1] - lipY(p[0]); if (!w || h < -0.004) return s; const up = 0.0030 * (0.86 + 0.14 * ss(0.002, 0.012, Math.abs(p[2]))) * (1 - ss(0, 0.0265, h)), back = 0.7 * Math.max(0, p[0] - T(0.5100)) * (1 - ss(0.002, 0.026, h)), pad = 0.0004 * Math.exp(-(((p[0] - 0.513) / 0.010) ** 2) - (((p[1] - 0.441) / 0.007) ** 2)) * ss(0.008, 0.016, Math.abs(p[2])); return [s[0] * (1 - w) - back * w, s[1] * (1 - w) + up * w, s[2] * (1 - 0.7 * w) + Math.sign(p[2]) * pad]; };
 	/** the corner of the mouth is pushed forward, both lips alike: a threat, not a grin */
-	const corner = (p) => { const k = Math.exp(-(((p[0] - T(0.430)) / (0.017 * TK)) ** 2) - (((p[1] - lipY(T(0.430)) - 0.0015) / 0.012) ** 2)) * ss(0.35, 0.65, Math.abs(p[2]) / line[0][1]); return [0.0105 * TS * k, -0.0072 * TS * k, Math.sign(p[2]) * 0.0016 * k]; };
+	const corner = (p) => { const k = Math.exp(-(((p[0] - T(0.430)) / (0.017 * TK)) ** 2) - (((p[1] - lipY(T(0.430)) - 0.0015) / 0.012) ** 2)) * ss(0.35, 0.65, Math.abs(p[2]) / line[0][1]); return [0.0030 * TS * k, -0.0050 * TS * k, 0]; };
 	const lineX = (z) => { for (let k = line.length - 1; k > 0; k--) if (z <= line[k - 1][1]) { const [a, b] = [line[k], line[k - 1]]; return a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]); } return 1; };
 	/** the front edge of the lower lip rolls in instead of standing out as a square shelf */
-	const roll = (p, j) => { const k = j * ss(0.486, 0.502, p[0]) * ss(0.401, 0.4125, p[1]), c = ss(0.006, 0.014, Math.abs(p[2])); const over = j * ss(0.4085, 0.4125, p[1]) * Math.max(0, p[0] - lineX(Math.abs(p[2])) - 0.0003) * (p[0] > 0.49 ? 1 : 0); return [-(0.0024 + 0.0030 * c) * k - over, -0.0010 * k, -Math.sign(p[2]) * 0.0020 * c * k]; };
+	const roll = (p, j) => { const k = j * ss(0.486, 0.502, TI(p[0])) * ss(-0.013, -0.0015, p[1] - lipY(p[0])), c = ss(0.006, 0.014, Math.abs(p[2])); const over = j * ss(0.4085, 0.4125, p[1]) * Math.max(0, p[0] - lineX(Math.abs(p[2])) - 0.0003) * (p[0] > 0.49 ? 1 : 0); return [-(0.0024 + 0.0030 * c) * k - over, -0.0010 * k, -Math.sign(p[2]) * 0.0020 * c * k]; };
 	/** folds that fan out from beside the nose: [start x, start y, angle, length, depth, width] */
 	const CR = [[0.498, 0.4445, 2.60, 0.050, 0.0040, 0.0080], [0.5015, 0.4545, 2.79, 0.060, 0.0050, 0.0094], [0.496, 0.4655, 2.90, 0.044, 0.0036, 0.0072]];
 	/** short folds across the bridge, bent back like a V */
 	const BR = [[0.4950, 0.0013, 0.0024], [0.4878, 0.0020, 0.0027], [0.4798, 0.0022, 0.0028], [0.4715, 0.0018, 0.0026], [0.4640, 0.0013, 0.0024]];
-	const crease = (p, n) => { let g = 0; for (const [x, y, a, L, d, w] of CR) { const dx = p[0] - x, dy = p[1] - y, s = (dx * Math.cos(a) + dy * Math.sin(a)) / L, v = dx * Math.sin(a) - dy * Math.cos(a) - 0.0035 * s * s; if (s < -0.15 || s > 1.05) continue; const on = ss(-0.15, 0.3, s) * (1 - ss(0.5, 1.05, s)), t = v / w; g += on * d * (0.8 * Math.exp(-((t - 0.55) ** 2) / 0.13) + 0.5 * Math.exp(-((t + 0.55) ** 2) / 0.12) - 0.75 * Math.exp(-(t ** 2) / 0.12)); }
-		const top = ss(0.25, 0.75, n[1]), q = p[0] + 0.55 * Math.abs(p[2]); for (const [x, d, w] of BR) { const t = (q - x) / w; g += top * d * (0.8 * Math.exp(-((t - 1.1) ** 2) / 0.7) + 0.5 * Math.exp(-((t + 1.2) ** 2) / 0.6) - 0.6 * Math.exp(-(t ** 2) / 0.6)); } return g; };
-	const skinSnarl = (p, j, n) => { const u = 1 - j; const l = lipLift(p), sl = lidSkin(p, 0.07, 0.12, 0.6), ey = EYE[p[2] > 0 ? 1 : 0], by = 0.15 + 0.95 * ss(R * 1.0, R * 1.75, Math.hypot(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2])), c0 = corner(p), rl = roll(p, j), b = brow(p).map((v, r) => v * by + sl[r]), jm = jawMove(p, 1); const h = p[1] - lipY(p[0]); const g = n ? crease(p, n) * ss(0.010, 0.02, h) * ss(0.518, 0.5, p[0]) : 0; const inLip = h > -0.004 ? 1 : 0; const q = [0, 1, 2].map((r) => p[r] + c0[r] + rl[r] + u * (inLip * l[r] + b[r] + (n ? n[r] * g : 0)) + j * jm[r]); const o = outside(p, q); return o.map((v, r) => v - p[r]); };
+	/** a fold needs a few points across it: on a coarse skin it would be a row of bumps */
+	const fine = (w) => 1 - ss(0.5, 1.1, grain / w);
+	const crease = (p, n) => { let g = 0; for (const [x, y, a, L, d0, w] of CR) { const d = 1.35 * d0 * fine(w); if (!d) continue; const dx = p[0] - x, dy = p[1] - y, s = (dx * Math.cos(a) + dy * Math.sin(a)) / L, v = dx * Math.sin(a) - dy * Math.cos(a) - 0.0035 * s * s; if (s < -0.15 || s > 1.05) continue; const on = ss(-0.15, 0.3, s) * (1 - ss(0.5, 1.05, s)), t = v / w; g += on * d * (0.8 * Math.exp(-((t - 0.55) ** 2) / 0.13) + 0.5 * Math.exp(-((t + 0.55) ** 2) / 0.12) - 0.75 * Math.exp(-(t ** 2) / 0.12)); }
+		const top = ss(0.25, 0.75, n[1]), q = p[0] + 0.55 * Math.abs(p[2]); for (const [x, d0, w] of BR) { const d = d0 * fine(w); if (!d) continue; const t = (q - x) / w; g += top * d * (0.8 * Math.exp(-((t - 1.1) ** 2) / 0.7) + 0.5 * Math.exp(-((t + 1.2) ** 2) / 0.6) - 0.6 * Math.exp(-(t ** 2) / 0.6)); } return g; };
+	const skinSnarl = (p, j, n) => { const u = 1 - j; const l = lipLift(p), sl = squint(p), ey = EYE[p[2] > 0 ? 1 : 0], by = 0.15 + 0.95 * ss(R * 1.0, R * 1.75, Math.hypot(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2])), c0 = corner(p), rl = roll(p, j), b = brow(p).map((v, r) => v * by * 1.3 + sl[r]), jm = jawMove(p, 1); const h = p[1] - lipY(p[0]); const g = n ? crease(p, n) * ss(0.010, 0.02, h) * ss(0.518, 0.5, p[0]) : 0; const inLip = h > -0.004 ? 1 : 0; const q = [0, 1, 2].map((r) => p[r] + c0[r] + rl[r] + u * (inLip * l[r] + b[r] + (n ? n[r] * g : 0)) + j * jm[r]); const o = outside(p, q); return o.map((v, r) => v - p[r]); };
 	return { jawMove, skinSnarl };
 }
 
@@ -95,6 +99,9 @@ function calm(X, I, EYE, R, q, b) {
 	for (let s = 0; s < 6; s++) { const a = Float64Array.from(d), c = new Float64Array(m).fill(1); for (let e = 0; e < E.length; e += 2) { const u = E[e], v = E[e + 1]; for (let r = 0; r < 3; r++) { a[3 * u + r] += d[3 * v + r]; a[3 * v + r] += d[3 * u + r]; } c[u]++; c[v]++; } for (let i = 0; i < m; i++) if (eye[i]) for (let r = 0; r < 3; r++) d[3 * i + r] = a[3 * i + r] / c[i]; }
 	const o = new Float32Array(q.length); for (let i = 0; i < n; i++) o.set(nrm([0, 1, 2].map((r) => b[3 * i + r] + 0.6 * d[3 * w[i] + r])), 3 * i); return o;
 }
+
+/** how far apart the points of the muzzle are (the middle one of all edges) */
+const grainOf = (X, I) => { const L = []; for (let t = 0; t < I.length; t += 3) { const a = 3 * I[t], b = 3 * I[t + 1]; if (X[a] > 0.45 && X[a] < 0.51 && X[a + 1] > 0.445 && X[a + 1] < 0.5 && Math.abs(X[a + 2]) < 0.04) L.push(Math.hypot(X[a] - X[b], X[a + 1] - X[b + 1], X[a + 2] - X[b + 2])); } L.sort((a, b) => a - b); return L.length ? L[L.length >> 1] : 1; };
 
 /** ears laid back. ears = [weight per point, weight per point], one bone each */
 function earsBack(X, ears) {
@@ -134,15 +141,17 @@ export function makeFace({ skin, parts = [], clicks }) {
 	if (!cut.length) { why.snarl = 'The mouth of this model is not cut open: its lips are one closed skin.'; return { shapes, why }; }
 	if (!jaw.some((v) => v > 0.5)) { why.snarl = 'This model has no jaw bone that moves the lower lip.'; return { shapes, why }; }
 	const C = curves(cut); if (C.SEAM.length < 4 || C.line.length < 4) { why.snarl = 'The cut of the mouth is too rough to follow.'; return { shapes, why }; }
-	const M = muzzle(C, E, EYE, R), back = skin.ears ? earsBack(X, skin.ears) : () => null, near = (p) => p[0] > 0.39 && p[1] > 0.38 && p[1] < 0.53 && Math.abs(p[2]) < 0.075;
+	const M = muzzle(C, E, EYE, R, grainOf(X, skin.I)), back = skin.ears ? earsBack(X, skin.ears) : () => null, near = (p) => p[0] > 0.39 && p[1] > 0.38 && p[1] < 0.53 && Math.abs(p[2]) < 0.075;
 	const D = each(X, (p, i) => back(p, i) ?? (near(p) || jaw[i] > 0 ? M.skinSnarl(p, jaw[i], [N[3 * i], N[3 * i + 1], N[3 * i + 2]]) : null));
 	shapes.snarl = { skin: done(X, skin.I, D, wS), parts: {} };
 	let loose = 2000; // pieces that may ride along, over all parts
 	for (const part of parts) { // the tongue turns with the jaw; whiskers and the like ride on the skin at their root; the eyes stay
 		if (balls.some((b) => b.mesh === part)) continue;
 		const Y = lay(part.P, L.to); let G;
-		if (part.jaw?.some((v) => v > 0)) G = each(Y, (p, i) => (part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null));
-		else { const all = pieces(Y, part.I); if (all.length > loose) continue; loose -= all.length; G = new Float32Array(Y.length); for (const ids of all) { const root = ids.reduce((a, i) => (Math.abs(Y[3 * i + 2]) < Math.abs(Y[3 * a + 2]) ? i : a)); const [x, y, z] = Y.subarray(3 * root, 3 * root + 3); let far = 0.012 ** 2, at = -1; for (let k = 0; k < jaw.length; k++) { const a = x - X[3 * k], b = y - X[3 * k + 1], c = z - X[3 * k + 2], l = a * a + b * b + c * c; if (l < far) { far = l; at = k; } } if (at >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = D[3 * at + r]; } }
+		if (part.jaw?.some((v) => v > 0.5)) G = each(Y, (p, i) => (part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null));
+		else { const all = pieces(Y, part.I); if (all.length > loose) continue; loose -= all.length; G = new Float32Array(Y.length); const left = [], held = []; for (const ids of all) { const root = ids.reduce((a, i) => (Math.abs(Y[3 * i + 2]) < Math.abs(Y[3 * a + 2]) ? i : a)); const [x, y, z] = Y.subarray(3 * root, 3 * root + 3); let far = 0.012 ** 2, at = -1; for (let k = 0; k < jaw.length; k++) { const a = x - X[3 * k], b = y - X[3 * k + 1], c = z - X[3 * k + 2], l = a * a + b * b + c * c; if (l < far) { far = l; at = k; } } if (at >= 0) { held.push(...ids); for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = D[3 * at + r]; } else left.push(ids); }
+			// a hair that is cut in two: the far half goes with the nearest half that is held
+			if (left.length * held.length < 2e6) for (const ids of left) { let far = 0.012 ** 2, at = -1; for (const i of [ids[0], ids[ids.length >> 1], ids.at(-1)]) for (const k of held) { const l = (Y[3 * i] - Y[3 * k]) ** 2 + (Y[3 * i + 1] - Y[3 * k + 1]) ** 2 + (Y[3 * i + 2] - Y[3 * k + 2]) ** 2; if (l < far) { far = l; at = k; } } if (at >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = G[3 * at + r]; } }
 		if (G.some((v) => Math.abs(v) > 1e-6)) shapes.snarl.parts[part.name] = done(Y, part.I, G, weld(Y));
 	}
 	return { shapes, why };
