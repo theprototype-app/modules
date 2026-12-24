@@ -1,13 +1,13 @@
-// Faces: a blink and a snarl for the model you selected, from a few clicks on its head.
+// Faces: a blink for the model you selected, from three clicks on its head.
 import { blinkWeights } from './shapes.js';
 import { faceRows, meshesOf, spotUnder, tooMuch } from './model.js';
 
-const STEPS = [['eyeA', 'one eye'], ['eyeB', 'the other eye'], ['nose', 'the tip of the nose'], ['corner', 'the corner of the mouth'], ['lip', 'the upper lip, in front']];
-const LIMIT = 'On your own model you get a blink, and a snarl without teeth: the points it has are moved, new ones such as teeth and gums cannot be added.';
+const STEPS = [['eyeA', 'one eye'], ['eyeB', 'the other eye'], ['nose', 'the tip of the nose']];
+const LIMIT = 'This adds a blink: the points your model has are moved, no new ones are added. A snarl is not ready yet.';
 
 export default {
 	id: 'faces', name: 'Faces', version: '1.0.0', sdk: 2,
-	description: 'A blink and a snarl for the model you selected, from a few clicks on its head.',
+	description: 'A blink for the model you selected, from three clicks on its head.',
 	register(api) {
 		const { THREE } = api; let uuid = null, marks = {}, step = -1, note = '', busy = false, el = null, down = null; const held = {};
 		const dots = new THREE.Group(); dots.name = 'faces-marks'; api.scene().add(api.own(dots));
@@ -41,9 +41,9 @@ export default {
 			const o = model(); if (!o || busy) return; busy = true; step = -1; note = 'Working…'; draw();
 			try {
 				await new Promise((r) => setTimeout(r, 30)); // the words first, then the work
-				const { eyeA, eyeB, nose, corner, lip } = marks, { rows, made, why } = faceRows(THREE, o, { eyes: [eyeA, eyeB], nose, ...(corner && lip ? { corner, lip } : {}) });
-				if (rows.length) { hold(); await api.setShapes(uuid, rows, { label: made.length > 1 ? 'Add a blink and a snarl' : 'Add a blink' }); clear(); }
-				note = [made.length ? 'Added: ' + made.join(' and ') + '. Undo takes it off again.' : '', why.blink, why.snarl !== why.blink ? why.snarl : ''].filter(Boolean).join(' ');
+				const { eyeA, eyeB, nose } = marks, { rows, made, why } = faceRows(THREE, o, { eyes: [eyeA, eyeB], nose });
+				if (rows.length) { hold(); await api.setShapes(uuid, rows, { label: 'Add a blink' }); clear(); }
+				note = [made.length ? 'Added: ' + made.join(' and ') + '. Undo takes it off again.' : '', why.blink].filter(Boolean).join(' ');
 			} catch (error) { note = String(error?.message ?? error).replace(/^setShapes: /, '').replace(/^./, (c) => c.toUpperCase()); }
 			busy = false; draw();
 		}
@@ -57,8 +57,8 @@ export default {
 			const add = (tag, cls, text, on) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; if (on) (n.onclick = on), (n.style.gridColumn = '1 / -1'); el.append(n); return n; };
 			const text = (t) => { const n = add('div', '', t); n.style.cssText = 'grid-column: 1 / -1; font-size: 12px; line-height: 1.4; margin: 4px 0'; return n; };
 			if (!api.setShapes || !api.holdFace) { text('This needs a newer version of the app.'); return; }
-			if (step >= 0) { add('div', 'tbx-label', step + 1 + ' of ' + STEPS.length + ': click on ' + STEPS[step][1]); if (step === 3) add('button', 'tbx-primary', 'Blink only', make); add('button', 'tbx-btn', 'Stop', () => { clear(); note = ''; draw(); }); }
-			else if (marks.nose) { add('button', 'tbx-primary', marks.lip ? 'Make the blink and the snarl' : 'Make the blink', make).disabled = busy; add('button', 'tbx-btn', 'Click again', start).disabled = busy; }
+			if (step >= 0) { add('div', 'tbx-label', step + 1 + ' of ' + STEPS.length + ': click on ' + STEPS[step][1]); add('button', 'tbx-btn', 'Stop', () => { clear(); note = ''; draw(); }); }
+			else if (marks.nose) { add('button', 'tbx-primary', 'Make the blink', make).disabled = busy; add('button', 'tbx-btn', 'Click again', start).disabled = busy; }
 			else add('button', 'tbx-primary', 'Mark a face', start).disabled = busy;
 			if (note) text(note).setAttribute('role', 'status');
 			uuid = step < 0 && !marks.nose ? (api.selectedUuids()[0] ?? uuid) : uuid;

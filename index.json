@@ -152,7 +152,7 @@
 		"id": "faces",
 		"name": "Faces",
 		"version": "1.0.0",
-		"description": "A blink and a snarl for the model you selected, from a few clicks on its head.",
+		"description": "A blink for the model you selected, from three clicks on its head.",
 		"author": "theprototype-app",
 		"source": "modules/faces",
 		"zip": "faces.zip",

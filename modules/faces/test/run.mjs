@@ -9,7 +9,7 @@ const deep = (h, D, k, D2, k2 = 0) => { let m = 0; for (let i = 0; i < h.skin.P.
 
 const A = head(), f = makeFace(A), B = f.shapes.blink?.skin, H = f.shapes.blinkMid?.skin;
 check(!!B && !!H && !f.shapes.snarl, 'three clicks give a blink and no snarl');
-check(/corner of the mouth/.test(f.why.snarl) && !f.why.blink, 'and say what a snarl needs');
+check(/not ready yet/.test(f.why.snarl) && !f.why.blink, 'and say that a snarl is not ready');
 check(gap(A) > R * 1.0, 'premise: the slit is open: ' + (gap(A) / R).toFixed(2) + ' R');
 check(gap(A, B.D, 1) < R * 0.12, 'shut, the lids meet: ' + (gap(A, B.D, 1) / R).toFixed(2) + ' R');
 const w = blinkWeights(0.5), mid = gap(A, B.D, w.blink, H.D, w.blinkMid) / gap(A);
@@ -19,7 +19,7 @@ check(B.D.length === A.skin.P.length && B.N.length === A.skin.N.length && [...B.
 check(JSON.stringify(blinkWeights(0)) === '{"blink":0,"blinkMid":0}' && blinkWeights(1).blinkMid === 0, 'open and shut need no bend');
 // the same head ten times as big, turned round and somewhere else gives the same faces
 const c = Math.cos(2.1), s = Math.sin(2.1), rot = (v) => [c * v[0] + s * v[2], v[1], -s * v[0] + c * v[2]], B2 = makeFace(head({ move: (p) => rot(p).map((v, r) => v * 10 + [3, 1, -2][r]), turn: rot })).shapes.blink.skin;
-let worst = 0; for (let i = 0; i < B.D.length; i += 3) { const v = rot([B.D[i], B.D[i + 1], B.D[i + 2]]); for (let r = 0; r < 3; r++) worst = Math.max(worst, Math.abs(B2.D[i + r] / 10 - v[r])); } check(worst < R * 0.02, 'bigger, turned and moved: the same blink, off by ' + (worst / R).toFixed(4) + ' R');
+let worst = 0; for (let i = 0; i < B.D.length; i += 3) { const v = rot([B.D[i], B.D[i + 1], B.D[i + 2]]); for (let r = 0; r < 3; r++) worst = Math.max(worst, Math.abs(B2.D[i + r] / 10 - v[r])); } check(worst < R * 0.04, /* the eye is measured on a map with steps of 0.026 R */ 'bigger, turned and moved: the same blink, off by ' + (worst / R).toFixed(4) + ' R');
 // what it says no to
 const no = (h, k = 'blink') => makeFace(h).why[k] ?? '';
 check(/round eyeball/.test(no({ ...A, parts: [] })), 'a painted eye is refused');

@@ -1,7 +1,7 @@
 // Faces, the REAL zip on A; B has NO module. A made-up head (two round eyes with lids, a cut mouth on a jaw bone, a nose), five times life size.
 //   1. the Inspector's "Make a face…" opens the toolbox and asks for one spot after the other; a click beside the model says so;
-//   2. three real clicks and "Blink only": both people get the blink, one undo step takes it off again on both screens;
-//   3. five clicks: blink and snarl on both, the upper lip up and the lower lip down;
+//   2. three real clicks and "Make the blink": both people get the blink, one undo step takes it off again on both screens;
+//   3. the panel says plainly that there is no snarl yet; the blink a second time;
 //   4. a slider shows the face on A only; "Keep it for everyone" shows it on B too;
 //   5. a model without a face gives a plain answer and stays as it was; clicks select again once the marking has ended.
 // Run: npm run pack -- faces && APP_URL=https://localhost:<port>/ node tests/faces.test.cjs   (core with api.setShapes)
@@ -60,31 +60,31 @@ h.run(async () => {
 
 	console.log('\n=== 1. the way in ===');
 	const uuid = await place(page, fox, 'Head'); await both(uuid, () => true, '1. premise: the head is there');
-	await begin(uuid); await says(/1 of 5: click on one eye/, '1. it asks for one eye');
-	await click(uuid, spots[2], 330); await says(/not on the model|1 of 5/, '1. a click beside the model is no mark');
+	await begin(uuid); await says(/1 of 3: click on one eye/, '1. it asks for one eye');
+	await click(uuid, spots[2], 330); await says(/not on the model|1 of 3/, '1. a click beside the model is no mark');
 
 	console.log('\n=== 2. blink ===');
 	for (const s of spots.slice(0, 3)) await click(uuid, s);
-	await says(/4 of 5: click on the corner/, '2. three clicks, three marks');
-	const before = await steps(page); await button('Blink only').click(); await says(/Added: blink/, '2. it says what was added'); if (!(await shapes(page, uuid))?.blink) throw new Error('no blink: the rest needs it');
+	await h.eventually(() => button('Make the blink').count(), (n) => n > 0, '2. three clicks, three marks');
+	const before = await steps(page); await button('Make the blink').click(); await says(/Added: blink/, '2. it says what was added'); if (!(await shapes(page, uuid))?.blink) throw new Error('no blink: the rest needs it');
 	await both(uuid, (s) => s.blink?.[1] < -0.001 && !!s.blinkMid && !s.snarl, '2. the blink is there');
 	h.check((await steps(page)) === before + 1, '2. one undo step');
 	await page.evaluate(() => window.__tp.test.v1.history.undo()); await both(uuid, (s) => !s.blink, '2. undo takes it off');
 
-	console.log('\n=== 3. blink and snarl ===');
-	await page.waitForTimeout(2100); await begin(uuid);
-	for (const [i, s] of spots.entries()) { await click(uuid, s); if (process.env.SHOTS) { console.log('  mark ' + (i + 1) + ': ' + (await box.allTextContents()).join(' | ').slice(0, 90)); await page.screenshot({ path: process.env.SHOTS + 'mark' + (i + 1) + '.png' }); } }
-	await button('Make the blink and the snarl').click(); await says(/Added: blink and snarl/, '3. it says what was added'); await both(uuid, (s) => !!s.blink && s.snarl?.[2] > 0.008 && s.snarl[1] < -0.003, '3. blink and snarl, the lips apart');
+	console.log('\n=== 3. once more, and no snarl yet ===');
+	await page.waitForTimeout(2100); await begin(uuid); await says(/A snarl is not ready yet/, '3. it says plainly that there is no snarl');
+	for (const [i, s] of spots.slice(0, 3).entries()) { await click(uuid, s); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + 'mark' + (i + 1) + '.png' }); }
+	await button('Make the blink').click(); await says(/Added: blink/, '3. it says what was added'); await both(uuid, (s) => !!s.blink && !s.snarl, '3. the blink again, no snarl');
 
 	console.log('\n=== 4. try and keep ===');
-	const slide = (v) => page.getByLabel('snarl', { exact: true }).last().evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, String(v));
-	await slide(0.8); await h.eventually(() => shapes(page, uuid), (s) => Math.abs(s.snarl[0] - 0.8) < 0.02, '4. A sees the face');
-	await page.waitForTimeout(1500); h.check((await shapes(B.page, uuid)).snarl[0] < 0.01, '4. B does not');
-	await button('Keep it for everyone').click(); await both(uuid, (s) => Math.abs(s.snarl[0] - 0.8) < 0.02, '4. kept: both see it');
+	const slide = (v) => page.getByLabel('blink', { exact: true }).last().evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, String(v));
+	await slide(0.8); await h.eventually(() => shapes(page, uuid), (s) => Math.abs(s.blink[0] - 0.8) < 0.02, '4. A sees the face');
+	await page.waitForTimeout(1500); h.check((await shapes(B.page, uuid)).blink[0] < 0.01, '4. B does not');
+	await button('Keep it for everyone').click(); await both(uuid, (s) => Math.abs(s.blink[0] - 0.8) < 0.02, '4. kept: both see it');
 
 	console.log('\n=== 5. no face, and the end of the marking ===');
 	const plain = await place(page, bare, 'Ball'); await page.waitForTimeout(1500); await begin(plain); for (let i = 0; i < 3; i++) await click(plain, [[nose[0] + 0.004, nose[1], nose[2]], [1, 0, 0]]);
-	await button('Blink only').click(); await says(/click on two different eyes|no round eyeball|both clicks|same eye/i, '5. a plain answer'); h.check(Object.keys(await shapes(page, plain)).length === 0, '5. the model stays as it was');
+	await button('Make the blink').click(); await says(/click on two different eyes|no round eyeball|both clicks|same eye/i, '5. a plain answer'); h.check(Object.keys(await shapes(page, plain)).length === 0, '5. the model stays as it was');
 	await select(page, null); await click(uuid, spots[2]); await h.eventually(() => page.evaluate(() => new Promise((r) => window.__tp.test.v1.selectedObjects.subscribe((l) => r(l.length))())), (n) => n > 0, '5. a click selects again');
 	await h.finish(browser);
 });
