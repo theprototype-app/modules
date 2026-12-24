@@ -16,18 +16,21 @@ function quarterTurn(THREE, m) {
 export function restSpace(THREE, root) {
 	root.updateWorldMatrix(true, true);
 	const inv = root.matrixWorld.clone().invert(), skinned = meshesOf(root).find((o) => o.isSkinnedMesh), bones = skinned?.skeleton.bones ?? [], first = bones[0], place = new Map(bones.map((b, i) => [b, i]));
-	const up = first ? quarterTurn(THREE, inv.clone().multiply(first.matrixWorld).multiply(skinned.skeleton.boneInverses[0])) : new THREE.Matrix4();
+	const rig = first && first.matrixWorld.clone().multiply(skinned.skeleton.boneInverses[0]), up = first ? quarterTurn(THREE, inv.clone().multiply(rig)) : new THREE.Matrix4();
+	const beside = first ? up.clone().multiply(rig.clone().invert()) : inv; // a part that hangs on no bone: into the space of the skin, which has none of the rig's size
 	return (mesh) => {
 		if (mesh.isSkinnedMesh) return up.clone().multiply(mesh.bindMatrix);
 		for (let n = mesh.parent; n && n !== root; n = n.parent) { const k = place.get(n) ?? -1; if (k >= 0) return up.clone().multiply(skinned.skeleton.boneInverses[k].clone().invert()).multiply(n.matrixWorld.clone().invert()).multiply(mesh.matrixWorld); }
-		return inv.clone().multiply(mesh.matrixWorld);
+		return beside.clone().multiply(mesh.matrixWorld);
 	};
 }
 
-/** what is under the pointer: { mesh, at (common space), world }, or null. The hit is found on the posed model and carried to the same spot at rest */
-export function spotUnder(THREE, root, camera, ndc) {
-	const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
-	const hit = ray.intersectObjects(meshesOf(root), false)[0]; if (!hit?.face) return null;
+/** what is under the first of these places on the screen that has anything: { mesh, at (common space), world }, or null. The hit is found on the posed model and carried to the same spot at rest */
+export function spotUnder(THREE, root, camera, places) {
+	const ray = new THREE.Raycaster(), list = meshesOf(root); let hit = null; if (tooMuch(list)) return null;
+	for (const o of list) if (o.isSkinnedMesh) { o.computeBoundingSphere(); if (o.boundingBox) o.computeBoundingBox(); } // as it stands now: three keeps the bounds of an older pose
+	for (const { x, y } of places) { ray.setFromCamera(new THREE.Vector2(x, y), camera); if ((hit = ray.intersectObjects(list, false)[0])) break; }
+	if (!hit?.face) return null;
 	const { a, b, c } = hit.face, at = (i) => hit.object.getVertexPosition(i, new THREE.Vector3()), k = new THREE.Vector3();
 	THREE.Triangle.getBarycoord(hit.object.worldToLocal(hit.point.clone()), at(a), at(b), at(c), k);
 	const P = hit.object.geometry.attributes.position, rest = new THREE.Vector3(); [a, b, c].forEach((i, q) => rest.addScaledVector(new THREE.Vector3().fromBufferAttribute(P, i), k.getComponent(q)));
@@ -44,7 +47,7 @@ const JAW = (n) => /jaw|mandible/i.test(n) && !/upper/i.test(n), EAR = (side) =>
 
 const NOWHERE = 'This model has points without a proper place.';
 /** why this model is not worked on, in plain words; '' = go on. Counts first, then every number once */
-function tooMuch(list) {
+export function tooMuch(list) {
 	let all = 0, corners = 0;
 	for (const { geometry: g, skeleton } of list) { const n = g.attributes.position.count; all += n; corners += g.index?.count ?? n; if (n > LIMITS.points || (skeleton?.bones.length ?? 0) > LIMITS.bones) all = Infinity; }
 	if (list.length > LIMITS.meshes || all > LIMITS.all || corners > LIMITS.corners) return 'This model is too big: at most 200,000 points in one mesh and 400,000 in all. Simplify it first.';

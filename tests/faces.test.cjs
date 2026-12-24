@@ -30,7 +30,7 @@ const place = (page, b64, name) => page.evaluate(async ({ b64, name }) => {
 	await s.fileHandler.importFile(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], name + '.glb'), name, undefined, [0, 1, 0]);
 	for (let i = 0; i < 300; i++) { const o = group.children.find((c) => !had.has(c.uuid)); if (o) return o.uuid; await new Promise((r) => setTimeout(r, 100)); } return null;
 }, { b64, name });
-const select = (page, uuid) => page.evaluate((u) => { const s = window.__tp.test.v1; let o = null; s.objectsGroup.subscribe((g) => (o = u ? g.getObjectByProperty('uuid', u) : null))(); s.selectedObject.set(o); s.selectedObjects.set(o ? [u] : []); }, uuid);
+const select = (page, uuid) => page.evaluate((u) => { const s = window.__tp.test.v1; if (!u) { s.selectedObject.set(null); s.selectedObjects.set([]); return; } s.objectActions.selectObject(u); s.inspectorClose.set(false); }, uuid);
 /** shape name -> [weight, lowest and highest rise of a point], and whether the model is there */
 const shapes = (page, uuid) => page.evaluate((u) => { let root = null; const out = {}; window.__tp.test.v1.objectsGroup.subscribe((g) => (root = g?.getObjectByProperty('uuid', u) ?? null))(); if (!root) return null; root.traverse((o) => { for (const [n, i] of Object.entries(o.morphTargetDictionary ?? {})) { const a = o.geometry.morphAttributes.position?.[i]; if (!a) continue; const q = (out[n] ??= [o.morphTargetInfluences[i], 0, 0]); for (let k = 0; k < a.count; k++) { q[1] = Math.min(q[1], a.getY(k)); q[2] = Math.max(q[2], a.getY(k)); } } }); return out; }, uuid);
 const steps = (page) => page.evaluate(() => new Promise((r) => window.__tp.test.v1.history.undoStack.subscribe((l) => r(l.length))()));
@@ -41,10 +41,10 @@ h.run(async () => {
 	const fox = glb([{ name: 'Coat', ...H.skin }, H.parts[0], { name: 'Nose', ...ball }]), bare = glb([{ name: 'Ball', ...ball }]);
 	const spots = [[H.clicks.eyes[0], nrm(H.clicks.eyes[0].map((v, r) => v - EYES[0][r]))], [H.clicks.eyes[1], nrm(H.clicks.eyes[1].map((v, r) => v - EYES[1][r]))], [nose, [1, 0, 0]], [H.clicks.corner, [0, 0, 1]], [H.clicks.lip.map((v, r) => v + (r === 1 ? 0.002 : 0)), [1, 0, 0]]];
 
-	const browser = await h.launch(), [A, B] = [await h.setupPage(browser, 'A', { context: { viewport: { width: 1280, height: 800 } } }), await h.setupPage(browser, 'B')], page = A.page;
+	const browser = await h.launch(), [A, B] = [await h.setupPage(browser, 'A', { context: { viewport: { width: 1600, height: 900 } } }), await h.setupPage(browser, 'B')], page = A.page; page.setDefaultTimeout(8000);
 	await h.installModule(A, 'faces'); await page.evaluate(() => window.__tp.test.v1.userModules.officialModuleIds.set(['faces'])); await h.connect(B, A);
-	const box = page.locator('.tbx-label'), button = (name) => page.getByRole('button', { name, exact: true }), both = (uuid, test, label) => Promise.all([[page, 'A'], [B.page, 'B']].map(([p, who]) => h.eventually(() => shapes(p, uuid), (s) => !!s && test(s), label + ' (' + who + ')', 30000)));
-	const says = (re, label) => h.eventually(async () => (await box.allTextContents()).join(' | '), (t) => re.test(t), label, 15000);
+	const box = page.locator('.toolbox-win, .tbx-label, [role=status]'), button = (name) => page.getByRole('button', { name, exact: true }), both = (uuid, test, label) => Promise.all([[page, 'A'], [B.page, 'B']].map(([p, who]) => h.eventually(() => shapes(p, uuid), (s) => !!s && test(s), label + ' (' + who + ')', 12000)));
+	const says = (re, label) => h.eventually(async () => (await box.allTextContents()).join(' | '), (t) => re.test(t), label, 6000);
 	/** the camera in front of a spot of the model, then a real click on it (or `beside` it) */
 	const click = async (uuid, [p, n], beside = 0) => {
 		const at = await page.evaluate(({ uuid, p, n, S }) => {
@@ -55,6 +55,7 @@ h.run(async () => {
 		}, { uuid, p, n, S });
 		await page.waitForTimeout(400); const q = await h.projectPoint(page, at); await page.mouse.click(q.x + beside, q.y); await page.waitForTimeout(250);
 	};
+	if (process.env.SHOTS) { const c = console.log; let n = 0; console.log = (t, ...r) => { c(t, ...r); if (/^(FAIL|\n===)/.test(String(t))) page.screenshot({ path: process.env.SHOTS + ++n + '.png' }).catch(() => {}); }; } // a picture per part and per red row
 	const begin = async (uuid) => { await select(page, uuid); await button('Make a face…').first().click(); };
 
 	console.log('\n=== 1. the way in ===');
@@ -65,14 +66,15 @@ h.run(async () => {
 	console.log('\n=== 2. blink ===');
 	for (const s of spots.slice(0, 3)) await click(uuid, s);
 	await says(/4 of 5: click on the corner/, '2. three clicks, three marks');
-	const before = await steps(page); await button('Blink only').click(); await says(/Added: blink/, '2. it says what was added');
+	const before = await steps(page); await button('Blink only').click(); await says(/Added: blink/, '2. it says what was added'); if (!(await shapes(page, uuid))?.blink) throw new Error('no blink: the rest needs it');
 	await both(uuid, (s) => s.blink?.[1] < -0.001 && !!s.blinkMid && !s.snarl, '2. the blink is there');
 	h.check((await steps(page)) === before + 1, '2. one undo step');
 	await page.evaluate(() => window.__tp.test.v1.history.undo()); await both(uuid, (s) => !s.blink, '2. undo takes it off');
 
 	console.log('\n=== 3. blink and snarl ===');
-	await page.waitForTimeout(2100); await begin(uuid); for (const s of spots) await click(uuid, s);
-	await button('Make the blink and the snarl').click(); await both(uuid, (s) => !!s.blink && s.snarl?.[2] > 0.008 && s.snarl[1] < -0.003, '3. blink and snarl, the lips apart');
+	await page.waitForTimeout(2100); await begin(uuid);
+	for (const [i, s] of spots.entries()) { await click(uuid, s); if (process.env.SHOTS) { console.log('  mark ' + (i + 1) + ': ' + (await box.allTextContents()).join(' | ').slice(0, 90)); await page.screenshot({ path: process.env.SHOTS + 'mark' + (i + 1) + '.png' }); } }
+	await button('Make the blink and the snarl').click(); await says(/Added: blink and snarl/, '3. it says what was added'); await both(uuid, (s) => !!s.blink && s.snarl?.[2] > 0.008 && s.snarl[1] < -0.003, '3. blink and snarl, the lips apart');
 
 	console.log('\n=== 4. try and keep ===');
 	const slide = (v) => page.getByLabel('snarl', { exact: true }).last().evaluate((e, v) => { e.value = v; e.dispatchEvent(new Event('input', { bubbles: true })); }, String(v));

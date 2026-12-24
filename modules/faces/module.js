@@ -1,4 +1,4 @@
-// src/measure.js
+// modules/faces/src/measure.js
 var sub = (a, b) => a.map((v, i) => v - b[i]);
 var dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 var len = (a) => Math.hypot(...a);
@@ -188,7 +188,7 @@ function layOnEyes(m) {
   return { to: (p) => dir(sub(p, a.mid)).map((v, r) => v + o[r]), dir, back: (p) => backDir(sub(p, o)).map((v, r) => v + a.mid[r]), backDir, s, turn: t };
 }
 
-// src/shapes.js
+// modules/faces/src/shapes.js
 var ss = (a, c, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (c - a)));
   return t * t * (3 - 2 * t);
@@ -502,7 +502,7 @@ function makeFace({ skin, parts = [], clicks }) {
   return { shapes, why };
 }
 
-// src/model.js
+// modules/faces/src/model.js
 var LIMITS = { meshes: 200, bones: 2e3, points: 2e5, all: 4e5, corners: 3e6 };
 var meshesOf = (root) => {
   const L = [];
@@ -524,20 +524,29 @@ function quarterTurn(THREE, m) {
 function restSpace(THREE, root) {
   root.updateWorldMatrix(true, true);
   const inv = root.matrixWorld.clone().invert(), skinned = meshesOf(root).find((o) => o.isSkinnedMesh), bones = skinned?.skeleton.bones ?? [], first = bones[0], place = new Map(bones.map((b, i) => [b, i]));
-  const up = first ? quarterTurn(THREE, inv.clone().multiply(first.matrixWorld).multiply(skinned.skeleton.boneInverses[0])) : new THREE.Matrix4();
+  const rig = first && first.matrixWorld.clone().multiply(skinned.skeleton.boneInverses[0]), up = first ? quarterTurn(THREE, inv.clone().multiply(rig)) : new THREE.Matrix4();
+  const beside = first ? up.clone().multiply(rig.clone().invert()) : inv;
   return (mesh) => {
     if (mesh.isSkinnedMesh) return up.clone().multiply(mesh.bindMatrix);
     for (let n = mesh.parent; n && n !== root; n = n.parent) {
       const k = place.get(n) ?? -1;
       if (k >= 0) return up.clone().multiply(skinned.skeleton.boneInverses[k].clone().invert()).multiply(n.matrixWorld.clone().invert()).multiply(mesh.matrixWorld);
     }
-    return inv.clone().multiply(mesh.matrixWorld);
+    return beside.clone().multiply(mesh.matrixWorld);
   };
 }
-function spotUnder(THREE, root, camera, ndc) {
-  const ray = new THREE.Raycaster();
-  ray.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
-  const hit = ray.intersectObjects(meshesOf(root), false)[0];
+function spotUnder(THREE, root, camera, places) {
+  const ray = new THREE.Raycaster(), list = meshesOf(root);
+  let hit = null;
+  if (tooMuch(list)) return null;
+  for (const o of list) if (o.isSkinnedMesh) {
+    o.computeBoundingSphere();
+    if (o.boundingBox) o.computeBoundingBox();
+  }
+  for (const { x, y } of places) {
+    ray.setFromCamera(new THREE.Vector2(x, y), camera);
+    if (hit = ray.intersectObjects(list, false)[0]) break;
+  }
   if (!hit?.face) return null;
   const { a, b, c } = hit.face, at = (i) => hit.object.getVertexPosition(i, new THREE.Vector3()), k = new THREE.Vector3();
   THREE.Triangle.getBarycoord(hit.object.worldToLocal(hit.point.clone()), at(a), at(b), at(c), k);
@@ -624,7 +633,7 @@ function faceRows(THREE, root, clicks) {
   return { rows: [...rows.values()], made: Object.keys(shapes).filter((n) => n !== "blinkMid"), why };
 }
 
-// src/index.js
+// modules/faces/src/index.js
 var STEPS = [["eyeA", "one eye"], ["eyeB", "the other eye"], ["nose", "the tip of the nose"], ["corner", "the corner of the mouth"], ["lip", "the upper lip, in front"]];
 var LIMIT = "On your own model you get a blink, and a snarl without teeth: the points it has are moved, new ones such as teeth and gums cannot be added.";
 var index_default = {
@@ -670,44 +679,55 @@ var index_default = {
     };
     const start = () => {
       clear();
-      uuid = api.selectedUuid();
+      uuid = api.selectedUuids()[0] ?? null;
       if (!uuid) note = "Select the model first.";
       else {
-        step = 0;
-        note = "";
+        const o = model();
+        note = o ? tooMuch(meshesOf(o)) : "The model is gone.";
+        if (!note) step = 0;
       }
       draw();
     };
-    const press = (e) => {
-      const c = e.target;
-      if (c instanceof HTMLCanvasElement) {
-        const r = c.getBoundingClientRect();
-        down = { x: (e.clientX - r.left) / r.width * 2 - 1, y: 1 - (e.clientY - r.top) / r.height * 2 };
-      }
+    let calm2 = 0;
+    const spot = (e, c, dx = 0, dy = 0) => {
+      const r = c.getBoundingClientRect();
+      return { x: (e.clientX + dx - r.left) / r.width * 2 - 1, y: 1 - (e.clientY + dy - r.top) / r.height * 2 };
     };
-    api.listen(window, "pointerdown", press, true);
-    api.registerClickHandler(() => {
-      if (step < 0 || !down) return false;
-      const o = model(), camera = api.camera();
-      if (!o || !camera) {
+    const onView = (c, camera) => {
+      if (!(c instanceof HTMLCanvasElement) || !camera) return false;
+      const r = c.getBoundingClientRect();
+      return r.height > 0 && Math.abs(r.width / r.height / camera.aspect - 1) < 0.02;
+    };
+    const hold = () => {
+      if (uuid && model() && !api.selectedUuids().includes(uuid)) api.selectObject(uuid);
+    };
+    api.listen(window, "pointerdown", (e) => {
+      down = step >= 0 && e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId, on: e.target } : null;
+    }, true);
+    api.listen(window, "pointerup", (e) => {
+      const from = down, camera = api.camera();
+      down = null;
+      if (step < 0 || !from || from.id !== e.pointerId || !onView(from.on, camera) || Math.hypot(e.clientX - from.x, e.clientY - from.y) > (e.pointerType === "touch" ? 12 : 5)) return;
+      calm2 = performance.now() + 400;
+      api.timers.setTimeout(hold, 60);
+      const o = model();
+      if (!o) {
         clear();
         note = "The model is gone.";
-        draw();
-        return true;
+        return draw();
       }
-      const hit = spotUnder(THREE, o, camera, down);
+      const hit = spotUnder(THREE, o, camera, [0, 5, 11].flatMap((r) => Array.from({ length: r ? 8 : 1 }, (_, a) => spot(e, from.on, r * Math.cos(a * Math.PI / 4), r * Math.sin(a * Math.PI / 4)))));
       if (!hit) {
         note = "That click was not on the model. Turn the view and click on " + STEPS[step][1] + ".";
-        draw();
-        return true;
+        return draw();
       }
       marks[STEPS[step][0]] = hit.at;
       dot2(hit.world);
       note = "";
       step = step + 1 < STEPS.length ? step + 1 : -1;
       draw();
-      return true;
-    }, { modes: ["edit"] });
+    }, true);
+    api.registerClickHandler(() => step >= 0 || performance.now() < calm2, { modes: ["edit"] });
     async function make() {
       const o = model();
       if (!o || busy) return;
@@ -719,6 +739,7 @@ var index_default = {
         await new Promise((r) => setTimeout(r, 30));
         const { eyeA, eyeB, nose, corner, lip } = marks, { rows, made, why } = faceRows(THREE, o, { eyes: [eyeA, eyeB], nose, ...corner && lip ? { corner, lip } : {} });
         if (rows.length) {
+          hold();
           await api.setShapes(uuid, rows, { label: made.length > 1 ? "Add a blink and a snarl" : "Add a blink" });
           clear();
         }
@@ -749,16 +770,21 @@ var index_default = {
     function draw() {
       if (!el) return;
       el.textContent = "";
-      const add = (tag, cls, text, on) => {
+      const add = (tag, cls, text2, on) => {
         const n = document.createElement(tag);
         if (cls) n.className = cls;
-        if (text) n.textContent = text;
-        if (on) n.onclick = on;
+        if (text2) n.textContent = text2;
+        if (on) n.onclick = on, n.style.gridColumn = "1 / -1";
         el.append(n);
         return n;
       };
+      const text = (t) => {
+        const n = add("div", "", t);
+        n.style.cssText = "grid-column: 1 / -1; font-size: 12px; line-height: 1.4; margin: 4px 0";
+        return n;
+      };
       if (!api.setShapes || !api.holdFace) {
-        add("div", "tbx-label", "This needs a newer version of the app.");
+        text("This needs a newer version of the app.");
         return;
       }
       if (step >= 0) {
@@ -773,8 +799,8 @@ var index_default = {
         add("button", "tbx-primary", marks.lip ? "Make the blink and the snarl" : "Make the blink", make).disabled = busy;
         add("button", "tbx-btn", "Click again", start).disabled = busy;
       } else add("button", "tbx-primary", "Mark a face", start).disabled = busy;
-      if (note) add("div", "tbx-label", note).setAttribute("role", "status");
-      uuid = step < 0 && !marks.nose ? api.selectedUuid() ?? uuid : uuid;
+      if (note) text(note).setAttribute("role", "status");
+      uuid = step < 0 && !marks.nose ? api.selectedUuids()[0] ?? uuid : uuid;
       const have = names().filter((n) => n !== "blinkMid").slice(0, 16);
       if (have.length) {
         add("div", "tbx-label", "Try a face (only you see it)");
@@ -793,7 +819,7 @@ var index_default = {
           draw();
         });
       }
-      add("div", "tbx-label", LIMIT);
+      text(LIMIT).style.opacity = "0.75";
     }
     const box = api.registerToolbox({ id: "face", title: "Faces", width: 260, sidebar: false, mount(node) {
       el = node;
@@ -805,7 +831,7 @@ var index_default = {
       };
     } });
     api.registerMenu("Open Faces", () => api.openToolbox(box));
-    api.registerObjectAction?.({ id: "face", label: "Make a face\u2026", where: "inspector", when: (id) => {
+    api.registerObjectAction?.({ id: "face", label: "Make a face\u2026", where: "both", when: (id) => {
       let ok = false;
       api.objectsGroup().traverse((o) => {
         if (o.uuid === id) o.traverse((q) => ok ||= !!q.isSkinnedMesh || !!(q.isMesh && q !== o));
@@ -813,6 +839,7 @@ var index_default = {
       return ok;
     }, open: (id) => {
       uuid = id;
+      hold();
       api.openToolbox(box);
       start();
     } });
