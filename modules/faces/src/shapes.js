@@ -88,7 +88,7 @@ export const blinkWeights = (k) => ({ blink: k, blinkMid: 1 - Math.abs(2 * k - 1
  * -> { shapes: { blink, blinkMid, snarl }, why: { blink?, snarl? } }: a shape is { skin: { D, N }, parts: { [name]: { D, N } } }; why = in plain words, what a missing shape needs.
  */
 export function makeFace({ skin, parts = [], clicks }) {
-	const shapes = {}, why = {}, size = len(sub(clicks.nose, clicks.eyes[0].map((v, r) => (v + clicks.eyes[1][r]) / 2)));
+	const shapes = {}, why = {}, size = Math.max(len(sub(...clicks.eyes)), len(sub(clicks.nose, clicks.eyes[0].map((v, r) => (v + clicks.eyes[1][r]) / 2)))); // a short face has its nose close by, a long one its eyes
 	const balls = clicks.eyes.map((c) => eyeball([...parts, skin], c, size));
 	if (balls.some((b) => !b)) { why.blink = why.snarl = 'There is no round eyeball under one of the eye clicks. A painted eye cannot blink.'; return { shapes, why }; }
 	if (len(sub(balls[0].at, balls[1].at)) < balls[0].R) { why.blink = why.snarl = 'Both eye clicks are on the same eye.'; return { shapes, why }; }

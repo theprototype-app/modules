@@ -24,8 +24,9 @@ export default {
 		/** the canvas the camera draws on, not a small one in a panel */
 		const onView = (c, camera) => { if (!(c instanceof HTMLCanvasElement) || !camera) return false; const r = c.getBoundingClientRect(); return r.height > 0 && Math.abs(r.width / r.height / camera.aspect - 1) < 0.02; };
 		const hold = () => { if (uuid && model() && !api.selectedUuids().includes(uuid)) api.selectObject(uuid); };
-		api.listen(window, 'pointerdown', (e) => { down = step >= 0 && e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId, on: e.target } : null; }, true);
+		api.listen(window, 'pointerdown', (e) => { if (!e.isTrusted) return; down = step >= 0 && e.isPrimary && e.button === 0 ? { x: e.clientX, y: e.clientY, id: e.pointerId, on: e.target } : null; }, true);
 		api.listen(window, 'pointerup', (e) => {
+			if (!e.isTrusted) return; // a mark is the person's own press
 			const from = down, camera = api.camera(); down = null;
 			if (step < 0 || !from || from.id !== e.pointerId || !onView(from.on, camera) || Math.hypot(e.clientX - from.x, e.clientY - from.y) > (e.pointerType === 'touch' ? 12 : 5)) return;
 			calm = performance.now() + 400; api.timers.setTimeout(hold, 60); // a click on nothing lets go of the model

@@ -27,6 +27,7 @@ const rough = head(), few = join(EYES.map((c) => sheet((x, y) => { const a = x *
 const front = join(EYES.map((c) => sheet((x, y) => { const w = nrm([0.5, 0, Math.sign(c[2])]), u = nrm(cross([0, 1, 0], w)), v = cross(w, u), a = x * 2 * Math.PI, e = y * Math.PI / 2, d = [0, 1, 2].map((r) => Math.cos(e) * w[r] + Math.sin(e) * (Math.cos(a) * u[r] + Math.sin(a) * v[r])); return [c.map((q, r) => q + d[r] * R), d]; }, 16, 8))); check(!!makeFace({ ...rough, parts: [{ name: 'Eyes', ...front }] }).shapes.blink, 'so is one that has only its front half');
 check(/same eye/.test(no({ ...A, clicks: { ...A.clicks, eyes: [A.clicks.eyes[0], A.clicks.eyes[0]] } })), 'both clicks on one eye are refused');
 const five = { ...A.clicks, corner: [0.02, -0.07, 0.03], lip: [0.12, -0.08, 0] }, F = makeFace({ ...head({ jaw: true }), clicks: five }); check(/not cut open/.test(F.why.snarl) && !!F.shapes.blink, 'a closed mouth gives no snarl, the blink stays');
+{ const s = makeFace({ ...A, clicks: { ...A.clicks, nose: [0.03, -0.012, 0] } }); check(!!s.shapes.blink || !/round eyeball/.test(s.why.blink), 'a flat face, the nose close to the eyes: its eyeballs are found ' + (s.why.blink ?? '')); }
 // the same head as a model in a scene: rigged, lying in its file (z up), its head bone turned by a pose, the eyes hanging on that bone
 const THREE = await import('three'), { faceRows, restSpace, spotUnder, meshesOf } = await import('../src/model.js');
 function scene(pose) {

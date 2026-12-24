@@ -29,13 +29,14 @@ export function pieces(P, I) {
  * The eyeball under a click: the loose round piece nearest to it.
  * meshes = [{ P, I }]; `mesh` in the answer = the one it is in; null when there is no ball there (a painted eye).
  */
+/** size = how far the eyes are apart, or the nose from them: a ball is no wider than that */
 export function eyeball(meshes, click, size) {
 	const least = (L, f) => L.reduce((a, p) => Math.min(a, f(p)), Infinity); // a loop: a big piece has more points than a call takes arguments
 	let best = null;
 	for (const m of meshes) for (const ids of pieces(m.P, m.I)) {
 		if (ids.length < 24) continue; const pts = ids.map((i) => [m.P[3 * i], m.P[3 * i + 1], m.P[3 * i + 2]]);
-		const lo = [0, 1, 2].map((r) => least(pts, (p) => p[r])), hi = [0, 1, 2].map((r) => -least(pts, (p) => -p[r])); if (len(sub(hi, lo)) > size * 0.5) continue;
-		const b = ball(pts); if (!b || b.off > 0.12) continue; // a lid is round too: it has a hole under the click, and is a small cap of a ball where an eyeball is half of one or more
+		const lo = [0, 1, 2].map((r) => least(pts, (p) => p[r])), hi = [0, 1, 2].map((r) => -least(pts, (p) => -p[r])); if (len(sub(hi, lo)) > size * 1.75) continue;
+		const b = ball(pts); if (!b || b.off > 0.12 || b.R * 2 > size) continue; // a lid is round too: it has a hole under the click, and is a small cap of a ball where an eyeball is half of one or more
 		if (least(pts, (p) => len(sub(p, click))) > b.R * 0.5 || len([0, 1, 2].map((r) => pts.reduce((a, p) => a + p[r], 0) / pts.length - b.at[r])) > b.R * 0.68) continue;
 		const d = Math.abs(len(sub(click, b.at)) - b.R); if (d < b.R * 0.6 && (!best || d < best.d)) best = { ...b, d, n: ids.length, mesh: m };
 	}
