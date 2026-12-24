@@ -188,8 +188,226 @@ function layOnEyes(m) {
   return { to: (p) => dir(sub(p, a.mid)).map((v, r) => v + o[r]), dir, back: (p) => backDir(sub(p, o)).map((v, r) => v + a.mid[r]), backDir, s, turn: t };
 }
 
-// modules/faces/src/shapes.js
+// modules/faces/src/lids.js
 var ss = (a, c, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (c - a)));
+  return t * t * (3 - 2 * t);
+};
+var G = 145;
+var SPAN = 1.9;
+var STEP = 2 * SPAN / (G - 1);
+var SKIN = 1.05;
+var BINS = 31;
+var TMAX = 2.6;
+var flat = (m, ex, ey) => ({ m, to: (d) => {
+  const f = 2 / (1 + dot(d, m));
+  return [dot(d, ex) * f, dot(d, ey) * f];
+}, back: ([x, y]) => {
+  const q = x * x + y * y;
+  return m.map((v, r) => (v * (4 - q) + 4 * (x * ex[r] + y * ey[r])) / (4 + q));
+} });
+function survey(F, near, c, R) {
+  const H = new Float32Array(G * G), hits = [];
+  for (const T of near) {
+    const V = T.map((p) => p.map((v, r) => (v - c[r]) / R)), D = V.map(nrm);
+    if (D.some((d) => dot(d, F.m) < -0.3)) continue;
+    const Q = D.map(F.to), n = cross(sub(V[1], V[0]), sub(V[2], V[0])), k = dot(n, V[0]), box = [0, 1].map((r) => [Math.min(...Q.map((q) => q[r])), Math.max(...Q.map((q) => q[r]))].map((v) => (v + SPAN) / STEP));
+    for (let y = Math.max(0, Math.floor(box[1][0]) - 1); y <= Math.min(G - 1, Math.ceil(box[1][1]) + 1); y++) for (let x = Math.max(0, Math.floor(box[0][0]) - 1); x <= Math.min(G - 1, Math.ceil(box[0][1]) + 1); x++) {
+      const d = F.back([x * STEP - SPAN, y * STEP - SPAN]), w = dot(n, d);
+      if (Math.abs(w) < 1e-12) continue;
+      const l = k / w;
+      if (l < 1 || l > 3) continue;
+      const p = d.map((v) => v * l), side = [0, 1, 2].map((i) => dot(n, cross(sub(V[(i + 1) % 3], V[i]), sub(p, V[i])))), e = -1e-6 * dot(n, n);
+      if (side.every((v) => v >= e)) (hits[y * G + x] ??= []).push(l);
+    }
+  }
+  hits.forEach((L, i) => {
+    H[i] = Math.min(...L);
+  });
+  H.hits = hits;
+  return H;
+}
+function opening(H) {
+  const mid = (G - 1) / 2;
+  let at = -1, best = 0.8 / STEP;
+  for (let i = 0; i < G * G; i++) {
+    const l = Math.hypot(i % G - mid, Math.floor(i / G) - mid);
+    if (!H[i] && l < best) {
+      best = l;
+      at = i;
+    }
+  }
+  if (at < 0) return null;
+  const on = new Uint8Array(G * G), list = [at];
+  on[at] = 1;
+  for (let k = 0; k < list.length; k++) {
+    const i = list[k], x = i % G, y = Math.floor(i / G);
+    if (!x || !y || x === G - 1 || y === G - 1) return null;
+    for (const j of [i - 1, i + 1, i - G, i + G]) if (!on[j] && !H[j]) {
+      on[j] = 1;
+      list.push(j);
+    }
+  }
+  return list.length < 60 ? null : { on, list };
+}
+function outside(H, O) {
+  const L = new Float32Array(G * G), seen = Uint8Array.from(O.on), list = [];
+  let from = O.list;
+  const step = (i, j) => {
+    const h = H.hits[j];
+    if (seen[j] || !h) return;
+    const at = L[i] || H[j] + 0.1, ok = h.filter((l) => l <= at + 0.09);
+    if (!ok.length) return;
+    L[j] = Math.max(...ok);
+    seen[j] = 1;
+    list.push(j);
+  };
+  for (const i of from) for (const j of [i - 1, i + 1, i - G, i + G]) step(i, j);
+  for (let k = 0; k < list.length; k++) {
+    const i = list[k], x = i % G, y = Math.floor(i / G);
+    if (x) step(i, i - 1);
+    if (x < G - 1) step(i, i + 1);
+    if (y) step(i, i - G);
+    if (y < G - 1) step(i, i + G);
+  }
+  return L;
+}
+function lids(X, I, c, R, w) {
+  const P = (i) => [X[3 * i], X[3 * i + 1], X[3 * i + 2]], near = [];
+  for (let t = 0; t < I.length; t += 3) {
+    const T2 = [P(I[t]), P(I[t + 1]), P(I[t + 2])];
+    if (T2.some((p) => len(sub(p, c)) < R * 3.2)) near.push(T2);
+  }
+  const frame = (m, side) => {
+    const ex = nrm(sub(side, m.map((v) => v * dot(side, m)))), ey = cross(m, ex);
+    return flat(m, ey[1] < 0 ? ex.map((v) => -v) : ex, ey[1] < 0 ? ey.map((v) => -v) : ey);
+  };
+  let F = frame(w, cross([0, 1, 0], w)), O = opening(survey(F, near, c, R));
+  if (!O) return null;
+  const rim = O.list.filter((i) => [i - 1, i + 1, i - G, i + G].some((j) => !O.on[j])).map((i) => [i % G * STEP - SPAN, Math.floor(i / G) * STEP - SPAN]);
+  let far = 0, C = null;
+  for (const a2 of rim) for (const b of rim) {
+    const l = (a2[0] - b[0]) ** 2 + 0.4 * (a2[1] - b[1]) ** 2;
+    if (l > far) {
+      far = l;
+      C = [a2, b];
+    }
+  }
+  C = C.map(F.back);
+  F = frame(nrm(C[0].map((v, r) => v + C[1][r])), sub(C[1], C[0]));
+  let H = survey(F, near, c, R);
+  O = opening(H);
+  if (!O) return null;
+  const a = Math.abs(F.to(C[0])[0]) + 0.09;
+  const TS = ([x, y]) => [Math.log(((x + a) ** 2 + y * y + 1e-12) / ((x - a) ** 2 + y * y + 1e-12)) / 2, Math.atan2(2 * a * y, a * a - x * x - y * y)], XY = (t, s) => {
+    const q = Math.cosh(t) + Math.cos(s) + 1e-9;
+    return [a * Math.sinh(t) / q, a * Math.sin(s) / q];
+  };
+  const place = (t) => Math.max(0, Math.min(BINS - 1.001, (t + TMAX) / (2 * TMAX) * (BINS - 1))), hi = new Array(BINS).fill(null), lo = new Array(BINS).fill(null);
+  for (const i of O.list) for (const [dx, dy] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
+    const [t, s] = TS([(i % G + dx) * STEP - SPAN, (Math.floor(i / G) + dy) * STEP - SPAN]);
+    if (Math.abs(t) > TMAX || Math.abs(s) > 2.6) continue;
+    const b = Math.round(place(t));
+    hi[b] = Math.max(hi[b] ?? s, s);
+    lo[b] = Math.min(lo[b] ?? s, s);
+  }
+  const fill = (L) => {
+    const k = L.map((v, i) => v === null ? -1 : i).filter((i) => i >= 0);
+    return L.map((v, i) => {
+      if (v !== null) return v;
+      const j = k.reduce((p, q) => Math.abs(q - i) < Math.abs(p - i) ? q : p);
+      return L[j];
+    });
+  };
+  const even = (L, d) => L.map((_, i) => {
+    let v = 0, n = 0;
+    for (let k = -6; k <= 6; k++) {
+      const g = Math.exp(-(k * k) / d);
+      v += g * L[Math.max(0, Math.min(BINS - 1, i + k))];
+      n += g;
+    }
+    return v / n;
+  });
+  if (!hi.some((v) => v !== null)) return null;
+  const mid = (L) => [...L].sort((p, q) => p - q)[L.length >> 1];
+  const up = even(fill(hi), 6), dn = even(fill(lo), 6), low = mid(dn), shut = even(up.map((v, i) => {
+    const n = Math.max(dn[i], low);
+    return n + (Math.min(v, mid(up)) - n) * 0.14;
+  }), 12);
+  const read = (L, t) => {
+    const b = place(t), i = Math.floor(b);
+    return L[i] + (L[i + 1] - L[i]) * (b - i);
+  };
+  const T = outside(H, O), S = Float32Array.from(T, (v) => v || SKIN), none = [];
+  for (let i = 0; i < G * G; i++) if (!T[i] && i % G && i % G < G - 1 && i > G && i < G * G - G) none.push(i);
+  for (let n = 0; n < 160; n++) for (const i of none) S[i] = Math.max(SKIN, (S[i - 1] + S[i + 1] + S[i - G] + S[i + G]) / 4);
+  for (let n = 0; n < 6; n++) {
+    const Q = S.slice();
+    for (let y = 1; y < G - 1; y++) for (let x = 1; x < G - 1; x++) {
+      const i = y * G + x;
+      S[i] = (4 * Q[i] + Q[i - 1] + Q[i + 1] + Q[i - G] + Q[i + G]) / 8;
+    }
+  }
+  const high = ([x, y]) => {
+    const u = Math.max(0, Math.min(G - 1.001, (x + SPAN) / STEP)), v = Math.max(0, Math.min(G - 1.001, (y + SPAN) / STEP)), i = Math.floor(u), j = Math.floor(v), f = u - i, g = v - j, k = j * G + i;
+    return (S[k] * (1 - f) + S[k + 1] * f) * (1 - g) + (S[k + G] * (1 - f) + S[k + G + 1] * f) * g;
+  };
+  const move = (p, k) => {
+    const d = sub(p, c), l = len(d) / R;
+    if (l > 2.4 || l < 0.6) return [0, 0, 0];
+    const q = d.map((v) => v / (l * R));
+    if (dot(q, F.m) < 0.05) return [0, 0, 0];
+    const xy = F.to(q), [t, s] = TS(xy), u = read(up, t), n = read(dn, t), line = read(shut, t), top = s > (u + n) / 2, off = top ? s - u : n - s;
+    const lap = 0.06 + 0.16 * ss(0.7, 2, Math.abs(t)), go = (top ? line - lap - u : line + lap - n) * (1 - ss(0.1, 0.9, off)) * ss(0.05, 0.3, dot(q, F.m)) * (1 - ss(1.7, 2.4, l)) * (1 - ss(1.4, 1.8, Math.hypot(...xy))), over = off < 0 ? (top ? -0.7 : 0.7) * off : 0;
+    const s2 = s + (go + over * (off < 0 ? 1 : 0)) * k, xy2 = XY(Math.max(-6, Math.min(6, t)), s2), still = Math.abs(s2 - s) < 1e-7, lift = k * (1 - ss(-0.02, 0.12, off)) * (1 - ss(0.4, 0.9, -off)) * (1 - ss(a, a + 0.25, Math.abs(xy[0])));
+    if (still && !lift) return [0, 0, 0];
+    const gap = l - high(xy), h2 = high(xy2) + (top ? 0.012 * k : 0), skin = ss(-0.12, -0.03, gap);
+    const out = Math.min(Math.max(h2 + gap, SKIN), Math.max(l, SKIN + 0.01) + 0.06), slid = out * skin + Math.min(l, h2 - 0.03) * (1 - skin), ball2 = Math.min(h2, SKIN + 0.04), r = (still ? l : slid) + Math.max(0, ball2 - (still ? l : slid)) * lift, e = still ? q : F.back(xy2);
+    return e.map((v, i) => v * r * R - d[i]);
+  };
+  move.corner = (p) => {
+    const d = sub(p, c), l = len(d) / R;
+    if (l > 2 || l < 0.5) return 0;
+    const q = d.map((v) => v / (l * R));
+    if (dot(q, F.m) < 0.05) return 0;
+    const [x, y] = F.to(q), [t, s] = TS([x, y]), u = read(up, t), n = read(dn, t), off = Math.abs(x) > a ? 1 : s > (u + n) / 2 ? s - u : n - s;
+    return ss(0.05, 0.35, off) * (1 - ss(0.2, 0.5, Math.hypot(Math.abs(x) - a, y) / a)) * (1 - ss(1.7, 2, l));
+  };
+  return move;
+}
+function evenOut(X, I, { w, size }, D, much, all = 0, rounds = 10) {
+  const n = w.length, d = new Float64Array(3 * size), k = new Float64Array(size), E = /* @__PURE__ */ new Set();
+  for (let i = 0; i < n; i++) {
+    for (let r = 0; r < 3; r++) d[3 * w[i] + r] = D[3 * i + r];
+    k[w[i]] = much([X[3 * i], X[3 * i + 1], X[3 * i + 2]]);
+  }
+  for (let t = 0; t < I.length; t += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+    const u = w[I[t + a]], v = w[I[t + b]];
+    if (u !== v && (k[u] || k[v] || d[3 * u] || d[3 * v])) E.add(Math.min(u, v) * size + Math.max(u, v));
+  }
+  const list = [...E].map((e) => [Math.floor(e / size), e % size]);
+  for (let z = 0; z < rounds; z++) {
+    const s = new Float64Array(3 * size), c = new Float64Array(size);
+    for (const [u, v] of list) {
+      for (let r = 0; r < 3; r++) {
+        s[3 * u + r] += d[3 * v + r];
+        s[3 * v + r] += d[3 * u + r];
+      }
+      c[u]++;
+      c[v]++;
+    }
+    for (let i = 0; i < size; i++) if (c[i]) {
+      const g = 0.6 * Math.max(k[i], z < 2 ? all : 0);
+      for (let r = 0; r < 3; r++) d[3 * i + r] += (s[3 * i + r] / c[i] - d[3 * i + r]) * g;
+    }
+  }
+  const o = new Float32Array(D.length);
+  for (let i = 0; i < n; i++) for (let r = 0; r < 3; r++) o[3 * i + r] = d[3 * w[i] + r];
+  return o;
+}
+
+// modules/faces/src/shapes.js
+var ss2 = (a, c, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (c - a)));
   return t * t * (3 - 2 * t);
 };
@@ -197,7 +415,7 @@ var curve = (K, x) => {
   if (x <= K[0][0]) return K[0][1];
   for (let k = 1; k < K.length; k++) if (x <= K[k][0]) {
     const [a, c] = [K[k - 1], K[k]];
-    return a[1] + (c[1] - a[1]) * ss(0, 1, (x - a[0]) / (c[0] - a[0]));
+    return a[1] + (c[1] - a[1]) * ss2(0, 1, (x - a[0]) / (c[0] - a[0]));
   }
   return K.at(-1)[1];
 };
@@ -241,9 +459,9 @@ function eyes(X, N, EYE, R, I) {
     const k2 = Math.exp(-(lo[0] ** 2 + lo[1] ** 2 + lo[2] ** 2) / (2 * 7e-3 ** 2));
     return [26e-4 * k, -8e-3 * k + 18e-4 * k2, -Math.sign(p[2]) * 36e-4 * k];
   };
-  const outside = (p, q) => {
+  const outside2 = (p, q) => {
     const e = EYE[p[2] > 0 ? 1 : 0];
-    const v = q.map((x, r) => x - e[r]), l = Math.hypot(...v), l0 = Math.hypot(p[0] - e[0], p[1] - e[1], p[2] - e[2]), go = ss(5e-5, 4e-4, Math.hypot(...q.map((x, r) => x - p[r])));
+    const v = q.map((x, r) => x - e[r]), l = Math.hypot(...v), l0 = Math.hypot(p[0] - e[0], p[1] - e[1], p[2] - e[2]), go = ss2(5e-5, 4e-4, Math.hypot(...q.map((x, r) => x - p[r])));
     const min = l0 < R * 1.005 ? Math.min(l0, R) : Math.max(Math.min(l0, R * 1.17), R * 1.005 + R * 0.085 * go);
     return l < min ? v.map((x, r) => e[r] + x * min / l) : q;
   };
@@ -260,9 +478,9 @@ function eyes(X, N, EYE, R, I) {
     if (l > R * 2.6) return [0, 0, 0];
     const x = dot(d, e.u), y = dot(d, e.v), z = dot(d, e.w);
     if (z < -R * 0.2) return [0, 0, 0];
-    const nose = x * e.front / R, shut = -0.17 - 0.24 * nose, el = Math.atan2(y, Math.max(z, 1e-5)), rad = Math.hypot(y, z), up = ss(shut - 0.06, shut + 0.06, el), side = 1 - ss(R * (nose > 0 ? 1.15 : 0.95), R * 1.9, Math.abs(x)), reach = up ? 2.4 : 2.1, near = 1 - ss(R * 1.15, R * reach, l), k = side * near * (up * ku * (1 + tilt * nose) + (1 - up) * kd);
+    const nose = x * e.front / R, shut = -0.17 - 0.24 * nose, el = Math.atan2(y, Math.max(z, 1e-5)), rad = Math.hypot(y, z), up = ss2(shut - 0.06, shut + 0.06, el), side = 1 - ss2(R * (nose > 0 ? 1.15 : 0.95), R * 1.9, Math.abs(x)), reach = up ? 2.4 : 2.1, near = 1 - ss2(R * 1.15, R * reach, l), k = side * near * (up * ku * (1 + tilt * nose) + (1 - up) * kd);
     if (k <= 0) return [0, 0, 0];
-    const to = shut + (up > 0.5 ? -0.05 : 0.02), el2 = el + (to - el) * Math.min(1, k), ball2 = Math.abs(x) < R * 1.07 ? Math.sqrt(Math.max(0, (R * (up > 0.5 ? 1.075 : 1.05)) ** 2 - x * x)) : 0, r2 = Math.max(rad, ball2 * ss(0, 0.35, k)), y2 = r2 * Math.sin(el2), z2 = r2 * Math.cos(el2);
+    const to = shut + (up > 0.5 ? -0.05 : 0.02), el2 = el + (to - el) * Math.min(1, k), ball2 = Math.abs(x) < R * 1.07 ? Math.sqrt(Math.max(0, (R * (up > 0.5 ? 1.075 : 1.05)) ** 2 - x * x)) : 0, r2 = Math.max(rad, ball2 * ss2(0, 0.35, k)), y2 = r2 * Math.sin(el2), z2 = r2 * Math.cos(el2);
     return [0, 1, 2].map((a) => e.v[a] * (y2 - y) + e.w[a] * (z2 - z));
   };
   const cheek = (p) => {
@@ -271,79 +489,21 @@ function eyes(X, N, EYE, R, I) {
   };
   const lidFolds = (p, k) => {
     const e = EF[p[2] > 0 ? 1 : 0], d = p.map((x, r) => x - e.c[r]), l = Math.hypot(...d) / R, y = dot(d, e.v) / R;
-    const a = 55e-5 * k * ss(0.2, 0.7, y) * ss(1.15, 1.35, l) * (1 - ss(2, 2.5, l)) * Math.sin((l - 1.2) * 15);
+    const a = 55e-5 * k * ss2(0.2, 0.7, y) * ss2(1.15, 1.35, l) * (1 - ss2(2, 2.5, l)) * Math.sin((l - 1.2) * 15);
     return e.w.map((v) => v * a);
   };
-  const BINS = 33, place = (a) => (a + 1.2) / 2.4 * (BINS - 1), OPEN = EF.map((e) => {
-    const seen = Array.from({ length: BINS }, () => []), add = (p) => {
-      const d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d);
-      if (l > R * 2.4 || l < R) return;
-      const z = dot(d, e.w);
-      if (z < R * 0.05) return;
-      const b = Math.round(place(dot(d, e.u) / R));
-      if (b >= 0 && b < BINS) seen[b].push(Math.atan2(dot(d, e.v), z));
-    };
-    for (let t = 0; t < I.length; t += 3) {
-      const T = [0, 1, 2].map((k) => {
-        const i = 3 * I[t + k];
-        return [X[i], X[i + 1], X[i + 2]];
-      });
-      if (Math.hypot(...T[0].map((v, r) => v - e.c[r])) > R * 3.2) continue;
-      for (let i = 0; i <= 6; i++) for (let k = 0; k <= 6 - i; k++) add([0, 1, 2].map((r) => (T[0][r] * i + T[1][r] * k + T[2][r] * (6 - i - k)) / 6));
-    }
-    const gap = seen.map((L) => {
-      L.sort((a, b) => a - b);
-      let g = [0, 0];
-      for (let i = 1; i < L.length; i++) if (L[i] - L[i - 1] > g[1] - g[0] && L[i] > -0.9 && L[i - 1] < 0.9) g = [L[i - 1], L[i]];
-      return g;
-    });
-    let m = -1;
-    for (let i = 8; i < BINS - 8; i++) if (gap[i][1] - gap[i][0] > 0.2 && (m < 0 || gap[i][1] - gap[i][0] > gap[m][1] - gap[m][0])) m = i;
-    if (m < 0) return null;
-    const on = (i, j) => gap[i][1] - gap[i][0] > 0.05 && gap[i][0] < gap[j][1] && gap[i][1] > gap[j][0];
-    let lo = m, hi = m;
-    while (lo > 0 && on(lo - 1, lo)) lo--;
-    while (hi < BINS - 1 && on(hi + 1, hi)) hi++;
-    if (hi - lo < 4) return null;
-    const end = (i) => (gap[i][0] + gap[i][1]) / 2, raw = gap.map((g, i) => i < lo ? [end(lo), end(lo)] : i > hi ? [end(hi), end(hi)] : g), soft = (L) => L.map((g, i) => [0, 1].map((k) => (L[Math.max(0, i - 1)][k] + 2 * g[k] + L[Math.min(BINS - 1, i + 1)][k]) / 4));
-    const O = soft(raw).map((g, i) => [Math.min(g[0], raw[i][0]), Math.max(g[1], raw[i][1])]);
-    const wide = (L, s2) => L.map((_, i) => {
-      let v = 0, w = 0;
-      for (let k = -5; k <= 5; k++) {
-        const c = Math.exp(-(k * k) / s2);
-        v += c * L[Math.max(0, Math.min(BINS - 1, i + k))];
-        w += c;
-      }
-      return v / w;
-    });
-    const line = wide(O.map(([a, b]) => a + (b - a) * 0.3), 5), steep = O.map((g, i) => Math.max(...[-1, 1].flatMap((k) => O[i + k] ? [Math.abs(O[i + k][0] - g[0]), Math.abs(O[i + k][1] - g[1])] : [0]))), lap = wide(steep, 3).map((v, i) => Math.min(0.28, 0.09 + 0.7 * v) * (1 - ss(1, 4, Math.max(lo - i, i - hi))));
-    const go = O.map(([a, b], i) => [Math.max(0, line[i] + lap[i] - a), Math.min(0, line[i] - lap[i] - b)]);
-    const [e0, e1] = [0, 1].map((q) => wide(go.map((g) => g[q]), 6)), even = e0.map((v, i) => [v, e1[i]]);
-    return { O, go, even };
-  });
-  const lidShut = (p, k) => {
-    const n = p[2] > 0 ? 1 : 0, e = EF[n], O = OPEN[n], d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d), x = dot(d, e.u), y = dot(d, e.v), z = dot(d, e.w);
-    if (l > R * 2.8 || z < -R * 0.3) return [0, 0, 0];
-    const b = Math.max(0, Math.min(BINS - 1.001, place(x / R))), i = Math.floor(b), f = b - i, at = (L, q2) => L[i][q2] * (1 - f) + L[i + 1][q2] * f, lo = at(O.O, 0), up = at(O.O, 1), el = Math.atan2(y, Math.max(z, 1e-5)), high = el > (lo + up) / 2, q = high ? 1 : 0, edge = high ? up : lo, off = high ? el - edge : edge - el;
-    const m = ss(0, 0.6, off), even = at(O.even, q), go = at(O.go, q) * (1 - m) + even * m, t = Math.min(1, Math.max(0, off) / Math.max(0.3, 1.3 * Math.abs(go))), fade = (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), pull = (1 - t) ** 1.25 * fade;
-    const to = el + (go + (off < 0 ? (high ? 0.7 : -0.7) * -off : 0)) * pull * k, rad = Math.hypot(y, z), ball2 = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x));
-    const far = Math.max(ss(0, 0.07, Math.abs(go) * pull * k), ss(0, 0.1, Math.abs(even)) * ss(0.3, 0.7, pull) * k), r2 = Math.max(rad + (Math.min(rad, Math.max(ball2, R * 0.5) * 1.1) - rad) * pull * far, ball2 * far);
-    return [0, 1, 2].map((a) => e.v[a] * (r2 * Math.sin(to) - y) + e.w[a] * (r2 * Math.cos(to) - z));
-  };
+  const LID = EF.map((e) => lids(X, I, e.c, R, e.w)), lidShut = (p, k) => LID[p[2] > 0 ? 1 : 0](p, k);
   const blinkAt = (p, k) => {
-    if (OPEN[p[2] > 0 ? 1 : 0]) {
-      const m = lidShut(p, k);
-      return m;
-    }
+    if (LID[p[2] > 0 ? 1 : 0]) return lidShut(p, k);
     const b = brow(p), s = lidSkin(p, k, k).map((v, r) => v + lidFolds(p, k)[r]);
-    const o = outside(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0)));
+    const o = outside2(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0)));
     return o.map((v, r) => v - p[r]);
   };
-  const squint = (p) => OPEN[p[2] > 0 ? 1 : 0] ? lidShut(p, 0.3) : lidSkin(p, 0.07, 0.12, 0.6);
-  return { ER, brow, outside, lidSkin, squint, blinkAt: (p, k) => EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null };
+  const squint = (p) => LID[p[2] > 0 ? 1 : 0] ? lidShut(p, 0.3) : lidSkin(p, 0.07, 0.12, 0.6);
+  return { ER, brow, outside: outside2, lidSkin, squint, corner: LID.every(Boolean) ? (p) => LID[p[2] > 0 ? 1 : 0].corner(p) : null, blinkAt: (p, k) => EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null };
 }
 function muzzle(C, E, EYE, R, grain) {
-  const { SEAM: S0, line } = C, { ER, brow, outside, lidSkin, squint } = E, JAWP = [0.4, 0.4465], OPEN = 4e-3;
+  const { SEAM: S0, line } = C, { ER, brow, outside: outside2, lidSkin, squint } = E, JAWP = [0.4, 0.4465], OPEN = 4e-3;
   const jawMove = (p, k) => {
     const c = Math.cos(-OPEN * k), s = Math.sin(-OPEN * k), x = p[0] - JAWP[0], y = p[1] - JAWP[1];
     return [x * c - y * s - x, x * s + y * c - y, 0];
@@ -363,28 +523,28 @@ function muzzle(C, E, EYE, R, grain) {
     return SEAM.at(-1)[1];
   };
   const LIFT = [[0.425, 0], [0.44, 0], [0.458, 4e-4], [0.474, 66e-4], [0.488, 0.0138], [0.499, 0.0132], [0.51, 0.0128], [0.522, 0.0128]];
-  const mid = (z) => 0.94 + 0.06 * ss(2e-3, 0.014, Math.abs(z));
+  const mid = (z) => 0.94 + 0.06 * ss2(2e-3, 0.014, Math.abs(z));
   const lipSide = (p) => {
-    const h = Math.max(0, p[1] - lipY(p[0])), a = 0.46 * curve(LIFT, TI(p[0])) * mid(p[2]), k = (1 - ss(0, 0.036, h)) * ss(0.4, 0.43, p[0]), s = Math.sign(p[2]) * ss(0, 0.01, Math.abs(p[2]));
+    const h = Math.max(0, p[1] - lipY(p[0])), a = 0.46 * curve(LIFT, TI(p[0])) * mid(p[2]), k = (1 - ss2(0, 0.036, h)) * ss2(0.4, 0.43, p[0]), s = Math.sign(p[2]) * ss2(0, 0.01, Math.abs(p[2]));
     const roll2 = Math.exp(-(((h - 0.017) / 8e-3) ** 2));
-    return [26e-4 * roll2 * ss(0.46, 0.485, p[0]) - 8e-4 * k, a * k, ss(0.4, 0.43, p[0]) * s * (1e-3 * (1 - ss(0, 0.012, h)) + 36e-4 * roll2 * ss(0, 0.0132, a))];
+    return [26e-4 * roll2 * ss2(0.46, 0.485, p[0]) - 8e-4 * k, a * k, ss2(0.4, 0.43, p[0]) * s * (1e-3 * (1 - ss2(0, 0.012, h)) + 36e-4 * roll2 * ss2(0, 0.0132, a))];
   };
   const nose = (p) => {
     const h = p[1] - lipY(p[0]);
-    return Math.max(ss(0.4415, 0.445, p[1]) * ss(0.512, 0.52, p[0]), ss(9e-3, 0.015, h) * ss(0.514, 0.522, TI(p[0]))) * (1 - ss(0.02, 0.026, Math.abs(p[2])));
+    return Math.max(ss2(0.4415, 0.445, p[1]) * ss2(0.512, 0.52, p[0]), ss2(9e-3, 0.015, h) * ss2(0.514, 0.522, TI(p[0]))) * (1 - ss2(0.02, 0.026, Math.abs(p[2])));
   };
   const lipLift = (p) => {
     const k = nose(p), pad = [-12e-4, 36e-4, 0];
     return lipFront(p).map((v, r) => v * (1 - k) + pad[r] * k);
   };
   const lipFront = (p) => {
-    const s = lipSide(p), w = ss(0.496, 0.509, TI(p[0])), h = p[1] - lipY(p[0]);
+    const s = lipSide(p), w = ss2(0.496, 0.509, TI(p[0])), h = p[1] - lipY(p[0]);
     if (!w || h < -4e-3) return s;
-    const up = 3e-3 * (0.86 + 0.14 * ss(2e-3, 0.012, Math.abs(p[2]))) * (1 - ss(0, 0.0265, h)), back = 0.7 * Math.max(0, p[0] - T(0.51)) * (1 - ss(2e-3, 0.026, h)), pad = 4e-4 * Math.exp(-(((p[0] - 0.513) / 0.01) ** 2) - ((p[1] - 0.441) / 7e-3) ** 2) * ss(8e-3, 0.016, Math.abs(p[2]));
+    const up = 3e-3 * (0.86 + 0.14 * ss2(2e-3, 0.012, Math.abs(p[2]))) * (1 - ss2(0, 0.0265, h)), back = 0.7 * Math.max(0, p[0] - T(0.51)) * (1 - ss2(2e-3, 0.026, h)), pad = 4e-4 * Math.exp(-(((p[0] - 0.513) / 0.01) ** 2) - ((p[1] - 0.441) / 7e-3) ** 2) * ss2(8e-3, 0.016, Math.abs(p[2]));
     return [s[0] * (1 - w) - back * w, s[1] * (1 - w) + up * w, s[2] * (1 - 0.7 * w) + Math.sign(p[2]) * pad];
   };
   const corner = (p) => {
-    const k = Math.exp(-(((p[0] - T(0.43)) / (0.017 * TK)) ** 2) - ((p[1] - lipY(T(0.43)) - 15e-4) / 0.012) ** 2) * ss(0.35, 0.65, Math.abs(p[2]) / line[0][1]);
+    const k = Math.exp(-(((p[0] - T(0.43)) / (0.017 * TK)) ** 2) - ((p[1] - lipY(T(0.43)) - 15e-4) / 0.012) ** 2) * ss2(0.35, 0.65, Math.abs(p[2]) / line[0][1]);
     return [3e-3 * TS * k, -5e-3 * TS * k, 0];
   };
   const lineX = (z) => {
@@ -395,13 +555,13 @@ function muzzle(C, E, EYE, R, grain) {
     return 1;
   };
   const roll = (p, j) => {
-    const k = j * ss(0.486, 0.502, TI(p[0])) * ss(-0.013, -15e-4, p[1] - lipY(p[0])), c = ss(6e-3, 0.014, Math.abs(p[2]));
-    const over = j * ss(0.4085, 0.4125, p[1]) * Math.max(0, p[0] - lineX(Math.abs(p[2])) - 3e-4) * (p[0] > 0.49 ? 1 : 0);
+    const k = j * ss2(0.486, 0.502, TI(p[0])) * ss2(-0.013, -15e-4, p[1] - lipY(p[0])), c = ss2(6e-3, 0.014, Math.abs(p[2]));
+    const over = j * ss2(0.4085, 0.4125, p[1]) * Math.max(0, p[0] - lineX(Math.abs(p[2])) - 3e-4) * (p[0] > 0.49 ? 1 : 0);
     return [-(24e-4 + 3e-3 * c) * k - over, -1e-3 * k, -Math.sign(p[2]) * 2e-3 * c * k];
   };
   const CR = [[0.498, 0.4445, 2.6, 0.05, 4e-3, 8e-3], [0.5015, 0.4545, 2.79, 0.06, 5e-3, 94e-4], [0.496, 0.4655, 2.9, 0.044, 36e-4, 72e-4]];
   const BR = [[0.495, 13e-4, 24e-4], [0.4878, 2e-3, 27e-4], [0.4798, 22e-4, 28e-4], [0.4715, 18e-4, 26e-4], [0.464, 13e-4, 24e-4]];
-  const fine = (w) => 1 - ss(0.5, 1.1, grain / w);
+  const fine = (w) => 1 - ss2(0.5, 1.1, grain / w);
   const crease = (p, n) => {
     let g = 0;
     for (const [x, y, a, L, d0, w] of CR) {
@@ -409,10 +569,10 @@ function muzzle(C, E, EYE, R, grain) {
       if (!d) continue;
       const dx = p[0] - x, dy = p[1] - y, s = (dx * Math.cos(a) + dy * Math.sin(a)) / L, v = dx * Math.sin(a) - dy * Math.cos(a) - 35e-4 * s * s;
       if (s < -0.15 || s > 1.05) continue;
-      const on = ss(-0.15, 0.3, s) * (1 - ss(0.5, 1.05, s)), t = v / w;
+      const on = ss2(-0.15, 0.3, s) * (1 - ss2(0.5, 1.05, s)), t = v / w;
       g += on * d * (0.8 * Math.exp(-((t - 0.55) ** 2) / 0.13) + 0.5 * Math.exp(-((t + 0.55) ** 2) / 0.12) - 0.75 * Math.exp(-(t ** 2) / 0.12));
     }
-    const top = ss(0.25, 0.75, n[1]), q = p[0] + 0.55 * Math.abs(p[2]);
+    const top = ss2(0.25, 0.75, n[1]), q = p[0] + 0.55 * Math.abs(p[2]);
     for (const [x, d0, w] of BR) {
       const d = d0 * fine(w);
       if (!d) continue;
@@ -423,12 +583,12 @@ function muzzle(C, E, EYE, R, grain) {
   };
   const skinSnarl = (p, j, n) => {
     const u = 1 - j;
-    const l = lipLift(p), sl = squint(p), ey = EYE[p[2] > 0 ? 1 : 0], by = 0.15 + 0.95 * ss(R * 1, R * 1.75, Math.hypot(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2])), c0 = corner(p), rl = roll(p, j), b = brow(p).map((v, r) => v * by * 1.3 + sl[r]), jm = jawMove(p, 1);
+    const l = lipLift(p), sl = squint(p), ey = EYE[p[2] > 0 ? 1 : 0], by = 0.15 + 0.95 * ss2(R * 1, R * 1.75, Math.hypot(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2])), c0 = corner(p), rl = roll(p, j), b = brow(p).map((v, r) => v * by * 1.3 + sl[r]), jm = jawMove(p, 1);
     const h = p[1] - lipY(p[0]);
-    const g = n ? crease(p, n) * ss(0.01, 0.02, h) * ss(0.518, 0.5, p[0]) : 0;
+    const g = n ? crease(p, n) * ss2(0.01, 0.02, h) * ss2(0.518, 0.5, p[0]) : 0;
     const inLip = h > -4e-3 ? 1 : 0;
     const q = [0, 1, 2].map((r) => p[r] + c0[r] + rl[r] + u * (inLip * l[r] + b[r] + (n ? n[r] * g : 0)) + j * jm[r]);
-    const o = outside(p, q);
+    const o = outside2(p, q);
     return o.map((v, r) => v - p[r]);
   };
   return { jawMove, skinSnarl };
@@ -523,14 +683,17 @@ function makeFace({ skin, parts = [], clicks }) {
     if (soft) q = calm(P, I, EYE, R, q, b);
     return { D: lay(D2, L.backDir), N: lay(q.map((v, i) => Math.abs(v - b[i]) < 1e-5 ? 0 : v - b[i]), turn) };
   };
-  const wS = weld(X, jaw), shut = each(X, (p) => E.blinkAt(p, 1)), half = each(X, (p, i) => E.blinkAt(p, 0.5)?.map((v, r) => v - shut[3 * i + r] / 2));
+  const wS = weld(X, jaw), one = weld(X), at = (k) => {
+    const D2 = each(X, (p) => E.blinkAt(p, k));
+    return E.corner ? evenOut(X, skin.I, one, D2, E.corner) : D2;
+  }, shut = at(1), half = at(0.5).map((v, i) => v - shut[i] / 2);
   if (!shut.some((v) => Math.abs(v) > R * 0.2)) why.blink = "There is no skin round the eyes that could close over them.";
   else {
     shapes.blink = { skin: done(X, skin.I, shut, wS, true), parts: {} };
     shapes.blinkMid = { skin: done(X, skin.I, half, wS, true), parts: {} };
   }
   if (!five) {
-    why.snarl = "A snarl also needs a click on the corner of the mouth and one on the lip in front.";
+    why.snarl = "A snarl is not ready yet.";
     return { shapes, why };
   }
   const cut = mouthLine(X, skin.I, L.to(clicks.lip), 0.02);
@@ -554,43 +717,43 @@ function makeFace({ skin, parts = [], clicks }) {
   for (const part of parts) {
     if (balls.some((b) => b.mesh === part)) continue;
     const Y = lay(part.P, L.to);
-    let G;
-    if (part.jaw?.some((v) => v > 0.5)) G = each(Y, (p, i) => part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null);
+    let G2;
+    if (part.jaw?.some((v) => v > 0.5)) G2 = each(Y, (p, i) => part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null);
     else {
       const all = pieces(Y, part.I);
       if (all.length > loose) continue;
       loose -= all.length;
-      G = new Float32Array(Y.length);
+      G2 = new Float32Array(Y.length);
       const left = [], held = [];
       for (const ids of all) {
         const root = ids.reduce((a, i) => Math.abs(Y[3 * i + 2]) < Math.abs(Y[3 * a + 2]) ? i : a);
         const [x, y, z] = Y.subarray(3 * root, 3 * root + 3);
-        let far = 0.012 ** 2, at = -1;
+        let far = 0.012 ** 2, at2 = -1;
         for (let k = 0; k < jaw.length; k++) {
           const a = x - X[3 * k], b = y - X[3 * k + 1], c = z - X[3 * k + 2], l = a * a + b * b + c * c;
           if (l < far) {
             far = l;
-            at = k;
+            at2 = k;
           }
         }
-        if (at >= 0) {
+        if (at2 >= 0) {
           held.push(...ids);
-          for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = D[3 * at + r];
+          for (const i of ids) for (let r = 0; r < 3; r++) G2[3 * i + r] = D[3 * at2 + r];
         } else left.push(ids);
       }
       if (left.length * held.length < 2e6) for (const ids of left) {
-        let far = 0.012 ** 2, at = -1;
+        let far = 0.012 ** 2, at2 = -1;
         for (const i of [ids[0], ids[ids.length >> 1], ids.at(-1)]) for (const k of held) {
           const l = (Y[3 * i] - Y[3 * k]) ** 2 + (Y[3 * i + 1] - Y[3 * k + 1]) ** 2 + (Y[3 * i + 2] - Y[3 * k + 2]) ** 2;
           if (l < far) {
             far = l;
-            at = k;
+            at2 = k;
           }
         }
-        if (at >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = G[3 * at + r];
+        if (at2 >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G2[3 * i + r] = G2[3 * at2 + r];
       }
     }
-    if (G.some((v) => Math.abs(v) > 1e-6)) shapes.snarl.parts[part.name] = done(Y, part.I, G, weld(Y));
+    if (G2.some((v) => Math.abs(v) > 1e-6)) shapes.snarl.parts[part.name] = done(Y, part.I, G2, weld(Y));
   }
   return { shapes, why };
 }
@@ -727,14 +890,14 @@ function faceRows(THREE, root, clicks) {
 }
 
 // modules/faces/src/index.js
-var STEPS = [["eyeA", "one eye"], ["eyeB", "the other eye"], ["nose", "the tip of the nose"], ["corner", "the corner of the mouth"], ["lip", "the upper lip, in front"]];
-var LIMIT = "On your own model you get a blink, and a snarl without teeth: the points it has are moved, new ones such as teeth and gums cannot be added.";
+var STEPS = [["eyeA", "one eye"], ["eyeB", "the other eye"], ["nose", "the tip of the nose"]];
+var LIMIT = "This adds a blink: the points your model has are moved, no new ones are added. A snarl is not ready yet.";
 var index_default = {
   id: "faces",
   name: "Faces",
   version: "1.0.0",
   sdk: 2,
-  description: "A blink and a snarl for the model you selected, from a few clicks on its head.",
+  description: "A blink for the model you selected, from three clicks on its head.",
   register(api) {
     const { THREE } = api;
     let uuid = null, marks = {}, step = -1, note = "", busy = false, el = null, down = null;
@@ -832,13 +995,13 @@ var index_default = {
       draw();
       try {
         await new Promise((r) => setTimeout(r, 30));
-        const { eyeA, eyeB, nose, corner, lip } = marks, { rows, made, why } = faceRows(THREE, o, { eyes: [eyeA, eyeB], nose, ...corner && lip ? { corner, lip } : {} });
+        const { eyeA, eyeB, nose } = marks, { rows, made, why } = faceRows(THREE, o, { eyes: [eyeA, eyeB], nose });
         if (rows.length) {
           hold();
-          await api.setShapes(uuid, rows, { label: made.length > 1 ? "Add a blink and a snarl" : "Add a blink" });
+          await api.setShapes(uuid, rows, { label: "Add a blink" });
           clear();
         }
-        note = [made.length ? "Added: " + made.join(" and ") + ". Undo takes it off again." : "", why.blink, why.snarl !== why.blink ? why.snarl : ""].filter(Boolean).join(" ");
+        note = [made.length ? "Added: " + made.join(" and ") + ". Undo takes it off again." : "", why.blink].filter(Boolean).join(" ");
       } catch (error) {
         note = String(error?.message ?? error).replace(/^setShapes: /, "").replace(/^./, (c) => c.toUpperCase());
       }
@@ -884,14 +1047,13 @@ var index_default = {
       }
       if (step >= 0) {
         add("div", "tbx-label", step + 1 + " of " + STEPS.length + ": click on " + STEPS[step][1]);
-        if (step === 3) add("button", "tbx-primary", "Blink only", make);
         add("button", "tbx-btn", "Stop", () => {
           clear();
           note = "";
           draw();
         });
       } else if (marks.nose) {
-        add("button", "tbx-primary", marks.lip ? "Make the blink and the snarl" : "Make the blink", make).disabled = busy;
+        add("button", "tbx-primary", "Make the blink", make).disabled = busy;
         add("button", "tbx-btn", "Click again", start).disabled = busy;
       } else add("button", "tbx-primary", "Mark a face", start).disabled = busy;
       if (note) text(note).setAttribute("role", "status");

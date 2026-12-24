@@ -72,7 +72,7 @@ h.run(async () => {
 	await page.evaluate(() => window.__tp.test.v1.history.undo()); await both(uuid, (s) => !s.blink, '2. undo takes it off');
 
 	console.log('\n=== 3. once more, and no snarl yet ===');
-	await page.waitForTimeout(2100); await begin(uuid); await says(/A snarl is not ready yet/, '3. it says plainly that there is no snarl');
+	await page.waitForTimeout(2100); await begin(uuid); await h.eventually(() => page.getByText(/A snarl is not ready yet/).count(), (n) => n > 0, '3. it says plainly that there is no snarl', 6000);
 	for (const [i, s] of spots.slice(0, 3).entries()) { await click(uuid, s); if (process.env.SHOTS) await page.screenshot({ path: process.env.SHOTS + 'mark' + (i + 1) + '.png' }); }
 	await button('Make the blink').click(); await says(/Added: blink/, '3. it says what was added'); await both(uuid, (s) => !!s.blink && !s.snarl, '3. the blink again, no snarl');
 
