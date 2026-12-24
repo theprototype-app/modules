@@ -22,6 +22,7 @@ await {
 	// the map of the eye: triangles that lie over all of it, and a pile of them in one place
 	'wide triangles'() { const [ms, F] = pile(990000, [[0.5, -2.2, -2], [0.5, 2.2, -2], [0.5, 0, 2.4]]); say(ms < 8000, '990,000 triangles right across the eye: ' + Math.round(ms) + ' ms ' + (F.why.blink ?? '')); },
 	'a pile'() { const [ms, F] = pile(300000, [[1.5, 0.9, 0.9], [1.5, 1.1, 0.9], [1.5, 0.9, 1.1]]); say(ms < 8000, '300,000 triangles in one place: ' + Math.round(ms) + ' ms ' + (F.why.blink ?? '')); },
+	'dense lids'() { const B = head({ fine: [240, 200] }), n = B.skin.P.length / 3, t = performance.now(), F = makeFace(B), ms = performance.now() - t; say(n > 190000 && n <= 200000 && !!F.shapes.blink && ms < 8000, n + ' points, all of them on the lids: ' + Math.round(ms) + ' ms ' + (F.why.blink ?? '')); },
 	// the most work that is let in: the skin full of points right at the mouth, the longest edge, the most loose pieces
 	biggest() { const B = withMouth(head(), 2400, 39), t = performance.now(), F = makeFace({ ...B, parts: [...B.parts, crumbs(1990)] }), ms = performance.now() - t, n = B.skin.P.length / 3; say(n > 190000 && n <= 200000 && !!F.shapes.snarl?.parts.Crumbs && ms < 8000, n + ' points and 1990 pieces: ' + Math.round(ms) + ' ms ' + (F.why.snarl ?? '')); }
 }[process.argv[2]]();
