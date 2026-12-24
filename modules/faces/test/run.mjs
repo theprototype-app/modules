@@ -38,4 +38,26 @@ const rough = head(), few = join(EYES.map((c) => sheet((x, y) => { const a = x *
 const front = join(EYES.map((c) => sheet((x, y) => { const w = nrm([0.5, 0, Math.sign(c[2])]), u = nrm(cross([0, 1, 0], w)), v = cross(w, u), a = x * 2 * Math.PI, e = y * Math.PI / 2, d = [0, 1, 2].map((r) => Math.cos(e) * w[r] + Math.sin(e) * (Math.cos(a) * u[r] + Math.sin(a) * v[r])); return [c.map((q, r) => q + d[r] * R), d]; }, 16, 8))); check(!!makeFace({ ...rough, parts: [{ name: 'Eyes', ...front }] }).shapes.blink, 'so is one that has only its front half');
 check(/same eye/.test(no({ ...A, clicks: { ...A.clicks, eyes: [A.clicks.eyes[0], A.clicks.eyes[0]] } })), 'both clicks on one eye are refused');
 const five = { ...A.clicks, corner: [0.02, -0.07, 0.03], lip: [0.12, -0.08, 0] }, F = makeFace({ ...head({ jaw: true }), clicks: five }); check(/not cut open/.test(F.why.snarl) && !!F.shapes.blink, 'a closed mouth gives no snarl, the blink stays');
+// the same head as a model in a scene: rigged, lying in its file (z up), its head bone turned by a pose, the eyes hanging on that bone
+const THREE = await import('three'), { faceRows, restSpace, spotUnder, meshesOf } = await import('../src/model.js');
+function scene(pose) {
+	const root = new THREE.Group(), up = new THREE.Matrix4().makeRotationX(Math.PI / 2), lie = head({ move: (p) => new THREE.Vector3(...p).applyMatrix4(up).toArray(), turn: (v) => new THREE.Vector3(...v).applyMatrix4(up).toArray() });
+	const geo = ({ P, N, I }) => new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(P.slice(), 3)).setAttribute('normal', new THREE.BufferAttribute(N.slice(), 3)).setIndex(Array.from(I));
+	const arm = new THREE.Group(); arm.rotation.x = -Math.PI / 2; const hips = new THREE.Bone(), skull = new THREE.Bone(); hips.name = 'Hips'; skull.name = 'Head'; skull.position.set(-0.05, 0, 0); hips.add(skull); arm.add(hips); root.add(arm);
+	const g = geo(lie.skin), n = g.attributes.position.count; g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(new Array(n).fill([1, 0, 0, 0]).flat(), 4)).setAttribute('skinWeight', new THREE.Float32BufferAttribute(new Array(n).fill([1, 0, 0, 0]).flat(), 4));
+	const coat = new THREE.SkinnedMesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); coat.name = 'Coat'; arm.add(coat); hips.updateMatrixWorld(true);
+	const inv = (b) => { const m = new THREE.Matrix4(); for (let o = b; o && o !== arm; o = o.parent) { o.updateMatrix(); m.premultiply(o.matrix); } return m.invert(); }; coat.bind(new THREE.Skeleton([hips, skull], [inv(hips), inv(skull)]), new THREE.Matrix4());
+	const ball = new THREE.Mesh(geo(lie.parts[0]).translate(0.05, 0, 0), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); ball.name = 'Eyes'; skull.add(ball);
+	if (pose) { skull.rotation.set(0.3, 0.5, -0.2); root.position.set(4, 1, 2); root.rotation.y = 1.2; root.scale.setScalar(3); } root.updateMatrixWorld(true); return { root, coat, ball, lie };
+}
+const S0 = scene(false), S1 = scene(true), R0 = faceRows(THREE, S0.root, A.clicks), R1 = faceRows(THREE, S1.root, A.clicks);
+check(R0.made.join() === 'blink' && R0.rows.length === 1 && R0.rows[0].mesh === 'Coat' && R0.rows[0].shapes.map((q) => q.name).join() === 'blink,blinkMid', 'a rigged model gives rows for its skin');
+const off = (P, Q) => { let m = 0; for (let i = 0; i < P.length; i++) m = Math.max(m, Math.abs(P[i] - Q[i])); return m; };
+check(off(R0.rows[0].shapes[0].position, R1.rows[0].shapes[0].position) < 1e-5 && off(R0.rows[0].shapes[0].normal, R1.rows[0].shapes[0].normal) < 1e-3, 'posed, moved and bigger in the scene: the same rows');
+const lay = new THREE.Matrix4().makeRotationX(Math.PI / 2), want = new Float32Array(B.D.length); for (let i = 0; i < want.length; i += 3) new THREE.Vector3().fromArray(B.D, i).applyMatrix4(lay).toArray(want, i); check(off(want, R0.rows[0].shapes[0].position) < 1e-5, 'and the moves lie the way the file lies');
+// a click on the posed model lands on the same spot as at rest
+const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100), eye = S1.ball.localToWorld(new THREE.Vector3(...new THREE.Vector3(...A.clicks.eyes[1]).applyMatrix4(lay).toArray()).add(new THREE.Vector3(0.05, 0, 0))), mid1 = S1.ball.localToWorld(new THREE.Vector3(...new THREE.Vector3(...EYES[1]).applyMatrix4(lay).toArray()).add(new THREE.Vector3(0.05, 0, 0)));
+cam.position.copy(eye).add(eye.clone().sub(mid1).normalize().multiplyScalar(1)); cam.lookAt(eye); cam.updateMatrixWorld(true); const hit = spotUnder(THREE, S1.root, cam, { x: 0, y: 0 });
+check(hit?.mesh === S1.ball && Math.hypot(...hit.at.map((v, r) => v - A.clicks.eyes[1][r])) < R * 0.1, 'a click on the posed eye is the spot at rest: ' + (hit ? (Math.hypot(...hit.at.map((v, r) => v - A.clicks.eyes[1][r])) / R).toFixed(3) + ' R off' : 'no hit'));
+S1.coat.visible = false; check(meshesOf(S1.root).length === 1, 'hidden meshes are left alone');
 console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0);

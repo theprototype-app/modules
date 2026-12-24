@@ -1,0 +1,64 @@
+// Between a model in the scene and the maths: every mesh in ONE upright space, at rest, whatever pose it is in now; and the moves back.
+import { makeFace } from './shapes.js';
+
+const visible = (o, root) => { for (let n = o; n; n = n.parent) { if (!n.visible) return false; if (n === root) return true; } return true; };
+export const meshesOf = (root) => { const L = []; root.traverse((o) => { if (o.isMesh && !o.isInstancedMesh && o.geometry?.attributes?.position && visible(o, root)) L.push(o); }); return L; };
+
+/** a turn made of whole quarter turns: how a rig lies in its file (z up), without the pose it is in */
+function quarterTurn(THREE, m) {
+	const e = new THREE.Matrix4().extractRotation(m).elements, cols = [0, 1, 2].map((c) => [e[4 * c], e[4 * c + 1], e[4 * c + 2]]), out = [], used = new Set();
+	for (const c of cols) { let b = -1; for (let r = 0; r < 3; r++) if (!used.has(r) && (b < 0 || Math.abs(c[r]) > Math.abs(c[b]))) b = r; used.add(b); out.push([0, 1, 2].map((r) => (r === b ? Math.sign(c[r]) || 1 : 0))); }
+	return new THREE.Matrix4().makeBasis(...out.map((v) => new THREE.Vector3(...v)));
+}
+
+/** mesh -> the matrix that takes its own points to the common space */
+export function restSpace(THREE, root) {
+	root.updateWorldMatrix(true, true);
+	const inv = root.matrixWorld.clone().invert(), skinned = meshesOf(root).find((o) => o.isSkinnedMesh), bones = skinned?.skeleton.bones ?? [], first = bones[0];
+	const up = first ? quarterTurn(THREE, inv.clone().multiply(first.matrixWorld).multiply(skinned.skeleton.boneInverses[0])) : new THREE.Matrix4();
+	return (mesh) => {
+		if (mesh.isSkinnedMesh) return up.clone().multiply(mesh.bindMatrix);
+		for (let n = mesh.parent; n && n !== root; n = n.parent) { const k = bones.indexOf(n); if (k >= 0) return up.clone().multiply(skinned.skeleton.boneInverses[k].clone().invert()).multiply(n.matrixWorld.clone().invert()).multiply(mesh.matrixWorld); }
+		return inv.clone().multiply(mesh.matrixWorld);
+	};
+}
+
+/** what is under the pointer: { mesh, at (common space), world }, or null. The hit is found on the posed model and carried to the same spot at rest */
+export function spotUnder(THREE, root, camera, ndc) {
+	const ray = new THREE.Raycaster(); ray.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), camera);
+	const hit = ray.intersectObjects(meshesOf(root), false)[0]; if (!hit?.face) return null;
+	const { a, b, c } = hit.face, at = (i) => hit.object.getVertexPosition(i, new THREE.Vector3()), k = new THREE.Vector3();
+	THREE.Triangle.getBarycoord(hit.object.worldToLocal(hit.point.clone()), at(a), at(b), at(c), k);
+	const P = hit.object.geometry.attributes.position, rest = new THREE.Vector3(); [a, b, c].forEach((i, q) => rest.addScaledVector(new THREE.Vector3().fromBufferAttribute(P, i), k.getComponent(q)));
+	return { mesh: hit.object, at: rest.applyMatrix4(restSpace(THREE, root)(hit.object)).toArray(), world: hit.point.clone() };
+}
+
+const numbers = (attr, w) => { const o = new Float32Array(attr.count * w); for (let i = 0; i < attr.count; i++) for (let r = 0; r < w; r++) o[w * i + r] = attr.getComponent(i, r); return o; };
+/** how much each point follows the bones a name test picks */
+function weights(mesh, test) {
+	const o = new Float32Array(mesh.geometry.attributes.position.count), { skinIndex: J, skinWeight: W } = mesh.geometry.attributes; if (!mesh.isSkinnedMesh || !J) return o;
+	const on = mesh.skeleton.bones.map((b) => test(b.name)); for (let i = 0; i < o.length; i++) for (let k = 0; k < 4; k++) if (on[J.getComponent(i, k)]) o[i] += W.getComponent(i, k); return o;
+}
+const JAW = (n) => /jaw|mandible/i.test(n) && !/upper/i.test(n), EAR = (side) => (n) => /ear/i.test(n) && !/(beard|gear|rear|forearm|tear|bear)/i.test(n) && new RegExp(side === 'l' ? '(left|[._-]l\\b|L\\b|L_?\\d)' : '(right|[._-]r\\b|R\\b|R_?\\d)').test(n);
+
+/**
+ * The rows api.setShapes takes, made from the clicks (points in the common space).
+ * -> { rows, made: ['blink', 'snarl'], why }
+ */
+export function faceRows(THREE, root, clicks) {
+	const space = restSpace(THREE, root), list = meshesOf(root), all = list.map((mesh) => {
+		const m = space(mesh), g = mesh.geometry, turn = new THREE.Matrix3().getNormalMatrix(m), P = g.attributes.position.clone(), N = g.attributes.normal?.clone();
+		const pos = numbers(P.applyMatrix4 ? new THREE.BufferAttribute(numbers(P, 3), 3).applyMatrix4(m) : P, 3), nor = N ? numbers(new THREE.BufferAttribute(numbers(N, 3), 3).applyNormalMatrix(turn), 3) : new Float32Array(pos.length);
+		const jaw = weights(mesh, JAW), ears = ['l', 'r'].map((s) => weights(mesh, EAR(s)));
+		return { mesh, name: mesh.name, m, P: pos, N: nor, I: g.index ? Array.from(g.index.array) : Array.from({ length: g.attributes.position.count }, (_, i) => i), jaw, ...(ears.every((w) => w.some((v) => v > 0.3 && v < 0.6)) ? { ears } : {}) };
+	});
+	// the skin = the mesh with the most points round the eyes that is not the eyeballs: the one that goes on well past them
+	const [e0, e1] = clicks.eyes, far = Math.hypot(...e0.map((v, r) => v - e1[r])) * 1.2, near = (q) => { let n = 0; for (let i = 0; i < q.P.length; i += 3) for (const e of [e0, e1]) { const d = Math.hypot(q.P[i] - e[0], q.P[i + 1] - e[1], q.P[i + 2] - e[2]); if (d < far && d > far * 0.35) { n++; break; } } return n; };
+	const skin = all.map((q) => [near(q), q]).sort((a, b) => b[0] - a[0])[0]?.[1]; if (!skin) return { rows: [], made: [], why: { blink: 'There is no skin round the eyes.' } };
+	const { shapes, why } = makeFace({ skin, parts: all.filter((q) => q !== skin), clicks }), rows = new Map();
+	const put = (q, name, s) => { const back = new THREE.Matrix3().setFromMatrix4(q.m).invert(), nb = new THREE.Matrix3().setFromMatrix4(q.m).transpose(), v = new THREE.Vector3(), own = q.mesh.geometry.attributes.normal, D = new Float32Array(s.D.length), N = new Float32Array(s.D.length);
+		for (let i = 0; i < D.length; i += 3) { v.fromArray(s.D, i).applyMatrix3(back).toArray(D, i); if (!own || (!s.N[i] && !s.N[i + 1] && !s.N[i + 2])) continue; v.set(q.N[i] + s.N[i], q.N[i + 1] + s.N[i + 1], q.N[i + 2] + s.N[i + 2]).applyMatrix3(nb).normalize(); const k = i / 3; N[i] = v.x - own.getX(k); N[i + 1] = v.y - own.getY(k); N[i + 2] = v.z - own.getZ(k); }
+		(rows.get(q.name) ?? rows.set(q.name, { mesh: q.name, shapes: [] }).get(q.name)).shapes.push({ name, position: D, ...(own ? { normal: N } : {}) }); };
+	for (const [name, s] of Object.entries(shapes)) { put(skin, name, s.skin); const moved = Object.entries(s.parts).map(([n, t]) => [all.find((q) => q.name === n && q !== skin), t]).sort((a, b) => b[1].D.length - a[1].D.length).slice(0, 3); for (const [q, t] of moved) put(q, name, t); }
+	return { rows: [...rows.values()], made: Object.keys(shapes).filter((n) => n !== 'blinkMid'), why };
+}

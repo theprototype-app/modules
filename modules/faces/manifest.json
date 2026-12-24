@@ -1,0 +1,9 @@
+{
+	"id": "faces",
+	"name": "Faces",
+	"version": "1.0.0",
+	"format": 1,
+	"description": "A blink and a snarl for the model you selected, from a few clicks on its head.",
+	"entry": "module.js",
+	"files": ["module.js"]
+}
