@@ -274,10 +274,10 @@ function eyes(X, N, EYE, R, I) {
     const a = 55e-5 * k * ss(0.2, 0.7, y) * ss(1.15, 1.35, l) * (1 - ss(2, 2.5, l)) * Math.sin((l - 1.2) * 15);
     return e.w.map((v) => v * a);
   };
-  const BINS = 25, place = (a) => (a + 1.2) / 2.4 * (BINS - 1), OPEN = EF.map((e) => {
+  const BINS = 33, place = (a) => (a + 1.2) / 2.4 * (BINS - 1), OPEN = EF.map((e) => {
     const seen = Array.from({ length: BINS }, () => []), add = (p) => {
       const d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d);
-      if (l > R * 2.4 || l < R * 0.8) return;
+      if (l > R * 2.4 || l < R) return;
       const z = dot(d, e.w);
       if (z < R * 0.05) return;
       const b = Math.round(place(dot(d, e.u) / R));
@@ -298,7 +298,7 @@ function eyes(X, N, EYE, R, I) {
       return g;
     });
     let m = -1;
-    for (let i = 6; i < BINS - 6; i++) if (gap[i][1] - gap[i][0] > 0.2 && (m < 0 || gap[i][1] - gap[i][0] > gap[m][1] - gap[m][0])) m = i;
+    for (let i = 8; i < BINS - 8; i++) if (gap[i][1] - gap[i][0] > 0.2 && (m < 0 || gap[i][1] - gap[i][0] > gap[m][1] - gap[m][0])) m = i;
     if (m < 0) return null;
     const on = (i, j) => gap[i][1] - gap[i][0] > 0.05 && gap[i][0] < gap[j][1] && gap[i][1] > gap[j][0];
     let lo = m, hi = m;
@@ -306,14 +306,29 @@ function eyes(X, N, EYE, R, I) {
     while (hi < BINS - 1 && on(hi + 1, hi)) hi++;
     if (hi - lo < 4) return null;
     const end = (i) => (gap[i][0] + gap[i][1]) / 2, raw = gap.map((g, i) => i < lo ? [end(lo), end(lo)] : i > hi ? [end(hi), end(hi)] : g), soft = (L) => L.map((g, i) => [0, 1].map((k) => (L[Math.max(0, i - 1)][k] + 2 * g[k] + L[Math.min(BINS - 1, i + 1)][k]) / 4));
-    return soft(raw).map((g, i) => [Math.min(g[0], raw[i][0]), Math.max(g[1], raw[i][1])]);
+    const O = soft(raw).map((g, i) => [Math.min(g[0], raw[i][0]), Math.max(g[1], raw[i][1])]);
+    const wide = (L, s2) => L.map((_, i) => {
+      let v = 0, w = 0;
+      for (let k = -5; k <= 5; k++) {
+        const c = Math.exp(-(k * k) / s2);
+        v += c * L[Math.max(0, Math.min(BINS - 1, i + k))];
+        w += c;
+      }
+      return v / w;
+    });
+    const line = wide(O.map(([a, b]) => a + (b - a) * 0.3), 5), steep = O.map((g, i) => Math.max(...[-1, 1].flatMap((k) => O[i + k] ? [Math.abs(O[i + k][0] - g[0]), Math.abs(O[i + k][1] - g[1])] : [0]))), lap = wide(steep, 3).map((v, i) => Math.min(0.28, 0.09 + 0.7 * v) * (1 - ss(1, 4, Math.max(lo - i, i - hi))));
+    const go = O.map(([a, b], i) => [Math.max(0, line[i] + lap[i] - a), Math.min(0, line[i] - lap[i] - b)]);
+    const [e0, e1] = [0, 1].map((q) => wide(go.map((g) => g[q]), 6)), even = e0.map((v, i) => [v, e1[i]]);
+    return { O, go, even };
   });
   const lidShut = (p, k) => {
     const n = p[2] > 0 ? 1 : 0, e = EF[n], O = OPEN[n], d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d), x = dot(d, e.u), y = dot(d, e.v), z = dot(d, e.w);
     if (l > R * 2.8 || z < -R * 0.3) return [0, 0, 0];
-    const b = Math.max(0, Math.min(BINS - 1.001, place(x / R))), i = Math.floor(b), f = b - i, [lo, up] = [0, 1].map((q) => O[i][q] * (1 - f) + O[i + 1][q] * f), line = lo + (up - lo) * 0.22, el = Math.atan2(y, Math.max(z, 1e-5)), high = el > (lo + up) / 2, edge = high ? up : lo, go = line + (high ? -0.05 : 0.05) * Math.min(1, (up - lo) * 8) - edge;
-    const t = Math.min(1, Math.max(0, high ? el - edge : edge - el) / Math.max(0.3, 0.95 * Math.abs(go))), pull = (1 - t) ** 2 * (1 + 2 * t) * (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), to = el + go * pull * k, rad = Math.hypot(y, z), ball2 = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x)), far = ss(0, 0.07, Math.abs(go) * pull * k), r2 = Math.max(rad + (Math.min(rad, Math.max(ball2, R * 0.5) * 1.1) - rad) * pull * far, ball2 * far);
-    return [0, 1, 2].map((q) => e.v[q] * (r2 * Math.sin(to) - y) + e.w[q] * (r2 * Math.cos(to) - z));
+    const b = Math.max(0, Math.min(BINS - 1.001, place(x / R))), i = Math.floor(b), f = b - i, at = (L, q2) => L[i][q2] * (1 - f) + L[i + 1][q2] * f, lo = at(O.O, 0), up = at(O.O, 1), el = Math.atan2(y, Math.max(z, 1e-5)), high = el > (lo + up) / 2, q = high ? 1 : 0, edge = high ? up : lo, off = high ? el - edge : edge - el;
+    const m = ss(0, 0.6, off), even = at(O.even, q), go = at(O.go, q) * (1 - m) + even * m, t = Math.min(1, Math.max(0, off) / Math.max(0.3, 1.3 * Math.abs(go))), fade = (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), pull = (1 - t) ** 1.25 * fade;
+    const to = el + (go + (off < 0 ? (high ? 0.7 : -0.7) * -off : 0)) * pull * k, rad = Math.hypot(y, z), ball2 = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x));
+    const far = Math.max(ss(0, 0.07, Math.abs(go) * pull * k), ss(0, 0.1, Math.abs(even)) * ss(0.3, 0.7, pull) * k), r2 = Math.max(rad + (Math.min(rad, Math.max(ball2, R * 0.5) * 1.1) - rad) * pull * far, ball2 * far);
+    return [0, 1, 2].map((a) => e.v[a] * (r2 * Math.sin(to) - y) + e.w[a] * (r2 * Math.cos(to) - z));
   };
   const blinkAt = (p, k) => {
     if (OPEN[p[2] > 0 ? 1 : 0]) {
@@ -324,10 +339,11 @@ function eyes(X, N, EYE, R, I) {
     const o = outside(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0)));
     return o.map((v, r) => v - p[r]);
   };
-  return { ER, brow, outside, lidSkin, blinkAt: (p, k) => EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null };
+  const squint = (p) => OPEN[p[2] > 0 ? 1 : 0] ? lidShut(p, 0.3) : lidSkin(p, 0.07, 0.12, 0.6);
+  return { ER, brow, outside, lidSkin, squint, blinkAt: (p, k) => EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null };
 }
-function muzzle(C, E, EYE, R) {
-  const { SEAM: S0, line } = C, { ER, brow, outside, lidSkin } = E, JAWP = [0.4, 0.4465], OPEN = 0.045;
+function muzzle(C, E, EYE, R, grain) {
+  const { SEAM: S0, line } = C, { ER, brow, outside, lidSkin, squint } = E, JAWP = [0.4, 0.4465], OPEN = 4e-3;
   const jawMove = (p, k) => {
     const c = Math.cos(-OPEN * k), s = Math.sin(-OPEN * k), x = p[0] - JAWP[0], y = p[1] - JAWP[1];
     return [x * c - y * s - x, x * s + y * c - y, 0];
@@ -346,27 +362,30 @@ function muzzle(C, E, EYE, R) {
     }
     return SEAM.at(-1)[1];
   };
-  const LIFT = [[0.425, 0], [0.44, 0], [0.455, 12e-4], [0.47, 66e-4], [0.486, 0.0138], [0.499, 0.0132], [0.51, 0.0128], [0.522, 0.0128]];
+  const LIFT = [[0.425, 0], [0.44, 0], [0.458, 4e-4], [0.474, 66e-4], [0.488, 0.0138], [0.499, 0.0132], [0.51, 0.0128], [0.522, 0.0128]];
   const mid = (z) => 0.94 + 0.06 * ss(2e-3, 0.014, Math.abs(z));
   const lipSide = (p) => {
-    const h = Math.max(0, p[1] - lipY(p[0])), a = curve(LIFT, TI(p[0])) * mid(p[2]), k = (1 - ss(0, 0.036, h)) * ss(0.4, 0.43, p[0]), s = Math.sign(p[2]) * ss(0, 0.01, Math.abs(p[2]));
+    const h = Math.max(0, p[1] - lipY(p[0])), a = 0.46 * curve(LIFT, TI(p[0])) * mid(p[2]), k = (1 - ss(0, 0.036, h)) * ss(0.4, 0.43, p[0]), s = Math.sign(p[2]) * ss(0, 0.01, Math.abs(p[2]));
     const roll2 = Math.exp(-(((h - 0.017) / 8e-3) ** 2));
     return [26e-4 * roll2 * ss(0.46, 0.485, p[0]) - 8e-4 * k, a * k, ss(0.4, 0.43, p[0]) * s * (1e-3 * (1 - ss(0, 0.012, h)) + 36e-4 * roll2 * ss(0, 0.0132, a))];
   };
-  const nose = (p) => ss(0.4415, 0.445, p[1]) * ss(0.512, 0.52, p[0]) * (1 - ss(0.02, 0.026, Math.abs(p[2])));
+  const nose = (p) => {
+    const h = p[1] - lipY(p[0]);
+    return Math.max(ss(0.4415, 0.445, p[1]) * ss(0.512, 0.52, p[0]), ss(9e-3, 0.015, h) * ss(0.514, 0.522, TI(p[0]))) * (1 - ss(0.02, 0.026, Math.abs(p[2])));
+  };
   const lipLift = (p) => {
-    const n = 1 - nose(p);
-    return lipFront(p).map((v) => v * n);
+    const k = nose(p), pad = [-12e-4, 36e-4, 0];
+    return lipFront(p).map((v, r) => v * (1 - k) + pad[r] * k);
   };
   const lipFront = (p) => {
-    const s = lipSide(p), w = ss(0.496, 0.509, p[0]), h = p[1] - 0.414;
+    const s = lipSide(p), w = ss(0.496, 0.509, TI(p[0])), h = p[1] - lipY(p[0]);
     if (!w || h < -4e-3) return s;
-    const up = 0.0126 * (0.86 + 0.14 * ss(2e-3, 0.012, Math.abs(p[2]))) * (1 - ss(0, 0.0265, h)), back = 0.7 * Math.max(0, p[0] - 0.51) * (1 - ss(2e-3, 0.026, h)), pad = 4e-4 * Math.exp(-(((p[0] - 0.513) / 0.01) ** 2) - ((p[1] - 0.441) / 7e-3) ** 2) * ss(8e-3, 0.016, Math.abs(p[2]));
+    const up = 3e-3 * (0.86 + 0.14 * ss(2e-3, 0.012, Math.abs(p[2]))) * (1 - ss(0, 0.0265, h)), back = 0.7 * Math.max(0, p[0] - T(0.51)) * (1 - ss(2e-3, 0.026, h)), pad = 4e-4 * Math.exp(-(((p[0] - 0.513) / 0.01) ** 2) - ((p[1] - 0.441) / 7e-3) ** 2) * ss(8e-3, 0.016, Math.abs(p[2]));
     return [s[0] * (1 - w) - back * w, s[1] * (1 - w) + up * w, s[2] * (1 - 0.7 * w) + Math.sign(p[2]) * pad];
   };
   const corner = (p) => {
     const k = Math.exp(-(((p[0] - T(0.43)) / (0.017 * TK)) ** 2) - ((p[1] - lipY(T(0.43)) - 15e-4) / 0.012) ** 2) * ss(0.35, 0.65, Math.abs(p[2]) / line[0][1]);
-    return [0.0105 * TS * k, -72e-4 * TS * k, Math.sign(p[2]) * 16e-4 * k];
+    return [3e-3 * TS * k, -5e-3 * TS * k, 0];
   };
   const lineX = (z) => {
     for (let k = line.length - 1; k > 0; k--) if (z <= line[k - 1][1]) {
@@ -376,22 +395,27 @@ function muzzle(C, E, EYE, R) {
     return 1;
   };
   const roll = (p, j) => {
-    const k = j * ss(0.486, 0.502, p[0]) * ss(0.401, 0.4125, p[1]), c = ss(6e-3, 0.014, Math.abs(p[2]));
+    const k = j * ss(0.486, 0.502, TI(p[0])) * ss(-0.013, -15e-4, p[1] - lipY(p[0])), c = ss(6e-3, 0.014, Math.abs(p[2]));
     const over = j * ss(0.4085, 0.4125, p[1]) * Math.max(0, p[0] - lineX(Math.abs(p[2])) - 3e-4) * (p[0] > 0.49 ? 1 : 0);
     return [-(24e-4 + 3e-3 * c) * k - over, -1e-3 * k, -Math.sign(p[2]) * 2e-3 * c * k];
   };
   const CR = [[0.498, 0.4445, 2.6, 0.05, 4e-3, 8e-3], [0.5015, 0.4545, 2.79, 0.06, 5e-3, 94e-4], [0.496, 0.4655, 2.9, 0.044, 36e-4, 72e-4]];
   const BR = [[0.495, 13e-4, 24e-4], [0.4878, 2e-3, 27e-4], [0.4798, 22e-4, 28e-4], [0.4715, 18e-4, 26e-4], [0.464, 13e-4, 24e-4]];
+  const fine = (w) => 1 - ss(0.5, 1.1, grain / w);
   const crease = (p, n) => {
     let g = 0;
-    for (const [x, y, a, L, d, w] of CR) {
+    for (const [x, y, a, L, d0, w] of CR) {
+      const d = 1.35 * d0 * fine(w);
+      if (!d) continue;
       const dx = p[0] - x, dy = p[1] - y, s = (dx * Math.cos(a) + dy * Math.sin(a)) / L, v = dx * Math.sin(a) - dy * Math.cos(a) - 35e-4 * s * s;
       if (s < -0.15 || s > 1.05) continue;
       const on = ss(-0.15, 0.3, s) * (1 - ss(0.5, 1.05, s)), t = v / w;
       g += on * d * (0.8 * Math.exp(-((t - 0.55) ** 2) / 0.13) + 0.5 * Math.exp(-((t + 0.55) ** 2) / 0.12) - 0.75 * Math.exp(-(t ** 2) / 0.12));
     }
     const top = ss(0.25, 0.75, n[1]), q = p[0] + 0.55 * Math.abs(p[2]);
-    for (const [x, d, w] of BR) {
+    for (const [x, d0, w] of BR) {
+      const d = d0 * fine(w);
+      if (!d) continue;
       const t = (q - x) / w;
       g += top * d * (0.8 * Math.exp(-((t - 1.1) ** 2) / 0.7) + 0.5 * Math.exp(-((t + 1.2) ** 2) / 0.6) - 0.6 * Math.exp(-(t ** 2) / 0.6));
     }
@@ -399,7 +423,7 @@ function muzzle(C, E, EYE, R) {
   };
   const skinSnarl = (p, j, n) => {
     const u = 1 - j;
-    const l = lipLift(p), sl = lidSkin(p, 0.07, 0.12, 0.6), ey = EYE[p[2] > 0 ? 1 : 0], by = 0.15 + 0.95 * ss(R * 1, R * 1.75, Math.hypot(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2])), c0 = corner(p), rl = roll(p, j), b = brow(p).map((v, r) => v * by + sl[r]), jm = jawMove(p, 1);
+    const l = lipLift(p), sl = squint(p), ey = EYE[p[2] > 0 ? 1 : 0], by = 0.15 + 0.95 * ss(R * 1, R * 1.75, Math.hypot(p[0] - ey[0], p[1] - ey[1], p[2] - ey[2])), c0 = corner(p), rl = roll(p, j), b = brow(p).map((v, r) => v * by * 1.3 + sl[r]), jm = jawMove(p, 1);
     const h = p[1] - lipY(p[0]);
     const g = n ? crease(p, n) * ss(0.01, 0.02, h) * ss(0.518, 0.5, p[0]) : 0;
     const inLip = h > -4e-3 ? 1 : 0;
@@ -434,6 +458,15 @@ function calm(X, I, EYE, R, q, b) {
   for (let i = 0; i < n; i++) o.set(nrm([0, 1, 2].map((r) => b[3 * i + r] + 0.6 * d[3 * w[i] + r])), 3 * i);
   return o;
 }
+var grainOf = (X, I) => {
+  const L = [];
+  for (let t = 0; t < I.length; t += 3) {
+    const a = 3 * I[t], b = 3 * I[t + 1];
+    if (X[a] > 0.45 && X[a] < 0.51 && X[a + 1] > 0.445 && X[a + 1] < 0.5 && Math.abs(X[a + 2]) < 0.04) L.push(Math.hypot(X[a] - X[b], X[a + 1] - X[b + 1], X[a + 2] - X[b + 2]));
+  }
+  L.sort((a, b) => a - b);
+  return L.length ? L[L.length >> 1] : 1;
+};
 function earsBack(X, ears) {
   const EB = [0, 1].map((e) => {
     let c = [0, 0, 0], w = 0;
@@ -514,7 +547,7 @@ function makeFace({ skin, parts = [], clicks }) {
     why.snarl = "The cut of the mouth is too rough to follow.";
     return { shapes, why };
   }
-  const M = muzzle(C, E, EYE, R), back = skin.ears ? earsBack(X, skin.ears) : () => null, near = (p) => p[0] > 0.39 && p[1] > 0.38 && p[1] < 0.53 && Math.abs(p[2]) < 0.075;
+  const M = muzzle(C, E, EYE, R, grainOf(X, skin.I)), back = skin.ears ? earsBack(X, skin.ears) : () => null, near = (p) => p[0] > 0.39 && p[1] > 0.38 && p[1] < 0.53 && Math.abs(p[2]) < 0.075;
   const D = each(X, (p, i) => back(p, i) ?? (near(p) || jaw[i] > 0 ? M.skinSnarl(p, jaw[i], [N[3 * i], N[3 * i + 1], N[3 * i + 2]]) : null));
   shapes.snarl = { skin: done(X, skin.I, D, wS), parts: {} };
   let loose = 2e3;
@@ -522,12 +555,13 @@ function makeFace({ skin, parts = [], clicks }) {
     if (balls.some((b) => b.mesh === part)) continue;
     const Y = lay(part.P, L.to);
     let G;
-    if (part.jaw?.some((v) => v > 0)) G = each(Y, (p, i) => part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null);
+    if (part.jaw?.some((v) => v > 0.5)) G = each(Y, (p, i) => part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null);
     else {
       const all = pieces(Y, part.I);
       if (all.length > loose) continue;
       loose -= all.length;
       G = new Float32Array(Y.length);
+      const left = [], held = [];
       for (const ids of all) {
         const root = ids.reduce((a, i) => Math.abs(Y[3 * i + 2]) < Math.abs(Y[3 * a + 2]) ? i : a);
         const [x, y, z] = Y.subarray(3 * root, 3 * root + 3);
@@ -539,7 +573,21 @@ function makeFace({ skin, parts = [], clicks }) {
             at = k;
           }
         }
-        if (at >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = D[3 * at + r];
+        if (at >= 0) {
+          held.push(...ids);
+          for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = D[3 * at + r];
+        } else left.push(ids);
+      }
+      if (left.length * held.length < 2e6) for (const ids of left) {
+        let far = 0.012 ** 2, at = -1;
+        for (const i of [ids[0], ids[ids.length >> 1], ids.at(-1)]) for (const k of held) {
+          const l = (Y[3 * i] - Y[3 * k]) ** 2 + (Y[3 * i + 1] - Y[3 * k + 1]) ** 2 + (Y[3 * i + 2] - Y[3 * k + 2]) ** 2;
+          if (l < far) {
+            far = l;
+            at = k;
+          }
+        }
+        if (at >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = G[3 * at + r];
       }
     }
     if (G.some((v) => Math.abs(v) > 1e-6)) shapes.snarl.parts[part.name] = done(Y, part.I, G, weld(Y));
