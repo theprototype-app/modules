@@ -26,21 +26,31 @@ function eyes(X, N, EYE, R, I) {
 	const cheek = (p) => { const e = EYE[p[2] > 0 ? 1 : 0]; return 0.0032 * Math.exp(-((p[0] - e[0]) ** 2 + (p[1] - e[1] + 0.014 * ER) ** 2 + (p[2] - e[2]) ** 2) / (2 * 0.007 ** 2)); };
 	const lidFolds = (p, k) => { const e = EF[p[2] > 0 ? 1 : 0], d = p.map((x, r) => x - e.c[r]), l = Math.hypot(...d) / R, y = dot(d, e.v) / R; const a = 0.00055 * k * ss(0.2, 0.7, y) * ss(1.15, 1.35, l) * (1 - ss(2.0, 2.5, l)) * Math.sin((l - 1.2) * 15); return e.w.map((v) => v * a); };
 	// the opening of THIS eye, measured: along the eye (a = sideways, in radii) the edge of the upper and of the lower lid, as angles over the ball
-	const BINS = 25, place = (a) => ((a + 1.2) / 2.4) * (BINS - 1), OPEN = EF.map((e) => {
-		const seen = Array.from({ length: BINS }, () => []), add = (p) => { const d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d); if (l > R * 2.4 || l < R * 0.8) return; const z = dot(d, e.w); if (z < R * 0.05) return; const b = Math.round(place(dot(d, e.u) / R)); if (b >= 0 && b < BINS) seen[b].push(Math.atan2(dot(d, e.v), z)); };
+	const BINS = 33, place = (a) => ((a + 1.2) / 2.4) * (BINS - 1), OPEN = EF.map((e) => {
+		const seen = Array.from({ length: BINS }, () => []), add = (p) => { const d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d); if (l > R * 2.4 || l < R) return; /* skin inside the ball covers nothing: the ball shows there */ const z = dot(d, e.w); if (z < R * 0.05) return; const b = Math.round(place(dot(d, e.u) / R)); if (b >= 0 && b < BINS) seen[b].push(Math.atan2(dot(d, e.v), z)); };
 		for (let t = 0; t < I.length; t += 3) { const T = [0, 1, 2].map((k) => { const i = 3 * I[t + k]; return [X[i], X[i + 1], X[i + 2]]; }); if (Math.hypot(...T[0].map((v, r) => v - e.c[r])) > R * 3.2) continue; for (let i = 0; i <= 6; i++) for (let k = 0; k <= 6 - i; k++) add([0, 1, 2].map((r) => (T[0][r] * i + T[1][r] * k + T[2][r] * (6 - i - k)) / 6)); }
 		// the widest gap in the skin is the opening; it has to go on from the middle of the eye to both sides
 		const gap = seen.map((L) => { L.sort((a, b) => a - b); let g = [0, 0]; for (let i = 1; i < L.length; i++) if (L[i] - L[i - 1] > g[1] - g[0] && L[i] > -0.9 && L[i - 1] < 0.9) g = [L[i - 1], L[i]]; return g; });
-		let m = -1; for (let i = 6; i < BINS - 6; i++) if (gap[i][1] - gap[i][0] > 0.2 && (m < 0 || gap[i][1] - gap[i][0] > gap[m][1] - gap[m][0])) m = i; if (m < 0) return null;
+		let m = -1; for (let i = 8; i < BINS - 8; i++) if (gap[i][1] - gap[i][0] > 0.2 && (m < 0 || gap[i][1] - gap[i][0] > gap[m][1] - gap[m][0])) m = i; if (m < 0) return null;
 		const on = (i, j) => gap[i][1] - gap[i][0] > 0.05 && gap[i][0] < gap[j][1] && gap[i][1] > gap[j][0]; let lo = m, hi = m; while (lo > 0 && on(lo - 1, lo)) lo--; while (hi < BINS - 1 && on(hi + 1, hi)) hi++; if (hi - lo < 4) return null;
 		const end = (i) => (gap[i][0] + gap[i][1]) / 2, raw = gap.map((g, i) => (i < lo ? [end(lo), end(lo)] : i > hi ? [end(hi), end(hi)] : g)), soft = (L) => L.map((g, i) => [0, 1].map((k) => (L[Math.max(0, i - 1)][k] + 2 * g[k] + L[Math.min(BINS - 1, i + 1)][k]) / 4));
-		return soft(raw).map((g, i) => [Math.min(g[0], raw[i][0]), Math.max(g[1], raw[i][1])]); // never less than what is open
+		const O = soft(raw).map((g, i) => [Math.min(g[0], raw[i][0]), Math.max(g[1], raw[i][1])]); // never less than what is open
+		// how far each lid's edge goes, and the same evened out along the eye: the skin away from the edge follows that one, so the ends of the lid keep no kink
+		const wide = (L, s2) => L.map((_, i) => { let v = 0, w = 0; for (let k = -5; k <= 5; k++) { const c = Math.exp(-(k * k) / s2); v += c * L[Math.max(0, Math.min(BINS - 1, i + k))]; w += c; } return v / w; });
+		// both lids go to ONE smooth line and a little past it: the corners of an eye are steep, there the lids need the overlap most
+		const line = wide(O.map(([a, b]) => a + (b - a) * 0.3), 5), steep = O.map((g, i) => Math.max(...[-1, 1].flatMap((k) => (O[i + k] ? [Math.abs(O[i + k][0] - g[0]), Math.abs(O[i + k][1] - g[1])] : [0])))), lap = wide(steep, 3).map((v, i) => Math.min(0.28, 0.09 + 0.7 * v) * (1 - ss(1, 4, Math.max(lo - i, i - hi))));
+		const go = O.map(([a, b], i) => [Math.max(0, line[i] + lap[i] - a), Math.min(0, line[i] - lap[i] - b)]);
+		const [e0, e1] = [0, 1].map((q) => wide(go.map((g) => g[q]), 6)), even = e0.map((v, i) => [v, e1[i]]);
+		return { O, go, even };
 	});
 	/** the lids close: both edges go to one line, the skin next to them stretches after them, the brow stays */
 	const lidShut = (p, k) => { const n = p[2] > 0 ? 1 : 0, e = EF[n], O = OPEN[n], d = p.map((v, r) => v - e.c[r]), l = Math.hypot(...d), x = dot(d, e.u), y = dot(d, e.v), z = dot(d, e.w); if (l > R * 2.8 || z < -R * 0.3) return [0, 0, 0];
-		const b = Math.max(0, Math.min(BINS - 1.001, place(x / R))), i = Math.floor(b), f = b - i, [lo, up] = [0, 1].map((q) => O[i][q] * (1 - f) + O[i + 1][q] * f), line = lo + (up - lo) * 0.22, el = Math.atan2(y, Math.max(z, 1e-5)), high = el > (lo + up) / 2, edge = high ? up : lo, go = line + (high ? -0.05 : 0.05) * Math.min(1, (up - lo) * 8) - edge;
-		const t = Math.min(1, Math.max(0, high ? el - edge : edge - el) / Math.max(0.3, 0.95 * Math.abs(go))), pull = (1 - t) ** 2 * (1 + 2 * t) * (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), to = el + go * pull * k, rad = Math.hypot(y, z), ball = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x)), far = ss(0, 0.07, Math.abs(go) * pull * k), r2 = Math.max(rad + (Math.min(rad, Math.max(ball, R * 0.5) * 1.1) - rad) * pull * far, ball * far);
-		return [0, 1, 2].map((q) => e.v[q] * (r2 * Math.sin(to) - y) + e.w[q] * (r2 * Math.cos(to) - z)); };
+		const b = Math.max(0, Math.min(BINS - 1.001, place(x / R))), i = Math.floor(b), f = b - i, at = (L, q) => L[i][q] * (1 - f) + L[i + 1][q] * f, lo = at(O.O, 0), up = at(O.O, 1), el = Math.atan2(y, Math.max(z, 1e-5)), high = el > (lo + up) / 2, q = high ? 1 : 0, edge = high ? up : lo, off = high ? el - edge : edge - el;
+		const m = ss(0, 0.6, off), even = at(O.even, q), go = at(O.go, q) * (1 - m) + even * m, t = Math.min(1, Math.max(0, off) / Math.max(0.3, 1.3 * Math.abs(go))), fade = (1 - ss(R * 2, R * 2.8, l)) * ss(-R * 0.3, R * 0.1, z), pull = (1 - t) ** 1.25 * fade;
+		// skin that starts inside the opening ends just past the line, not far behind the other lid
+		const to = el + (go + (off < 0 ? (high ? 0.7 : -0.7) * -off : 0)) * pull * k, rad = Math.hypot(y, z), ball = Math.sqrt(Math.max(0, (R * (high ? 1.075 : 1.05)) ** 2 - x * x));
+		const far = Math.max(ss(0, 0.07, Math.abs(go) * pull * k), ss(0, 0.1, Math.abs(even)) * ss(0.3, 0.7, pull) * k), r2 = Math.max(rad + (Math.min(rad, Math.max(ball, R * 0.5) * 1.1) - rad) * pull * far, ball * far);
+		return [0, 1, 2].map((a) => e.v[a] * (r2 * Math.sin(to) - y) + e.w[a] * (r2 * Math.cos(to) - z)); };
 	const blinkAt = (p, k) => { if (OPEN[p[2] > 0 ? 1 : 0]) { const m = lidShut(p, k); return m; /* it lifts the skin onto the ball itself: at the corners the edge starts a little inside */ } const b = brow(p), s = lidSkin(p, k, k).map((v, r) => v + lidFolds(p, k)[r]); const o = outside(p, b.map((v, r) => p[r] + v * 0.5 * k + s[r] + (r === 1 ? cheek(p) * k : 0))); return o.map((v, r) => v - p[r]); };
 	return { ER, brow, outside, lidSkin, blinkAt: (p, k) => (EYE.some((e) => len(sub(p, e)) < 6 * R) ? blinkAt(p, k) : null) };
 }
