@@ -9,15 +9,20 @@ const G = 145, SPAN = 1.9, STEP = (2 * SPAN) / (G - 1), SKIN = 1.05, BINS = 31, 
 /** a flat map of the directions round `m` (stereographic: arcs stay arcs) */
 const flat = (m, ex, ey) => ({ m, to: (d) => { const f = 2 / (1 + dot(d, m)); return [dot(d, ex) * f, dot(d, ey) * f]; }, back: ([x, y]) => { const q = x * x + y * y; return m.map((v, r) => (v * (4 - q) + 4 * (x * ex[r] + y * ey[r])) / (4 + q)); } });
 
-/** how far out the skin stands (in ball radii) in each direction; 0 = the ball shows there */
+// what one map may cost: real heads take about 0.2 million steps and 6 layers of skin in one place
+const STEPS = 3e6, LAYERS = 64;
+
+/** how far out the skin stands (in ball radii) in each direction; 0 = the ball shows there. null = more work than any real eye needs */
 function survey(F, near, c, R) {
-	const H = new Float32Array(G * G), hits = [];
+	const H = new Float32Array(G * G), hits = []; let left = STEPS;
 	for (const T of near) {
 		const V = T.map((p) => p.map((v, r) => (v - c[r]) / R)), D = V.map(nrm); if (D.some((d) => dot(d, F.m) < -0.3)) continue;
 		const Q = D.map(F.to), n = cross(sub(V[1], V[0]), sub(V[2], V[0])), k = dot(n, V[0]), box = [0, 1].map((r) => [Math.min(...Q.map((q) => q[r])), Math.max(...Q.map((q) => q[r]))].map((v) => (v + SPAN) / STEP));
-		for (let y = Math.max(0, Math.floor(box[1][0]) - 1); y <= Math.min(G - 1, Math.ceil(box[1][1]) + 1); y++) for (let x = Math.max(0, Math.floor(box[0][0]) - 1); x <= Math.min(G - 1, Math.ceil(box[0][1]) + 1); x++) {
+		const [x0, x1, y0, y1] = [Math.max(0, Math.floor(box[0][0]) - 1), Math.min(G - 1, Math.ceil(box[0][1]) + 1), Math.max(0, Math.floor(box[1][0]) - 1), Math.min(G - 1, Math.ceil(box[1][1]) + 1)];
+		left -= 1 + Math.max(0, x1 - x0 + 1) * Math.max(0, y1 - y0 + 1); if (!(left > 0)) return null;
+		for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
 			const d = F.back([x * STEP - SPAN, y * STEP - SPAN]), w = dot(n, d); if (Math.abs(w) < 1e-12) continue; const l = k / w; if (l < 1 || l > 3) continue;
-			const p = d.map((v) => v * l), side = [0, 1, 2].map((i) => dot(n, cross(sub(V[(i + 1) % 3], V[i]), sub(p, V[i])))), e = -1e-6 * dot(n, n); if (side.every((v) => v >= e)) (hits[y * G + x] ??= []).push(l);
+			const p = d.map((v) => v * l), side = [0, 1, 2].map((i) => dot(n, cross(sub(V[(i + 1) % 3], V[i]), sub(p, V[i])))), e = -1e-6 * dot(n, n); if (!side.every((v) => v >= e)) continue; const L = (hits[y * G + x] ??= []); if (L.length === LAYERS) return null; L.push(l);
 		}
 	}
 	hits.forEach((L, i) => { H[i] = Math.min(...L); }); H.hits = hits;
@@ -43,11 +48,11 @@ function outside(H, O) {
 export function lids(X, I, c, R, w) {
 	const P = (i) => [X[3 * i], X[3 * i + 1], X[3 * i + 2]], near = []; for (let t = 0; t < I.length; t += 3) { const T = [P(I[t]), P(I[t + 1]), P(I[t + 2])]; if (T.some((p) => len(sub(p, c)) < R * 3.2)) near.push(T); }
 	const frame = (m, side) => { const ex = nrm(sub(side, m.map((v) => v * dot(side, m)))), ey = cross(m, ex); return flat(m, ey[1] < 0 ? ex.map((v) => -v) : ex, ey[1] < 0 ? ey.map((v) => -v) : ey); };
-	let F = frame(w, cross([0, 1, 0], w)), O = opening(survey(F, near, c, R)); if (!O) return null;
+	let F = frame(w, cross([0, 1, 0], w)), M = survey(F, near, c, R), O = M && opening(M); if (!O) return null;
 	// the corners: the two places of the opening that are furthest apart, sideways counts more than up and down
 	const rim = O.list.filter((i) => [i - 1, i + 1, i - G, i + G].some((j) => !O.on[j])).map((i) => [(i % G) * STEP - SPAN, Math.floor(i / G) * STEP - SPAN]);
 	let far = 0, C = null; for (const a of rim) for (const b of rim) { const l = (a[0] - b[0]) ** 2 + 0.4 * (a[1] - b[1]) ** 2; if (l > far) { far = l; C = [a, b]; } }
-	C = C.map(F.back); F = frame(nrm(C[0].map((v, r) => v + C[1][r])), sub(C[1], C[0])); let H = survey(F, near, c, R); O = opening(H); if (!O) return null;
+	C = C.map(F.back); F = frame(nrm(C[0].map((v, r) => v + C[1][r])), sub(C[1], C[0])); const H = survey(F, near, c, R); O = H && opening(H); if (!O) return null;
 	const a = Math.abs(F.to(C[0])[0]) + 0.09; // a little outside what is open, so that the lids are shut before they stop
 	const TS = ([x, y]) => [Math.log(((x + a) ** 2 + y * y + 1e-12) / ((x - a) ** 2 + y * y + 1e-12)) / 2, Math.atan2(2 * a * y, a * a - x * x - y * y)], XY = (t, s) => { const q = Math.cosh(t) + Math.cos(s) + 1e-9; return [(a * Math.sinh(t)) / q, (a * Math.sin(s)) / q]; };
 	// the edge of the upper and the lower lid along the eye

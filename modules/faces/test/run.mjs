@@ -57,7 +57,7 @@ const S2 = scene(false); S2.root.children[0].scale.setScalar(0.01); S2.root.chil
 check(R2.made.join() === 'blink' && off(R0.rows[0].shapes[0].position, R2.rows[0].shapes[0].position) < 1e-5, 'a rig with a size of its own, the eyes on no bone: the same rows ' + (R2.why.blink ?? ''));
 S1.coat.visible = false; check(meshesOf(S1.root).length === 1, 'hidden meshes are left alone');
 // a cut mouth with a jaw: the snarl, through the front door; and heads made to keep the tab busy, one after the other, each in a process of its own with a time limit
-const { spawn } = await import('node:child_process'), CASES = ['snarl', 'far point', 'long cut', 'many pieces', 'big piece', 'too many points', 'no place', 'stretched', 'no point', 'odd point', 'many parts', 'many bones', 'biggest'];
+const { spawn } = await import('node:child_process'), CASES = ['snarl', 'far point', 'long cut', 'many pieces', 'big piece', 'too many points', 'no place', 'stretched', 'no point', 'odd point', 'many parts', 'many bones', 'wide triangles', 'a pile', 'biggest'];
 const runs = []; for (const c of CASES) runs.push(await new Promise((ok) => { const p = spawn(process.execPath, [new URL('./limits.mjs', import.meta.url).pathname, c]); let out = ''; p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d)); const t = setTimeout(() => { out += 'still busy after 10 s'; p.kill('SIGKILL'); }, 10000); p.on('exit', (code) => { clearTimeout(t); ok([c, code, out]); }); }));
 for (const [c, code, out] of runs) check(code === 0, 'limits, ' + c + ': ' + out.trim().split('\n').at(-1).slice(0, 160));
 console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0);
