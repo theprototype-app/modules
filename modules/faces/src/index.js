@@ -54,7 +54,7 @@ export default {
 			const have = names().filter((n) => n !== 'blinkMid').slice(0, 16);
 			if (have.length) {
 				add('div', 'tbx-label', 'Try a face (only you see it)');
-				for (const n of have) { const row = add('label', 'tbx-row'), t = document.createElement('span'), s = document.createElement('input'); t.textContent = n; Object.assign(s, { type: 'range', min: '0', max: '1', step: '0.01', value: String(held[n] ?? 0) }); s.setAttribute('aria-label', n); s.oninput = () => show(n, +s.value); row.append(t, s); }
+				for (const n of have) { const row = add('label', 'tbx-row'), t = document.createElement('span'), s = document.createElement('input'); t.textContent = n.length > 24 ? n.slice(0, 23) + '…' : n; Object.assign(s, { type: 'range', min: '0', max: '1', step: '0.01', value: String(held[n] ?? 0) }); s.setAttribute('aria-label', n); s.oninput = () => show(n, +s.value); row.append(t, s); }
 				add('button', 'tbx-btn', 'Keep it for everyone', keep);
 				add('button', 'tbx-btn', 'Back to the kept face', () => { api.holdFace(uuid, null); forget(); draw(); });
 			}

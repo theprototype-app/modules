@@ -30,12 +30,13 @@ export function pieces(P, I) {
  * meshes = [{ P, I }]; `mesh` in the answer = the one it is in; null when there is no ball there (a painted eye).
  */
 export function eyeball(meshes, click, size) {
+	const least = (L, f) => L.reduce((a, p) => Math.min(a, f(p)), Infinity); // a loop: a big piece has more points than a call takes arguments
 	let best = null;
 	for (const m of meshes) for (const ids of pieces(m.P, m.I)) {
 		if (ids.length < 24) continue; const pts = ids.map((i) => [m.P[3 * i], m.P[3 * i + 1], m.P[3 * i + 2]]);
-		const lo = [0, 1, 2].map((r) => Math.min(...pts.map((p) => p[r]))), hi = [0, 1, 2].map((r) => Math.max(...pts.map((p) => p[r]))); if (len(sub(hi, lo)) > size * 0.5) continue;
+		const lo = [0, 1, 2].map((r) => least(pts, (p) => p[r])), hi = [0, 1, 2].map((r) => -least(pts, (p) => -p[r])); if (len(sub(hi, lo)) > size * 0.5) continue;
 		const b = ball(pts); if (!b || b.off > 0.12) continue; // a lid is round too: it has a hole under the click, and is a small cap of a ball where an eyeball is half of one or more
-		if (Math.min(...pts.map((p) => len(sub(p, click)))) > b.R * 0.5 || len([0, 1, 2].map((r) => pts.reduce((a, p) => a + p[r], 0) / pts.length - b.at[r])) > b.R * 0.68) continue;
+		if (least(pts, (p) => len(sub(p, click))) > b.R * 0.5 || len([0, 1, 2].map((r) => pts.reduce((a, p) => a + p[r], 0) / pts.length - b.at[r])) > b.R * 0.68) continue;
 		const d = Math.abs(len(sub(click, b.at)) - b.R); if (d < b.R * 0.6 && (!best || d < best.d)) best = { ...b, d, n: ids.length, mesh: m };
 	}
 	return best;
@@ -48,9 +49,9 @@ export function eyeball(meshes, click, size) {
 export function mouthLine(P, I, lip, far) {
 	const n = P.length / 3, id = new Map(), w = new Int32Array(n), first = []; for (let i = 0; i < n; i++) { const k = [0, 1, 2].map((r) => Math.round(P[3 * i + r] * 1e6)).join(); if (!id.has(k)) { id.set(k, id.size); first.push(i); } w[i] = id.get(k); }
 	const E = new Map(), m = id.size; for (let t = 0; t < I.length; t += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) { const u = Math.min(w[I[t + a]], w[I[t + b]]), v = Math.max(w[I[t + a]], w[I[t + b]]); if (u !== v) E.set(u * m + v, (E.get(u * m + v) ?? 0) + 1); }
-	const g = new Map(), f = (i) => { while (g.get(i) !== i) i = g.get(i); return i; }; for (const [k, c] of E) if (c === 1) { const u = Math.floor(k / m), v = k % m; for (const q of [u, v]) if (!g.has(q)) g.set(q, q); g.set(f(u), f(v)); }
+	const g = new Map(), f = (i) => { while (g.get(i) !== i) { const up = g.get(g.get(i)); g.set(i, up); i = up; } return i; }; for (const [k, c] of E) if (c === 1) { const u = Math.floor(k / m), v = k % m; for (const q of [u, v]) if (!g.has(q)) g.set(q, q); g.set(f(u), f(v)); }
 	const L = new Map(); for (const i of g.keys()) { const r = f(i), p = [0, 1, 2].map((q) => P[3 * first[i] + q]); (L.get(r) ?? L.set(r, []).get(r)).push(p); }
-	let best = null; for (const l of L.values()) { if (l.length < 12) continue; const d = Math.min(...l.map((p) => len(sub(p, lip)))); if (d < far && (!best || d < best.d)) best = { d, l }; } return best?.l ?? [];
+	let best = null; for (const l of L.values()) { if (l.length < 12) continue; const d = l.reduce((a, p) => Math.min(a, len(sub(p, lip))), Infinity); if (d < far && (!best || d < best.d)) best = { d, l }; } return best?.l ?? [];
 }
 
 /** the head's own axes from the marks: x = forward (level through eyes and nose), y = up, z = to one side */
@@ -74,7 +75,9 @@ export function layOn(m) {
 
 /** the mouth line as two curves in the drawn space: SEAM = height by x, line = half the outline seen from above (z falling to 0) */
 export function curves(M, step = 0.006) {
+	if (M.length > 5000) return { SEAM: [], line: [] }; // no mouth is cut that fine
 	const front = Math.max(...M.map((p) => p[0])), back = Math.min(...M.map((p) => p[0])), mean = (L, r) => L.reduce((a, p) => a + Math.abs(p[r]), 0) / L.length;
+	if (!((front - back) / step < 200)) return { SEAM: [], line: [] }; // ten times the drawn mouth, or not a number
 	const SEAM = []; for (let x = back; x <= front + 1e-9; x += step) { const L = M.filter((p) => Math.abs(p[0] - x) < step * 0.75); if (L.length) SEAM.push([x, L.reduce((a, p) => a + p[1], 0) / L.length]); }
 	// by angle round a point well behind the front, so the front of the arc is one value per step too
 	const o = front - 0.045, bins = new Map(); for (const p of M) { const a = p[0] < o ? null : Math.round(Math.atan2(Math.abs(p[2]), p[0] - o) / 0.12); const k = a === null ? 'x' + Math.round((o - p[0]) / step) : 'a' + a; (bins.get(k) ?? bins.set(k, []).get(k)).push(p); }

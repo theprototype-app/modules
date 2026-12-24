@@ -54,15 +54,16 @@ function pieces(P, I) {
   return [...o.values()];
 }
 function eyeball(meshes, click, size) {
+  const least = (L, f) => L.reduce((a, p) => Math.min(a, f(p)), Infinity);
   let best = null;
   for (const m of meshes) for (const ids of pieces(m.P, m.I)) {
     if (ids.length < 24) continue;
     const pts = ids.map((i) => [m.P[3 * i], m.P[3 * i + 1], m.P[3 * i + 2]]);
-    const lo = [0, 1, 2].map((r) => Math.min(...pts.map((p) => p[r]))), hi = [0, 1, 2].map((r) => Math.max(...pts.map((p) => p[r])));
+    const lo = [0, 1, 2].map((r) => least(pts, (p) => p[r])), hi = [0, 1, 2].map((r) => -least(pts, (p) => -p[r]));
     if (len(sub(hi, lo)) > size * 0.5) continue;
     const b = ball(pts);
     if (!b || b.off > 0.12) continue;
-    if (Math.min(...pts.map((p) => len(sub(p, click)))) > b.R * 0.5 || len([0, 1, 2].map((r) => pts.reduce((a, p) => a + p[r], 0) / pts.length - b.at[r])) > b.R * 0.68) continue;
+    if (least(pts, (p) => len(sub(p, click))) > b.R * 0.5 || len([0, 1, 2].map((r) => pts.reduce((a, p) => a + p[r], 0) / pts.length - b.at[r])) > b.R * 0.68) continue;
     const d = Math.abs(len(sub(click, b.at)) - b.R);
     if (d < b.R * 0.6 && (!best || d < best.d)) best = { ...b, d, n: ids.length, mesh: m };
   }
@@ -84,7 +85,11 @@ function mouthLine(P, I, lip, far) {
     if (u !== v) E.set(u * m + v, (E.get(u * m + v) ?? 0) + 1);
   }
   const g = /* @__PURE__ */ new Map(), f = (i) => {
-    while (g.get(i) !== i) i = g.get(i);
+    while (g.get(i) !== i) {
+      const up = g.get(g.get(i));
+      g.set(i, up);
+      i = up;
+    }
     return i;
   };
   for (const [k, c] of E) if (c === 1) {
@@ -100,7 +105,7 @@ function mouthLine(P, I, lip, far) {
   let best = null;
   for (const l of L.values()) {
     if (l.length < 12) continue;
-    const d = Math.min(...l.map((p) => len(sub(p, lip))));
+    const d = l.reduce((a, p) => Math.min(a, len(sub(p, lip))), Infinity);
     if (d < far && (!best || d < best.d)) best = { d, l };
   }
   return best?.l ?? [];
@@ -145,7 +150,9 @@ function layOn(m) {
   return { to, dir, back, backDir, s, turn: Math.atan2(im, re), miss: pairs.map(([p, t]) => Math.hypot(re * p[0] - im * p[1] + o[0] - t[0], im * p[0] + re * p[1] + o[1] - t[1])) };
 }
 function curves(M, step = 6e-3) {
+  if (M.length > 5e3) return { SEAM: [], line: [] };
   const front = Math.max(...M.map((p) => p[0])), back = Math.min(...M.map((p) => p[0])), mean = (L, r) => L.reduce((a, p) => a + Math.abs(p[r]), 0) / L.length;
+  if (!((front - back) / step < 200)) return { SEAM: [], line: [] };
   const SEAM = [];
   for (let x = back; x <= front + 1e-9; x += step) {
     const L = M.filter((p) => Math.abs(p[0] - x) < step * 0.75);
@@ -465,18 +472,23 @@ function makeFace({ skin, parts = [], clicks }) {
   const M = muzzle(C, E, EYE, R), back = skin.ears ? earsBack(X, skin.ears) : () => null, near = (p) => p[0] > 0.39 && p[1] > 0.38 && p[1] < 0.53 && Math.abs(p[2]) < 0.075;
   const D = each(X, (p, i) => back(p, i) ?? (near(p) || jaw[i] > 0 ? M.skinSnarl(p, jaw[i], [N[3 * i], N[3 * i + 1], N[3 * i + 2]]) : null));
   shapes.snarl = { skin: done(X, skin.I, D, wS), parts: {} };
+  let loose = 2e3;
   for (const part of parts) {
     if (balls.some((b) => b.mesh === part)) continue;
     const Y = lay(part.P, L.to);
     let G;
     if (part.jaw?.some((v) => v > 0)) G = each(Y, (p, i) => part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null);
     else {
+      const all = pieces(Y, part.I);
+      if (all.length > loose) continue;
+      loose -= all.length;
       G = new Float32Array(Y.length);
-      for (const ids of pieces(Y, part.I)) {
+      for (const ids of all) {
         const root = ids.reduce((a, i) => Math.abs(Y[3 * i + 2]) < Math.abs(Y[3 * a + 2]) ? i : a);
-        let far = 0.012, at = -1;
+        const [x, y, z] = Y.subarray(3 * root, 3 * root + 3);
+        let far = 0.012 ** 2, at = -1;
         for (let k = 0; k < jaw.length; k++) {
-          const l = Math.hypot(Y[3 * root] - X[3 * k], Y[3 * root + 1] - X[3 * k + 1], Y[3 * root + 2] - X[3 * k + 2]);
+          const a = x - X[3 * k], b = y - X[3 * k + 1], c = z - X[3 * k + 2], l = a * a + b * b + c * c;
           if (l < far) {
             far = l;
             at = k;
@@ -491,17 +503,11 @@ function makeFace({ skin, parts = [], clicks }) {
 }
 
 // src/model.js
-var visible = (o, root) => {
-  for (let n = o; n; n = n.parent) {
-    if (!n.visible) return false;
-    if (n === root) return true;
-  }
-  return true;
-};
+var LIMITS = { meshes: 200, bones: 2e3, points: 2e5, all: 4e5, corners: 3e6 };
 var meshesOf = (root) => {
   const L = [];
-  root.traverse((o) => {
-    if (o.isMesh && !o.isInstancedMesh && o.geometry?.attributes?.position && visible(o, root)) L.push(o);
+  root.traverseVisible((o) => {
+    if (o.isMesh && !o.isInstancedMesh && o.geometry?.attributes?.position) L.push(o);
   });
   return L;
 };
@@ -517,12 +523,12 @@ function quarterTurn(THREE, m) {
 }
 function restSpace(THREE, root) {
   root.updateWorldMatrix(true, true);
-  const inv = root.matrixWorld.clone().invert(), skinned = meshesOf(root).find((o) => o.isSkinnedMesh), bones = skinned?.skeleton.bones ?? [], first = bones[0];
+  const inv = root.matrixWorld.clone().invert(), skinned = meshesOf(root).find((o) => o.isSkinnedMesh), bones = skinned?.skeleton.bones ?? [], first = bones[0], place = new Map(bones.map((b, i) => [b, i]));
   const up = first ? quarterTurn(THREE, inv.clone().multiply(first.matrixWorld).multiply(skinned.skeleton.boneInverses[0])) : new THREE.Matrix4();
   return (mesh) => {
     if (mesh.isSkinnedMesh) return up.clone().multiply(mesh.bindMatrix);
     for (let n = mesh.parent; n && n !== root; n = n.parent) {
-      const k = bones.indexOf(n);
+      const k = place.get(n) ?? -1;
       if (k >= 0) return up.clone().multiply(skinned.skeleton.boneInverses[k].clone().invert()).multiply(n.matrixWorld.clone().invert()).multiply(mesh.matrixWorld);
     }
     return inv.clone().multiply(mesh.matrixWorld);
@@ -553,8 +559,28 @@ function weights(mesh, test) {
 }
 var JAW = (n) => /jaw|mandible/i.test(n) && !/upper/i.test(n);
 var EAR = (side) => (n) => /ear/i.test(n) && !/(beard|gear|rear|forearm|tear|bear)/i.test(n) && new RegExp(side === "l" ? "(left|[._-]l\\b|L\\b|L_?\\d)" : "(right|[._-]r\\b|R\\b|R_?\\d)").test(n);
+function tooMuch(list) {
+  let all = 0, corners = 0;
+  for (const { geometry: g, skeleton } of list) {
+    const n = g.attributes.position.count;
+    all += n;
+    corners += g.index?.count ?? n;
+    if (n > LIMITS.points || (skeleton?.bones.length ?? 0) > LIMITS.bones) all = Infinity;
+  }
+  if (list.length > LIMITS.meshes || all > LIMITS.all || corners > LIMITS.corners) return "This model is too big: at most 200,000 points in one mesh and 400,000 in all. Simplify it first.";
+  for (const { geometry: g } of list) {
+    const p = g.attributes.position;
+    for (let i = 0; i < p.count; i++) if (!(Math.abs(p.getX(i)) + Math.abs(p.getY(i)) + Math.abs(p.getZ(i)) < 1e9)) return "This model has points without a proper place.";
+    if (g.index) {
+      for (let i = 0; i < g.index.count; i++) if (!(g.index.getX(i) < p.count)) return "This model has triangles without points.";
+    }
+  }
+  return "";
+}
 function faceRows(THREE, root, clicks) {
-  const space = restSpace(THREE, root), list = meshesOf(root), all = list.map((mesh) => {
+  const list = meshesOf(root), no = tooMuch(list);
+  if (no) return { rows: [], made: [], why: { blink: no } };
+  const space = restSpace(THREE, root), all = list.map((mesh) => {
     const m = space(mesh), g = mesh.geometry, turn = new THREE.Matrix3().getNormalMatrix(m), P = g.attributes.position.clone(), N = g.attributes.normal?.clone();
     const pos = numbers(P.applyMatrix4 ? new THREE.BufferAttribute(numbers(P, 3), 3).applyMatrix4(m) : P, 3), nor = N ? numbers(new THREE.BufferAttribute(numbers(N, 3), 3).applyNormalMatrix(turn), 3) : new Float32Array(pos.length);
     const jaw = weights(mesh, JAW), ears = ["l", "r"].map((s) => weights(mesh, EAR(s)));
@@ -751,7 +777,7 @@ var index_default = {
         add("div", "tbx-label", "Try a face (only you see it)");
         for (const n of have) {
           const row = add("label", "tbx-row"), t = document.createElement("span"), s = document.createElement("input");
-          t.textContent = n;
+          t.textContent = n.length > 24 ? n.slice(0, 23) + "\u2026" : n;
           Object.assign(s, { type: "range", min: "0", max: "1", step: "0.01", value: String(held[n] ?? 0) });
           s.setAttribute("aria-label", n);
           s.oninput = () => show(n, +s.value);

@@ -1,8 +1,9 @@
 // Between a model in the scene and the maths: every mesh in ONE upright space, at rest, whatever pose it is in now; and the moves back.
 import { makeFace } from './shapes.js';
 
-const visible = (o, root) => { for (let n = o; n; n = n.parent) { if (!n.visible) return false; if (n === root) return true; } return true; };
-export const meshesOf = (root) => { const L = []; root.traverse((o) => { if (o.isMesh && !o.isInstancedMesh && o.geometry?.attributes?.position && visible(o, root)) L.push(o); }); return L; };
+/** what is worked on at all: a model can come from anybody, and the work goes with its size */
+export const LIMITS = { meshes: 200, bones: 2000, points: 200000, all: 400000, corners: 3000000 };
+export const meshesOf = (root) => { const L = []; root.traverseVisible((o) => { if (o.isMesh && !o.isInstancedMesh && o.geometry?.attributes?.position) L.push(o); }); return L; };
 
 /** a turn made of whole quarter turns: how a rig lies in its file (z up), without the pose it is in */
 function quarterTurn(THREE, m) {
@@ -14,11 +15,11 @@ function quarterTurn(THREE, m) {
 /** mesh -> the matrix that takes its own points to the common space */
 export function restSpace(THREE, root) {
 	root.updateWorldMatrix(true, true);
-	const inv = root.matrixWorld.clone().invert(), skinned = meshesOf(root).find((o) => o.isSkinnedMesh), bones = skinned?.skeleton.bones ?? [], first = bones[0];
+	const inv = root.matrixWorld.clone().invert(), skinned = meshesOf(root).find((o) => o.isSkinnedMesh), bones = skinned?.skeleton.bones ?? [], first = bones[0], place = new Map(bones.map((b, i) => [b, i]));
 	const up = first ? quarterTurn(THREE, inv.clone().multiply(first.matrixWorld).multiply(skinned.skeleton.boneInverses[0])) : new THREE.Matrix4();
 	return (mesh) => {
 		if (mesh.isSkinnedMesh) return up.clone().multiply(mesh.bindMatrix);
-		for (let n = mesh.parent; n && n !== root; n = n.parent) { const k = bones.indexOf(n); if (k >= 0) return up.clone().multiply(skinned.skeleton.boneInverses[k].clone().invert()).multiply(n.matrixWorld.clone().invert()).multiply(mesh.matrixWorld); }
+		for (let n = mesh.parent; n && n !== root; n = n.parent) { const k = place.get(n) ?? -1; if (k >= 0) return up.clone().multiply(skinned.skeleton.boneInverses[k].clone().invert()).multiply(n.matrixWorld.clone().invert()).multiply(mesh.matrixWorld); }
 		return inv.clone().multiply(mesh.matrixWorld);
 	};
 }
@@ -41,12 +42,22 @@ function weights(mesh, test) {
 }
 const JAW = (n) => /jaw|mandible/i.test(n) && !/upper/i.test(n), EAR = (side) => (n) => /ear/i.test(n) && !/(beard|gear|rear|forearm|tear|bear)/i.test(n) && new RegExp(side === 'l' ? '(left|[._-]l\\b|L\\b|L_?\\d)' : '(right|[._-]r\\b|R\\b|R_?\\d)').test(n);
 
+/** why this model is not worked on, in plain words; '' = go on. Counts first, then every number once */
+function tooMuch(list) {
+	let all = 0, corners = 0;
+	for (const { geometry: g, skeleton } of list) { const n = g.attributes.position.count; all += n; corners += g.index?.count ?? n; if (n > LIMITS.points || (skeleton?.bones.length ?? 0) > LIMITS.bones) all = Infinity; }
+	if (list.length > LIMITS.meshes || all > LIMITS.all || corners > LIMITS.corners) return 'This model is too big: at most 200,000 points in one mesh and 400,000 in all. Simplify it first.';
+	for (const { geometry: g } of list) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) if (!(Math.abs(p.getX(i)) + Math.abs(p.getY(i)) + Math.abs(p.getZ(i)) < 1e9)) return 'This model has points without a proper place.'; if (g.index) for (let i = 0; i < g.index.count; i++) if (!(g.index.getX(i) < p.count)) return 'This model has triangles without points.'; }
+	return '';
+}
+
 /**
  * The rows api.setShapes takes, made from the clicks (points in the common space).
  * -> { rows, made: ['blink', 'snarl'], why }
  */
 export function faceRows(THREE, root, clicks) {
-	const space = restSpace(THREE, root), list = meshesOf(root), all = list.map((mesh) => {
+	const list = meshesOf(root), no = tooMuch(list); if (no) return { rows: [], made: [], why: { blink: no } };
+	const space = restSpace(THREE, root), all = list.map((mesh) => {
 		const m = space(mesh), g = mesh.geometry, turn = new THREE.Matrix3().getNormalMatrix(m), P = g.attributes.position.clone(), N = g.attributes.normal?.clone();
 		const pos = numbers(P.applyMatrix4 ? new THREE.BufferAttribute(numbers(P, 3), 3).applyMatrix4(m) : P, 3), nor = N ? numbers(new THREE.BufferAttribute(numbers(N, 3), 3).applyNormalMatrix(turn), 3) : new Float32Array(pos.length);
 		const jaw = weights(mesh, JAW), ears = ['l', 'r'].map((s) => weights(mesh, EAR(s)));

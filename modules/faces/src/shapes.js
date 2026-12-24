@@ -111,11 +111,12 @@ export function makeFace({ skin, parts = [], clicks }) {
 	const M = muzzle(C, E, EYE, R), back = skin.ears ? earsBack(X, skin.ears) : () => null, near = (p) => p[0] > 0.39 && p[1] > 0.38 && p[1] < 0.53 && Math.abs(p[2]) < 0.075;
 	const D = each(X, (p, i) => back(p, i) ?? (near(p) || jaw[i] > 0 ? M.skinSnarl(p, jaw[i], [N[3 * i], N[3 * i + 1], N[3 * i + 2]]) : null));
 	shapes.snarl = { skin: done(X, skin.I, D, wS), parts: {} };
+	let loose = 2000; // pieces that may ride along, over all parts
 	for (const part of parts) { // the tongue turns with the jaw; whiskers and the like ride on the skin at their root; the eyes stay
 		if (balls.some((b) => b.mesh === part)) continue;
 		const Y = lay(part.P, L.to); let G;
 		if (part.jaw?.some((v) => v > 0)) G = each(Y, (p, i) => (part.jaw[i] > 0 ? M.jawMove(p, part.jaw[i]) : null));
-		else { G = new Float32Array(Y.length); for (const ids of pieces(Y, part.I)) { const root = ids.reduce((a, i) => (Math.abs(Y[3 * i + 2]) < Math.abs(Y[3 * a + 2]) ? i : a)); let far = 0.012, at = -1; for (let k = 0; k < jaw.length; k++) { const l = Math.hypot(Y[3 * root] - X[3 * k], Y[3 * root + 1] - X[3 * k + 1], Y[3 * root + 2] - X[3 * k + 2]); if (l < far) { far = l; at = k; } } if (at >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = D[3 * at + r]; } }
+		else { const all = pieces(Y, part.I); if (all.length > loose) continue; loose -= all.length; G = new Float32Array(Y.length); for (const ids of all) { const root = ids.reduce((a, i) => (Math.abs(Y[3 * i + 2]) < Math.abs(Y[3 * a + 2]) ? i : a)); const [x, y, z] = Y.subarray(3 * root, 3 * root + 3); let far = 0.012 ** 2, at = -1; for (let k = 0; k < jaw.length; k++) { const a = x - X[3 * k], b = y - X[3 * k + 1], c = z - X[3 * k + 2], l = a * a + b * b + c * c; if (l < far) { far = l; at = k; } } if (at >= 0) for (const i of ids) for (let r = 0; r < 3; r++) G[3 * i + r] = D[3 * at + r]; } }
 		if (G.some((v) => Math.abs(v) > 1e-6)) shapes.snarl.parts[part.name] = done(Y, part.I, G, weld(Y));
 	}
 	return { shapes, why };

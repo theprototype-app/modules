@@ -1,18 +1,7 @@
 // node modules/faces/test/run.mjs: the face maths on a small made-up head, without the app
 import { makeFace, blinkWeights } from '../src/shapes.js';
 let bad = 0, good = 0; const check = (ok, label) => { console.log((ok ? 'PASS ' : 'FAIL ') + label); ok ? good++ : bad++; };
-const nrm = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-/** a surface from f(u, v), u and v from 0 to 1 */
-const sheet = (f, n, m) => { const P = [], N = [], I = []; for (let a = 0; a <= n; a++) for (let b = 0; b <= m; b++) { const [p, q] = f(a / n, b / m); P.push(...p); N.push(...q); if (a && b) { const i = a * (m + 1) + b; I.push(i, i - 1, i - m - 1, i - 1, i - m - 2, i - m - 1); } } return { P, N, I }; };
-const join = (L) => { const o = { P: [], N: [], I: [] }; for (const s of L) { const k = o.P.length / 3; o.P.push(...s.P); o.N.push(...s.N); o.I.push(...s.I.map((i) => i + k)); } return { P: Float32Array.from(o.P), N: Float32Array.from(o.N), I: o.I }; };
-const R = 0.012, EYES = [[0, 0, -0.045], [0, 0, 0.045]], NOSE = [0.14, -0.053, 0];
-/** two eyeballs, and round each a skin with an almond slit. `move` puts the whole head elsewhere */
-function head({ move = (p) => p, turn = (v) => v, jaw } = {}) {
-	const at = (c, l, a, e) => { const w = nrm([0.5, 0, Math.sign(c[2])]), u = nrm(cross([0, 1, 0], w)), v = cross(w, u), d = [0, 1, 2].map((r) => Math.cos(e) * Math.cos(a) * w[r] + Math.cos(e) * Math.sin(a) * u[r] + Math.sin(e) * v[r]); return [move(c.map((x, r) => x + d[r] * l)), turn(d)]; };
-	const lid = (c, s) => sheet((x, y) => { const a = (x - 0.5) * 2.4, open = 0.62 * Math.sqrt(Math.max(0, 1 - (a / 1.0) ** 2)), e = open + (1.35 - open) * y; return at(c, R * (1.1 + 0.5 * y), a, s * e); }, 24, 16);
-	const eyes = join(EYES.map((c) => sheet((x, y) => at(c, R, x * 2 * Math.PI, (y - 0.5) * Math.PI), 20, 14))), skin = join(EYES.flatMap((c) => [lid(c, 1), lid(c, -1)])); if (jaw) skin.jaw = new Float32Array(skin.P.length / 3).fill(1);
-	return { skin, parts: [{ name: 'Eyes', ...eyes }], clicks: { eyes: EYES.map((c) => at(c, R, 0, 0)[0]), nose: move(NOSE) } };
-}
+import { nrm, cross, sheet, join, R, EYES, head } from './head.mjs';
 /** how wide the slit is in the middle of each lid pair, in eyeball radii */
 const gap = (h, D, k, D2, k2 = 0) => { const p = (i) => [0, 1, 2].map((r) => h.skin.P[3 * i + r] + (D ? D[3 * i + r] * k : 0) + (D2 ? D2[3 * i + r] * k2 : 0)), n = 25 * 17; return Math.max(...[0, 1].map((e) => { const a = p(2 * e * n + 12 * 17), b = p((2 * e + 1) * n + 12 * 17); return a[1] - b[1]; })); };
 /** the deepest any skin point sits inside an eyeball, in radii */
@@ -60,4 +49,8 @@ const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100), eye = S1.ball.localTo
 cam.position.copy(eye).add(eye.clone().sub(mid1).normalize().multiplyScalar(1)); cam.lookAt(eye); cam.updateMatrixWorld(true); const hit = spotUnder(THREE, S1.root, cam, { x: 0, y: 0 });
 check(hit?.mesh === S1.ball && Math.hypot(...hit.at.map((v, r) => v - A.clicks.eyes[1][r])) < R * 0.1, 'a click on the posed eye is the spot at rest: ' + (hit ? (Math.hypot(...hit.at.map((v, r) => v - A.clicks.eyes[1][r])) / R).toFixed(3) + ' R off' : 'no hit'));
 S1.coat.visible = false; check(meshesOf(S1.root).length === 1, 'hidden meshes are left alone');
+// a cut mouth with a jaw: the snarl, through the front door; and heads made to keep the tab busy, each in a process of its own with a time limit
+const { spawn } = await import('node:child_process'), CASES = ['snarl', 'far point', 'long cut', 'many pieces', 'big piece', 'too many points', 'no place', 'no point'];
+const runs = await Promise.all(CASES.map((c) => new Promise((ok) => { const p = spawn(process.execPath, [new URL('./limits.mjs', import.meta.url).pathname, c]); let out = ''; p.stdout.on('data', (d) => (out += d)); p.stderr.on('data', (d) => (out += d)); const t = setTimeout(() => { out += 'still busy after 10 s'; p.kill('SIGKILL'); }, 10000); p.on('exit', (code) => { clearTimeout(t); ok([c, code, out]); }); })));
+for (const [c, code, out] of runs) check(code === 0, 'limits, ' + c + ': ' + out.trim().split('\n').at(-1).slice(0, 160));
 console.log(`${good} passed, ${bad} failed`); process.exit(bad ? 1 : 0);
