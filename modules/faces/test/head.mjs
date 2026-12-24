@@ -13,8 +13,8 @@ export function head({ move = (p) => p, turn = (v) => v, jaw } = {}) {
 }
 
 /** two lips that meet along one line, each a closed ring (flat at the back) so that its other edge is no part of the cut; the lower one on the jaw: joined to the skin of a head() */
-export function withMouth(h, fine = 80) {
-	const lip = (s) => sheet((t, k) => { const a = 2 * Math.PI * (t === 1 ? 0 : t), x = -0.009 + 0.112 * Math.max(0, Math.sin(a)); return [[x, -0.068 - 0.024 * Math.max(0, Math.sin(a)) + s * (0.0002 + 0.03 * k), 0.035 * Math.cos(a)], nrm([Math.sin(a), 0, Math.cos(a)])]; }, fine, 8);
+export function withMouth(h, fine = 80, deep = 8) {
+	const lip = (s) => sheet((t, k) => { const a = 2 * Math.PI * (t === 1 ? 0 : t), x = -0.009 + 0.112 * Math.max(0, Math.sin(a)); return [[x, -0.068 - 0.024 * Math.max(0, Math.sin(a)) + s * (0.0002 + 0.03 * k), 0.035 * Math.cos(a)], nrm([Math.sin(a), 0, Math.cos(a)])]; }, fine, deep);
 	const up = lip(1), low = lip(-1), skin = join([h.skin, up, low]), n = skin.P.length / 3; skin.jaw = new Float32Array(n).fill(1, n - low.P.length / 3);
 	return { ...h, skin, clicks: { ...h.clicks, corner: [-0.009, -0.068, 0.035], lip: [0.103, -0.092, 0] }, low: n - low.P.length / 3, up: (h.skin.P.length) / 3 };
 }

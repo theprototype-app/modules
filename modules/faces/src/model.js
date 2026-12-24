@@ -42,12 +42,13 @@ function weights(mesh, test) {
 }
 const JAW = (n) => /jaw|mandible/i.test(n) && !/upper/i.test(n), EAR = (side) => (n) => /ear/i.test(n) && !/(beard|gear|rear|forearm|tear|bear)/i.test(n) && new RegExp(side === 'l' ? '(left|[._-]l\\b|L\\b|L_?\\d)' : '(right|[._-]r\\b|R\\b|R_?\\d)').test(n);
 
+const NOWHERE = 'This model has points without a proper place.';
 /** why this model is not worked on, in plain words; '' = go on. Counts first, then every number once */
 function tooMuch(list) {
 	let all = 0, corners = 0;
 	for (const { geometry: g, skeleton } of list) { const n = g.attributes.position.count; all += n; corners += g.index?.count ?? n; if (n > LIMITS.points || (skeleton?.bones.length ?? 0) > LIMITS.bones) all = Infinity; }
 	if (list.length > LIMITS.meshes || all > LIMITS.all || corners > LIMITS.corners) return 'This model is too big: at most 200,000 points in one mesh and 400,000 in all. Simplify it first.';
-	for (const { geometry: g } of list) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) if (!(Math.abs(p.getX(i)) + Math.abs(p.getY(i)) + Math.abs(p.getZ(i)) < 1e9)) return 'This model has points without a proper place.'; if (g.index) for (let i = 0; i < g.index.count; i++) if (!(g.index.getX(i) < p.count)) return 'This model has triangles without points.'; }
+	for (const { geometry: g } of list) { const p = g.attributes.position; for (let i = 0; i < p.count; i++) if (!(Math.abs(p.getX(i)) + Math.abs(p.getY(i)) + Math.abs(p.getZ(i)) < 1e9)) return NOWHERE; if (g.index) for (let i = 0; i < g.index.count; i++) { const v = g.index.getX(i); if (!(Number.isInteger(v) && v >= 0 && v < p.count)) return 'This model has triangles without points.'; } }
 	return '';
 }
 
@@ -63,6 +64,8 @@ export function faceRows(THREE, root, clicks) {
 		const jaw = weights(mesh, JAW), ears = ['l', 'r'].map((s) => weights(mesh, EAR(s)));
 		return { mesh, name: mesh.name, m, P: pos, N: nor, I: g.index ? Array.from(g.index.array) : Array.from({ length: g.attributes.position.count }, (_, i) => i), jaw, ...(ears.every((w) => w.some((v) => v > 0.3 && v < 0.6)) ? { ears } : {}) };
 	});
+	// once more where they lie in the model: a part can be stretched without end
+	for (const q of all) for (let i = 0; i < q.P.length; i++) if (!(Math.abs(q.P[i]) < 1e9)) return { rows: [], made: [], why: { blink: NOWHERE } };
 	// the skin = the mesh with the most points round the eyes that is not the eyeballs: the one that goes on well past them
 	const [e0, e1] = clicks.eyes, far = Math.hypot(...e0.map((v, r) => v - e1[r])) * 1.2, near = (q) => { let n = 0; for (let i = 0; i < q.P.length; i += 3) for (const e of [e0, e1]) { const d = Math.hypot(q.P[i] - e[0], q.P[i + 1] - e[1], q.P[i + 2] - e[2]); if (d < far && d > far * 0.35) { n++; break; } } return n; };
 	const skin = all.map((q) => [near(q), q]).sort((a, b) => b[0] - a[0])[0]?.[1]; if (!skin) return { rows: [], made: [], why: { blink: 'There is no skin round the eyes.' } };

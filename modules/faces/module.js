@@ -559,6 +559,7 @@ function weights(mesh, test) {
 }
 var JAW = (n) => /jaw|mandible/i.test(n) && !/upper/i.test(n);
 var EAR = (side) => (n) => /ear/i.test(n) && !/(beard|gear|rear|forearm|tear|bear)/i.test(n) && new RegExp(side === "l" ? "(left|[._-]l\\b|L\\b|L_?\\d)" : "(right|[._-]r\\b|R\\b|R_?\\d)").test(n);
+var NOWHERE = "This model has points without a proper place.";
 function tooMuch(list) {
   let all = 0, corners = 0;
   for (const { geometry: g, skeleton } of list) {
@@ -570,9 +571,10 @@ function tooMuch(list) {
   if (list.length > LIMITS.meshes || all > LIMITS.all || corners > LIMITS.corners) return "This model is too big: at most 200,000 points in one mesh and 400,000 in all. Simplify it first.";
   for (const { geometry: g } of list) {
     const p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) if (!(Math.abs(p.getX(i)) + Math.abs(p.getY(i)) + Math.abs(p.getZ(i)) < 1e9)) return "This model has points without a proper place.";
-    if (g.index) {
-      for (let i = 0; i < g.index.count; i++) if (!(g.index.getX(i) < p.count)) return "This model has triangles without points.";
+    for (let i = 0; i < p.count; i++) if (!(Math.abs(p.getX(i)) + Math.abs(p.getY(i)) + Math.abs(p.getZ(i)) < 1e9)) return NOWHERE;
+    if (g.index) for (let i = 0; i < g.index.count; i++) {
+      const v = g.index.getX(i);
+      if (!(Number.isInteger(v) && v >= 0 && v < p.count)) return "This model has triangles without points.";
     }
   }
   return "";
@@ -586,6 +588,7 @@ function faceRows(THREE, root, clicks) {
     const jaw = weights(mesh, JAW), ears = ["l", "r"].map((s) => weights(mesh, EAR(s)));
     return { mesh, name: mesh.name, m, P: pos, N: nor, I: g.index ? Array.from(g.index.array) : Array.from({ length: g.attributes.position.count }, (_, i) => i), jaw, ...ears.every((w) => w.some((v) => v > 0.3 && v < 0.6)) ? { ears } : {} };
   });
+  for (const q of all) for (let i = 0; i < q.P.length; i++) if (!(Math.abs(q.P[i]) < 1e9)) return { rows: [], made: [], why: { blink: NOWHERE } };
   const [e0, e1] = clicks.eyes, far = Math.hypot(...e0.map((v, r) => v - e1[r])) * 1.2, near = (q) => {
     let n = 0;
     for (let i = 0; i < q.P.length; i += 3) for (const e of [e0, e1]) {
