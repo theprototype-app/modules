@@ -167,6 +167,15 @@ run(async () => {
 	}
 	// the solve: success, and the level-up for the level it unlocked
 	const log1 = (await sfx(A.page)).log.length;
+	// the banner stands for 1.8 s, less than the waits below take on a busy machine: note what it said
+	await A.page.evaluate(() => {
+		window.__banners = [];
+		const note = () => {
+			const t = document.querySelector('#game-announce')?.textContent?.trim();
+			if (t && !window.__banners.includes(t)) window.__banners.push(t);
+		};
+		new MutationObserver(note).observe(document.body, { childList: true, subtree: true, characterData: true });
+	});
 	await A.page.evaluate(() => window.__untangle.solve());
 	await eventually(() => sfx(A.page), (s) => s.log.slice(log1).includes('levelup'), 'S.6 a solve that unlocks level 13 plays "success" then "levelup"', 3000);
 	const solved = (await sfx(A.page)).log.slice(log1).filter((n) => !n.startsWith('music:') && !n.startsWith('haptic:'));
@@ -179,7 +188,7 @@ run(async () => {
 	if (caps.effects) check(solved.includes('burst:sparkle'), 'S.8b (30b core) the solve fires an api.effects sparkle burst at the board');
 	if (caps.announce) {
 		check(solved.includes('announce:Level 12 solved'), 'S.8c (30b core) the solve announces "Level 12 solved"');
-		const banner = await A.page.evaluate(() => document.querySelector('#game-announce')?.textContent ?? '');
+		const banner = await A.page.evaluate(() => window.__banners.join(' | '));
 		check(/Level 12 solved/.test(banner), 'S.8d (30b core) the desktop banner shows it ("' + banner.trim().slice(0, 40) + '")');
 	}
 	await eventually(() => B.page.evaluate(() => window.__untangle.sfx()), (s) => s.log.includes('success'), 'S.9 B (lockstep) hears its own success chime');
