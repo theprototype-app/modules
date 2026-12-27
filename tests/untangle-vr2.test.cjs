@@ -593,8 +593,12 @@ run(async () => {
 			}
 			const head = await xr.head(A.page);
 			const centre = await A.page.evaluate(() => window.__untangle.centre());
-			const a = aheadOf(head, centre, { maxDeg: 15, minDist: 1.2, maxDist: 1.5, minDy: -0.6, maxDy: 0.05 });
-			check(a.ok, 'U2.' + md + ' entering VR (from inside the dots) the ' + (md === '3d' ? 'globe' : 'board') + ' is IN FRONT: ' + a.dist.toFixed(2) + ' m ahead, ' + a.deg.toFixed(1) + ' deg off the facing, ' + a.dy.toFixed(2) + ' m below the eyes (head ' + [head.x, head.y, head.z].map((v) => v.toFixed(2)) + ', yaw ' + head.yaw.toFixed(2) + ')');
+			// two people start here: the app gives the start itself (1.35 m) to one and the spot 1.4 m behind it to the
+			// other, in the order of their peer ids, which are new in every run
+			const second = [A.id, B.id].sort()[0] !== A.id;
+			const back = second ? 1.4 : 0;
+			const a = aheadOf(head, centre, { maxDeg: 15, minDist: 1.2 + back, maxDist: 1.5 + back, minDy: -0.6, maxDy: 0.05 });
+			check(a.ok, 'U2.' + md + ' entering VR (from inside the dots) the ' + (md === '3d' ? 'globe' : 'board') + ' is IN FRONT (' + (second ? 'second' : 'first') + ' player): ' + a.dist.toFixed(2) + ' m ahead, ' + a.deg.toFixed(1) + ' deg off the facing, ' + a.dy.toFixed(2) + ' m below the eyes (head ' + [head.x, head.y, head.z].map((v) => v.toFixed(2)) + ', yaw ' + head.yaw.toFixed(2) + ')');
 		}
 		check((await A.page.evaluate(() => { let v; window.__tp.test.v1.editorMode.subscribe((x) => (v = x))(); return v; })) === 'interact', 'U2.1 a game session lands in Interact');
 		// U1 for real (contract K1): in Interact, two grips that start on no grabbable body scale the
